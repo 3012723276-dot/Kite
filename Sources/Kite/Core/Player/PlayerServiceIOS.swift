@@ -1746,30 +1746,28 @@ final class PlayerService: ObservableObject {
     // MARK: - Scrobble
 
     private func scrobbleStartIfNeeded() {
-        // Local files have no NetEase id to scrobble.
-        guard let track = currentTrack, !track.isLocal, !track.isPlatform, !startScrobbled else { return }
+        // Routed by platform (NetEase / QQ / Soda); local files and
+        // plugin tracks report nowhere. Once per play session.
+        guard let track = currentTrack, !startScrobbled,
+              PlaybackReporter.target(for: track) != .none else { return }
         startScrobbled = true
-        let trackID = track.id
-        let sourceID = source.sourceID
-        Task.detached {
-            await NeteaseAPI.scrobbleStart(trackID: trackID, sourceID: sourceID)
-        }
+        PlaybackReporter.reportStart(track: track,
+                                     neteaseSourceID: source.sourceID)
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
         guard let track = currentTrack, !scrobbled, progress > 1 else { return }
         scrobbled = true
-        let seconds = completed ? Int(duration) : Int(progress)
+        let seconds = PlaybackReporter.reportSeconds(
+            progress: progress, duration: duration, completed: completed)
         // Listening report (stage 2): same once-per-play hook as the
         // NetEase scrobble, but local files count here too.
         let stats = ListeningStatsStore.shared
         stats.activate(scope: AccountStore.shared.offlineScope)
         stats.record(track: track, seconds: seconds)
-        guard !track.isLocal, !track.isPlatform else { return }
-        let sourceID = source.sourceID
-        Task.detached {
-            await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: seconds)
-        }
+        PlaybackReporter.reportFinish(track: track,
+                                      neteaseSourceID: source.sourceID,
+                                      seconds: seconds)
     }
 
     // MARK: - Shuffle helpers

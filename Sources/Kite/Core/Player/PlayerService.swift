@@ -3118,21 +3118,21 @@ final class PlayerService: ObservableObject {
     /// point playback actually begins — the cache-hit path and the streaming
     /// path both reach it, and `startPlaying` clears the flag.
     private func scrobbleStartIfNeeded(_ track: Track) {
-        guard !startScrobbled else { return }
+        guard !startScrobbled,
+              PlaybackReporter.target(for: track) != .none else { return }
         startScrobbled = true
-        let tid = track.id
-        let sid = source.sourceID
-        Task.detached { await NeteaseAPI.scrobbleStart(trackID: tid, sourceID: sid) }
+        PlaybackReporter.reportStart(track: track,
+                                     neteaseSourceID: source.sourceID)
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
         guard let track = currentTrack, !scrobbled, progress > 1 else { return }
         scrobbled = true
-        let seconds = completed ? Int(duration) : Int(progress)
-        let sourceID = source.sourceID
-        Task.detached {
-            await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: seconds)
-        }
+        let seconds = PlaybackReporter.reportSeconds(
+            progress: progress, duration: duration, completed: completed)
+        PlaybackReporter.reportFinish(track: track,
+                                      neteaseSourceID: source.sourceID,
+                                      seconds: seconds)
     }
 
     // MARK: - Shuffle helpers

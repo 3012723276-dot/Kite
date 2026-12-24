@@ -129,6 +129,63 @@ enum SodaMusicClient {
         return try parsePlaylistDetail(data, playlistID: id)
     }
 
+    // MARK: - Play reporting
+
+    /// Best-effort play report so listening in Kite counts on the
+    /// signed-in Soda account. Start writes the track into the
+    /// account's recently-played list (`/luna/me/recently-played`,
+    /// the channel the official clients use); finish posts the
+    /// actual played seconds to the Luna action endpoint. Both may
+    /// demand request signing (a_bogus/BDMS) we cannot produce, so
+    /// every failure is swallowed silently — one start + one finish
+    /// per play session (player scrobble flags), no retries, never
+    /// an error in the UI. Signed out is a no-op.
+    static func reportPlayStart(ref: PlatformTrackRef) async {
+        guard PlatformAccountStore.storedQishuiCookie != nil,
+              !ref.trackID.isEmpty else { return }
+        _ = try? await post(path: "me/recently-played",
+                            body: recentlyPlayedBody(trackID: ref.trackID))
+    }
+
+    static func reportPlayFinish(ref: PlatformTrackRef,
+                                 seconds: Int) async {
+        guard PlatformAccountStore.storedQishuiCookie != nil,
+              !ref.trackID.isEmpty, seconds > 0 else { return }
+        _ = try? await post(
+            path: "pc/action",
+            body: playFinishBody(trackID: ref.trackID, seconds: seconds))
+    }
+
+    /// Pure body builders (testable).
+    static func recentlyPlayedBody(trackID: String) -> [String: Any] {
+        ["track_ids": [trackID]]
+    }
+
+    static func playFinishBody(trackID: String,
+                               seconds: Int) -> [String: Any] {
+        [
+            "action": "play_finish",
+            "track_id": trackID,
+            "play_duration": max(0, seconds),
+            "media_type": "track",
+        ]
+    }
+
+    private static func post(path: String,
+                             body: [String: Any]) async throws -> Data {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/\(path)")!
+        components.queryItems = baseQueryItems()
+        guard let url = components.url else { throw ClientError.badResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: body)
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        return try await fetch(request)
+    }
+
     private static func baseQueryItems() -> [URLQueryItem] {
         [
             .init(name: "aid", value: "386088"),
@@ -157,7 +214,11 @@ enum SodaMusicClient {
     // MARK: - Transport
 
     private static func fetch(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url)
+        try await fetch(URLRequest(url: url))
+    }
+
+    private static func fetch(_ request: URLRequest) async throws -> Data {
+        var request = request
         request.timeoutInterval = 15
         request.setValue("https://qishui.douyin.com/",
                          forHTTPHeaderField: "Referer")

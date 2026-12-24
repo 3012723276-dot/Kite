@@ -270,6 +270,68 @@ enum QQMusicClient {
         return try parseUserPlaylists(data)
     }
 
+    // MARK: - Play reporting
+
+    /// Best-effort play report so listening in Kite counts on the
+    /// signed-in QQ account (recent plays / listening time), shaped
+    /// like the y.qq.com web player's musicu calls. Signed out is a
+    /// no-op; any failure is swallowed — reporting never disturbs
+    /// playback and never surfaces an error. One start + one finish
+    /// per play session is enforced by the player's scrobble flags.
+    static func reportPlayStart(ref: PlatformTrackRef) async {
+        await reportPlay(ref: ref, seconds: 0, finished: false)
+    }
+
+    static func reportPlayFinish(ref: PlatformTrackRef,
+                                 seconds: Int) async {
+        await reportPlay(ref: ref, seconds: seconds, finished: true)
+    }
+
+    private static func reportPlay(ref: PlatformTrackRef, seconds: Int,
+                                   finished: Bool) async {
+        guard PlatformAccountStore.storedQQCookie != nil,
+              let uin = PlatformAccountStore.storedQQUin,
+              !ref.trackID.isEmpty else { return }
+        let body = playReportBody(songMid: ref.trackID,
+                                  songID: ref.extra?["songID"],
+                                  uin: uin, seconds: seconds,
+                                  finished: finished)
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: body)
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        _ = try? await fetch(request)
+    }
+
+    /// Pure body builder (testable). `seconds` is the actual played
+    /// time on finish, 0 on start.
+    static func playReportBody(songMid: String, songID: String?,
+                               uin: String, seconds: Int,
+                               finished: Bool) -> [String: Any] {
+        var param: [String: Any] = [
+            "uin": uin,
+            "songmid": songMid,
+            "play_time": max(0, seconds),
+            "event": finished ? "play_finish" : "play_start",
+            "platform": "20",
+        ]
+        if let songID, let numeric = Int(songID) {
+            param["songid"] = numeric
+        }
+        return [
+            "req_1": [
+                "module": "music.recentplay.RecentPlay",
+                "method": "ReportRecentPlay",
+                "param": param,
+            ],
+            "comm": ["uin": Int(uin) ?? 0, "format": "json",
+                     "ct": 24, "cv": 0],
+        ]
+    }
+
     // MARK: - Transport
 
     private static func fetch(_ url: URL) async throws -> Data {
