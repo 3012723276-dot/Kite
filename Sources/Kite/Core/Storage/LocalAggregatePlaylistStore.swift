@@ -248,6 +248,32 @@ final class LocalAggregatePlaylistStore: ObservableObject {
         return true
     }
 
+    /// Copies a synced platform playlist into a new local aggregate
+    /// playlist (for backup/export). Duplicates and non-restorable
+    /// tracks are dropped, order is preserved, and a name clash is
+    /// renamed with the「导入」suffix instead of overwriting. The
+    /// platform playlist itself is never touched.
+    @discardableResult
+    func importAsLocalPlaylist(name: String, intro: String = "",
+                               tracks: [Track])
+        -> (playlist: LocalAggregatePlaylist, addedCount: Int) {
+        var seen = Set<String>()
+        let entries = tracks.compactMap { track -> LocalPlaylistEntry? in
+            let entry = LocalPlaylistEntry(track: track)
+            guard entry.isRestorable,
+                  seen.insert(entry.identityKey).inserted else { return nil }
+            return entry
+        }
+        let playlist = LocalAggregatePlaylist(
+            name: Self.uniqueName(
+                name.trimmingCharacters(in: .whitespacesAndNewlines),
+                existing: playlists.map(\.name)),
+            intro: intro, entries: entries)
+        playlists.insert(playlist, at: 0)
+        persist()
+        return (playlist, entries.count)
+    }
+
     func removeEntry(_ entryID: UUID, from playlistID: UUID) {
         mutate(playlistID) { $0.entries.removeAll { $0.id == entryID } }
     }

@@ -231,6 +231,45 @@ enum QQMusicClient {
         return try parseComments(data, pageSize: pageSize)
     }
 
+    // MARK: - Signed-in user's playlists
+
+    /// Playlists on the signed-in QQ account, split the way QQ splits
+    /// them: created by the user vs collected from others.
+    struct UserPlaylists: Equatable {
+        var created: [PlatformPlaylistRef] = []
+        var subscribed: [PlatformPlaylistRef] = []
+        var isEmpty: Bool { created.isEmpty && subscribed.isEmpty }
+    }
+
+    /// Pulls the signed-in account's playlists from QQ's profile
+    /// homepage endpoint (the same one the y.qq.com profile page
+    /// uses); the QR-login cookie rides along via `fetch`. Throws an
+    /// explicit error when signed out or when QQ returns nothing
+    /// usable — never fabricates playlists.
+    static func userPlaylists() async throws -> UserPlaylists {
+        guard let uin = PlatformAccountStore.storedQQUin else {
+            throw ClientError.badResponse
+        }
+        var components = URLComponents(
+            string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
+        components.queryItems = [
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "inCharset", value: "utf-8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "format", value: "json"),
+            .init(name: "platform", value: "h5"),
+            .init(name: "needNewCode", value: "1"),
+            .init(name: "cid", value: "205360838"),
+            .init(name: "ct", value: "20"),
+            .init(name: "userid", value: uin),
+            .init(name: "reqfrom", value: "1"),
+            .init(name: "reqtype", value: "0"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseUserPlaylists(data)
+    }
+
     // MARK: - Transport
 
     private static func fetch(_ url: URL) async throws -> Data {
@@ -429,6 +468,34 @@ enum QQMusicClient {
         }
         return PlatformLyricsResult(
             lyric: lyric, translation: decode(root["trans"] as? String))
+    }
+
+    /// Profile-homepage payload: `data.mymusic` holds the account's
+    /// own playlists (liked songs first), `data.mydiss.list` the
+    /// collected ones. Field spellings vary by generation, so both
+    /// lists go through the same tolerant row parser; a payload with
+    /// neither list is an error, not an empty library.
+    static func parseUserPlaylists(_ data: Data) throws -> UserPlaylists {
+        let root = try jsonObject(data)
+        let payload = dict(root["data"])
+        guard !payload.isEmpty else { throw ClientError.badResponse }
+        func rows(_ value: Any?) -> [PlatformPlaylistRef] {
+            var seen = Set<String>()
+            return array(value).compactMap { item -> PlatformPlaylistRef? in
+                guard let id = string(item, ["dissid", "tid", "id"]),
+                      id != "0", seen.insert(id).inserted else { return nil }
+                return PlatformPlaylistRef(
+                    platformID: platformID,
+                    playlistID: id,
+                    title: string(item, ["dissname", "title", "name"]) ?? "",
+                    coverURL: string(item, ["picurl", "imgurl", "cover", "logo"]),
+                    trackCount: int(item, ["songnum", "song_count", "num0"]))
+            }
+        }
+        let created = rows(payload["mymusic"])
+        let subscribed = rows(dict(payload["mydiss"])["list"])
+            .filter { ref in !created.contains { $0.playlistID == ref.playlistID } }
+        return UserPlaylists(created: created, subscribed: subscribed)
     }
 
     static func parseComments(_ data: Data,

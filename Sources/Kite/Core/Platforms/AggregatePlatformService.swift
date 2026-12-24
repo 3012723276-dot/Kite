@@ -24,6 +24,7 @@ enum AggregatePlatformService {
     /// manifest name, anything else verbatim.
     @MainActor
     static func displayName(for platformID: String) -> String {
+        if platformID == "netease" { return String(localized: "网易云") }
         if platformID == QQMusicClient.platformID { return QQMusicClient.displayName }
         if platformID == SodaMusicClient.platformID { return SodaMusicClient.displayName }
         if let plugin = PluginManager.shared.plugin(id: platformID) {
@@ -126,6 +127,9 @@ enum AggregatePlatformService {
                     id: String(ref.playlistID.dropFirst(4)))
             }
             return try await QQMusicClient.playlistDetail(id: ref.playlistID)
+        }
+        if ref.platformID == SodaMusicClient.platformID {
+            return try await SodaMusicClient.playlistDetail(id: ref.playlistID)
         }
         guard let plugin = PluginManager.shared.plugin(id: ref.platformID),
               plugin.isEnabled else {

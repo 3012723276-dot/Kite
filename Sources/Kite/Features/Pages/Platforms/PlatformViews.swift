@@ -306,11 +306,36 @@ struct PlatformPlaylistView: View {
         .navigationTitle(title.isEmpty
             ? AggregatePlatformService.displayName(for: playlist.platformID)
             : title)
+        .toolbar {
+            // Synced platform playlists are read-only in Kite: view,
+            // play, or copy into a local playlist — no delete entry.
+            if !tracks.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        importToLocalPlaylist()
+                    } label: {
+                        Label("导入到本地歌单",
+                              systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+        }
         .task { await load() }
     }
 
     private func playAll() {
         player.play(tracks: tracks.map { Track(platformRef: $0) }, source: .none)
+    }
+
+    private func importToLocalPlaylist() {
+        let source = AggregatePlatformService
+            .displayName(for: playlist.platformID)
+        let result = LocalAggregatePlaylistStore.shared.importAsLocalPlaylist(
+            name: title.isEmpty ? source : title,
+            intro: String(localized: "从\(source)同步导入"),
+            tracks: tracks.map { Track(platformRef: $0) })
+        ToastCenter.shared.show(String(localized:
+            "已导入到本地歌单「\(result.playlist.name)」（\(result.addedCount) 首）"))
     }
 
     private func play(_ ref: PlatformTrackRef) {

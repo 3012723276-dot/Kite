@@ -815,3 +815,17 @@
 "已选 %lld 个歌单" = "%lld playlists selected";
 "删除选中的 %lld 个歌单？" = "Delete the %lld selected playlists?";
 "删除后不可恢复，已导出的备份文件不受影响" = "This cannot be undone. Exported backup files are not affected.";
+"本地歌单" = "Local Playlists";
+"网易云音乐" = "NetEase Music";
+"未登录，登录后同步你在网易云创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on NetEase.";
+"未登录，登录后同步你在QQ音乐创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on QQ Music.";
+"未登录，登录后同步你在汽水音乐创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on Soda Music.";
+"暂无同步到的歌单，下拉刷新试试" = "No synced playlists yet. Pull to refresh.";
+"正在同步QQ音乐歌单…" = "Syncing QQ Music playlists…";
+"正在同步汽水音乐歌单…" = "Syncing Soda Music playlists…";
+"导入到本地歌单" = "Import to Local Playlist";
+"歌单里没有可导入的歌曲" = "No importable songs in this playlist";
+"从%@同步导入" = "Imported from %@";
+"已导入到本地歌单「%@」（%lld 首）" = "Imported to local playlist “%@” (%lld songs)";
+"已登录汽水音乐，但暂无法同步歌单（接口未开放或需要签名）" = "Signed in to Soda Music, but playlist sync is unavailable (endpoint not open or requires signing)";
+"还没有本地聚合歌单，把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份" = "No local aggregate playlists yet. Put NetEase, QQ Music and Soda Music songs in one playlist, stored only on this phone, with backup export.";

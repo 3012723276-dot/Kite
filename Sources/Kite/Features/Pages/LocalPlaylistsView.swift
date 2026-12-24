@@ -68,60 +68,36 @@ struct LocalPlaylistCoverView: View {
 
 struct LocalPlaylistsView: View {
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
+    @ObservedObject private var account = AccountStore.shared
+    @ObservedObject private var platformAccounts = PlatformAccountStore.shared
     @State private var showEditor = false
     @State private var showImporter = false
     @State private var errorMessage: String?
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     @State private var showDeleteConfirmation = false
+    @State private var qqPlaylists: QQMusicClient.UserPlaylists?
+    @State private var qqError: String?
+    @State private var qqLoading = false
+    @State private var sodaPlaylists: [PlatformPlaylistRef]?
+    @State private var sodaError: String?
+    @State private var sodaLoading = false
+    @State private var importingID: String?
 
     var body: some View {
-        Group {
-            if store.playlists.isEmpty {
-                VStack(spacing: 16) {
-                    EmptyStateView(
-                        icon: "music.note.list",
-                        title: "还没有本地聚合歌单",
-                        subtitle: "把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份")
-                        .frame(minHeight: 220)
-                    Button("创建歌单") { showEditor = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                    Button("导入歌单") { showImporter = true }
-                    PlayerClearanceSpacer()
-                }
-                .padding(.horizontal, 24)
-            } else {
-                List {
-                    if !isSelecting {
-                        Section {
-                            Button {
-                                showEditor = true
-                            } label: {
-                                Label("创建歌单", systemImage: "plus.circle.fill")
-                                    .foregroundStyle(Theme.accent)
-                            }
-                            Button {
-                                showImporter = true
-                            } label: {
-                                Label("导入歌单", systemImage: "square.and.arrow.down")
-                                    .foregroundStyle(Theme.accent)
-                            }
-                        }
-                    }
-                    Section {
-                        ForEach(store.playlists) { playlist in
-                            playlistRow(playlist)
-                        }
-                    }
-                    Section {
-                        PlayerClearanceSpacer()
-                            .listRowBackground(Color.clear)
-                    }
-                }
-                .listStyle(.plain)
+        List {
+            localSection
+            if !isSelecting {
+                neteaseSection
+                qqSection
+                sodaSection
+            }
+            Section {
+                PlayerClearanceSpacer()
+                    .listRowBackground(Color.clear)
             }
         }
+        .listStyle(.plain)
         .navigationTitle("我的歌单")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -176,6 +152,316 @@ struct LocalPlaylistsView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .task { await syncPlatformPlaylists() }
+        .refreshable { await refreshAll() }
+    }
+
+    // MARK: Local playlists (the only deletable ones)
+
+    @ViewBuilder
+    private var localSection: some View {
+        Section("本地歌单") {
+            if !isSelecting {
+                Button {
+                    showEditor = true
+                } label: {
+                    Label("创建歌单", systemImage: "plus.circle.fill")
+                        .foregroundStyle(Theme.accent)
+                }
+                Button {
+                    showImporter = true
+                } label: {
+                    Label("导入歌单", systemImage: "square.and.arrow.down")
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            if store.playlists.isEmpty {
+                Text("还没有本地聚合歌单，把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.playlists) { playlist in
+                playlistRow(playlist)
+            }
+        }
+    }
+
+    // MARK: Synced platform playlists (read-only: view / play / import
+    // to local; never deletable from Kite, never in multi-select)
+
+    @ViewBuilder
+    private var neteaseSection: some View {
+        Section {
+            if account.isLoggedIn {
+                if account.createdPlaylists.isEmpty
+                    && account.subscribedPlaylists.isEmpty {
+                    syncHint("暂无同步到的歌单，下拉刷新试试")
+                }
+                ForEach(account.createdPlaylists) { playlist in
+                    neteaseRow(playlist, kind: "创建的歌单")
+                }
+                ForEach(account.subscribedPlaylists) { playlist in
+                    neteaseRow(playlist, kind: "收藏的歌单")
+                }
+            } else {
+                syncHint("未登录，登录后同步你在网易云创建和收藏的歌单")
+            }
+        } header: {
+            platformHeader(platformID: "netease", name: "网易云音乐")
+        }
+    }
+
+    @ViewBuilder
+    private var qqSection: some View {
+        Section {
+            if !platformAccounts.hasQQCookie {
+                syncHint("未登录，登录后同步你在QQ音乐创建和收藏的歌单")
+            } else if qqLoading && qqPlaylists == nil {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在同步QQ音乐歌单…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let qqError, qqPlaylists == nil {
+                syncErrorRow(qqError) { Task { await loadQQPlaylists() } }
+            } else if let qqPlaylists {
+                if qqPlaylists.isEmpty {
+                    syncHint("暂无同步到的歌单，下拉刷新试试")
+                }
+                ForEach(qqPlaylists.created) { ref in
+                    platformRow(ref, kind: "创建的歌单")
+                }
+                ForEach(qqPlaylists.subscribed) { ref in
+                    platformRow(ref, kind: "收藏的歌单")
+                }
+            }
+        } header: {
+            platformHeader(platformID: QQMusicClient.platformID,
+                           name: "QQ音乐")
+        }
+    }
+
+    @ViewBuilder
+    private var sodaSection: some View {
+        Section {
+            if !platformAccounts.hasQishuiCookie {
+                syncHint("未登录，登录后同步你在汽水音乐创建和收藏的歌单")
+            } else if sodaLoading && sodaPlaylists == nil {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在同步汽水音乐歌单…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let sodaError, sodaPlaylists == nil {
+                syncErrorRow(sodaError) { Task { await loadSodaPlaylists() } }
+            } else if let sodaPlaylists {
+                if sodaPlaylists.isEmpty {
+                    syncHint("暂无同步到的歌单，下拉刷新试试")
+                }
+                ForEach(sodaPlaylists) { ref in
+                    platformRow(ref, kind: nil)
+                }
+            }
+        } header: {
+            platformHeader(platformID: SodaMusicClient.platformID,
+                           name: "汽水音乐")
+        }
+    }
+
+    private func platformHeader(platformID: String,
+                                name: LocalizedStringKey) -> some View {
+        HStack(spacing: 6) {
+            Text(name)
+            PlatformBadge(platformID: platformID)
+        }
+    }
+
+    private func syncHint(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+    }
+
+    private func syncErrorRow(_ message: String,
+                              retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("重试", action: retry)
+                .foregroundStyle(Theme.accent)
+        }
+    }
+
+    private func neteaseRow(_ playlist: PlaylistSummary,
+                            kind: LocalizedStringKey) -> some View {
+        NavigationLink(value: Destination.playlist(playlist.id)) {
+            HStack(spacing: 12) {
+                CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(192),
+                                 animated: false)
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: Theme.Radius.standard,
+                        style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.system(size: 15, weight: .medium))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        PlatformBadge(platformID: "netease")
+                        Text("\(playlist.trackCount) 首 ·")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(kind)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if importingID == "netease:\(playlist.id)" {
+                    ProgressView()
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .contextMenu {
+            Button {
+                Task { await importNeteasePlaylist(playlist) }
+            } label: {
+                Label("导入到本地歌单", systemImage: "square.and.arrow.down")
+            }
+            .disabled(importingID != nil)
+        }
+    }
+
+    private func platformRow(_ ref: PlatformPlaylistRef,
+                             kind: LocalizedStringKey?) -> some View {
+        NavigationLink(value: Destination.platformPlaylist(ref)) {
+            HStack(spacing: 12) {
+                CachedAsyncImage(url: ref.coverURL?.resizedImageURL(192),
+                                 animated: false)
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: Theme.Radius.standard,
+                        style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ref.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        PlatformBadge(platformID: ref.platformID)
+                        if let trackCount = ref.trackCount {
+                            Text("\(trackCount) 首")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let kind {
+                            Text(kind)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                if importingID == ref.id {
+                    ProgressView()
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .contextMenu {
+            Button {
+                Task { await importPlatformPlaylist(ref) }
+            } label: {
+                Label("导入到本地歌单", systemImage: "square.and.arrow.down")
+            }
+            .disabled(importingID != nil)
+        }
+    }
+
+    // MARK: Sync / import actions
+
+    private func syncPlatformPlaylists() async {
+        async let qq: Void = loadQQPlaylists()
+        async let soda: Void = loadSodaPlaylists()
+        _ = await (qq, soda)
+    }
+
+    private func refreshAll() async {
+        async let netease: Void = account.refreshLibrary()
+        async let platforms: Void = syncPlatformPlaylists()
+        _ = await (netease, platforms)
+    }
+
+    private func loadQQPlaylists() async {
+        guard platformAccounts.hasQQCookie, !qqLoading else { return }
+        qqLoading = true
+        defer { qqLoading = false }
+        do {
+            qqPlaylists = try await QQMusicClient.userPlaylists()
+            qqError = nil
+        } catch {
+            qqError = error.localizedDescription
+            RunLogStore.shared.log(
+                "QQ音乐歌单同步失败：\(error.localizedDescription)",
+                level: .warning, category: "qqmusic")
+        }
+    }
+
+    private func loadSodaPlaylists() async {
+        guard platformAccounts.hasQishuiCookie, !sodaLoading else { return }
+        sodaLoading = true
+        defer { sodaLoading = false }
+        do {
+            sodaPlaylists = try await SodaMusicClient.userPlaylists()
+            sodaError = nil
+        } catch {
+            sodaError = error.localizedDescription
+        }
+    }
+
+    private func importNeteasePlaylist(_ playlist: PlaylistSummary) async {
+        importingID = "netease:\(playlist.id)"
+        defer { importingID = nil }
+        let content = PlaylistContent(playlistID: playlist.id)
+        await content.load(summary: playlist)
+        finishImport(name: playlist.name, platformID: "netease",
+                     tracks: content.tracks)
+    }
+
+    private func importPlatformPlaylist(_ ref: PlatformPlaylistRef) async {
+        importingID = ref.id
+        defer { importingID = nil }
+        do {
+            let result = try await AggregatePlatformService
+                .playlistDetail(ref: ref)
+            let title = result.playlist?.title.isEmpty == false
+                ? result.playlist!.title : ref.title
+            finishImport(name: title, platformID: ref.platformID,
+                         tracks: result.tracks.map { Track(platformRef: $0) })
+        } catch {
+            ToastCenter.shared.show(error.localizedDescription)
+        }
+    }
+
+    private func finishImport(name: String, platformID: String,
+                              tracks: [Track]) {
+        guard !tracks.isEmpty else {
+            ToastCenter.shared.show(String(localized: "歌单里没有可导入的歌曲"))
+            return
+        }
+        let source = AggregatePlatformService.displayName(for: platformID)
+        let result = store.importAsLocalPlaylist(
+            name: name,
+            intro: String(localized: "从\(source)同步导入"),
+            tracks: tracks)
+        ToastCenter.shared.show(String(localized:
+            "已导入到本地歌单「\(result.playlist.name)」（\(result.addedCount) 首）"))
     }
 
     @ViewBuilder

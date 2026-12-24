@@ -21,6 +21,7 @@ enum SodaMusicClient {
         case badResponse
         case emptyResponse
         case noPlayableURL
+        case playlistSyncUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -32,6 +33,9 @@ enum SodaMusicClient {
             case .noPlayableURL:
                 return String(localized:
                     "汽水音乐未能提供播放地址（可能需要登录或会员）")
+            case .playlistSyncUnavailable:
+                return String(localized:
+                    "已登录汽水音乐，但暂无法同步歌单（接口未开放或需要签名）")
             }
         }
     }
@@ -78,6 +82,51 @@ enum SodaMusicClient {
             throw ClientError.noPlayableURL
         }
         return url
+    }
+
+    // MARK: - Signed-in user's playlists
+
+    /// Best-effort pull of the signed-in account's playlists from the
+    /// Luna PC endpoints, with the stored session cookie attached.
+    /// Luna has no documented playlist-list endpoint and may demand
+    /// request signing (a_bogus); when every candidate answers with
+    /// nothing usable this throws `playlistSyncUnavailable` so the UI
+    /// can say so plainly instead of showing fake playlists.
+    static func userPlaylists() async throws -> [PlatformPlaylistRef] {
+        guard PlatformAccountStore.storedQishuiCookie != nil else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        for path in ["me/playlist/list", "user/playlist/list",
+                     "playlist/my_list"] {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/pc/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "cursor", value: ""),
+                .init(name: "count", value: "100"),
+            ]
+            guard let url = components.url,
+                  let data = try? await fetch(url),
+                  let playlists = try? parseUserPlaylists(data),
+                  !playlists.isEmpty else { continue }
+            return playlists
+        }
+        await logFailure("汽水歌单同步不可用：接口未返回可用歌单")
+        throw ClientError.playlistSyncUnavailable
+    }
+
+    /// Playlist detail for a synced 汽水 playlist, same best-effort
+    /// contract as `userPlaylists`.
+    static func playlistDetail(id: String) async throws
+        -> PlatformPlaylistResult {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/playlist/detail")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "playlist_id", value: id),
+            .init(name: "cursor", value: ""),
+            .init(name: "count", value: "500"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parsePlaylistDetail(data, playlistID: id)
     }
 
     private static func baseQueryItems() -> [URLQueryItem] {
@@ -155,6 +204,81 @@ enum SodaMusicClient {
         var seen = Set<String>()
         collectTracks(from: object, into: &tracks, seen: &seen)
         return PlatformSearchResult(tracks: tracks, playlists: [])
+    }
+
+    /// Collects playlist-shaped dicts (id + title + a track count or
+    /// cover) wherever Luna nests them. Track-shaped dicts are
+    /// excluded by requiring playlist-ish fields, so a search payload
+    /// never masquerades as a playlist list.
+    static func parseUserPlaylists(_ data: Data) throws
+        -> [PlatformPlaylistRef] {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { throw ClientError.badResponse }
+        var playlists: [PlatformPlaylistRef] = []
+        var seen = Set<String>()
+        collectPlaylists(from: object, into: &playlists, seen: &seen)
+        return playlists
+    }
+
+    private static func collectPlaylists(
+        from node: Any, into playlists: inout [PlatformPlaylistRef],
+        seen: inout Set<String>
+    ) {
+        if let dict = node as? [String: Any] {
+            if let ref = playlistRef(from: dict) {
+                if seen.insert(ref.playlistID).inserted {
+                    playlists.append(ref)
+                }
+                return
+            }
+            for value in dict.values {
+                collectPlaylists(from: value, into: &playlists, seen: &seen)
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                collectPlaylists(from: value, into: &playlists, seen: &seen)
+            }
+        }
+    }
+
+    private static func playlistRef(
+        from dict: [String: Any]
+    ) -> PlatformPlaylistRef? {
+        if let inner = dict["playlist"] as? [String: Any],
+           let ref = playlistRef(from: inner) {
+            return ref
+        }
+        guard let title = string(dict, ["title", "name"]), !title.isEmpty,
+              let id = idString(dict, ["playlist_id", "playlistId", "id"]),
+              !id.isEmpty else { return nil }
+        let count = intValue(dict, ["track_count", "trackCount",
+                                    "song_count", "count"])
+        let cover = coverURL(from: dict)
+        // A bare id+title is too weak (albums/artists look like that);
+        // require a count or a cover, and no artist list (a track).
+        guard count != nil || cover != nil,
+              artistNames(from: dict).isEmpty else { return nil }
+        return PlatformPlaylistRef(
+            platformID: platformID, playlistID: id, title: title,
+            coverURL: cover?.absoluteString, trackCount: count)
+    }
+
+    static func parsePlaylistDetail(_ data: Data, playlistID: String) throws
+        -> PlatformPlaylistResult {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { throw ClientError.badResponse }
+        var tracks: [PlatformTrackRef] = []
+        var seen = Set<String>()
+        collectTracks(from: object, into: &tracks, seen: &seen)
+        guard !tracks.isEmpty else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        let playlist = (try? parseUserPlaylists(data))?
+            .first { $0.playlistID == playlistID }
+        return PlatformPlaylistResult(
+            playlist: playlist ?? PlatformPlaylistRef(
+                platformID: platformID, playlistID: playlistID, title: ""),
+            tracks: tracks)
     }
 
     private static func collectTracks(
