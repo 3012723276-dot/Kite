@@ -37,6 +37,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/ios-dd" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build
       - name: Copy localization tables into app
         run: |
           cp -R Sources/Kite/Resources/*.lproj \
