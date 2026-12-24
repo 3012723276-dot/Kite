@@ -71,7 +71,7 @@ struct LoginCenterView: View {
 
     private var qishuiSubtitle: LocalizedStringKey {
         platformAccounts.hasQishuiCookie
-            ? "已登录" : "使用抖音账号扫码或验证码登录"
+            ? "已登录" : "使用汽水音乐 App 扫码登录"
     }
 
     private func row(icon: String, title: LocalizedStringKey,
@@ -290,12 +290,16 @@ struct QQQRLoginView: View {
 // MARK: - 汽水音乐 web sign-in (iOS)
 
 #if os(iOS)
-/// Soda desktop QR sign-in: the official passport page opened
-/// with Luna's aid and api.qishui.com as service, so the QR it
-/// renders is the Soda desktop login code — scanned with the
-/// Soda Music app (not Douyin) on a second device. The page's
-/// own security SDK signs the get_qrcode/check requests; a
-/// hand-rolled native call is refused (4031) without it.
+/// Soda client QR sign-in: the official Luna web client
+/// (www.qishui.com, the desktop client's web shell) opened in
+/// desktop mode; its 登录 entry renders the Soda desktop login
+/// QR — scanned with the Soda Music app (not Douyin) on a
+/// second device. Beta11 opened sso.douyin.com instead, whose
+/// session cookie died quickly and which the Luna API does not
+/// fully accept; the qishui.com session (with its refresh
+/// cookies) is the long-lived one. A hand-rolled native
+/// get_qrcode call is refused (4031) without the official
+/// security SDK, so the official page does the signing.
 /// On save, the session cookie is read
 /// from the web view's data store into the Keychain. This preserves
 /// the login state only — scene playlists still come from the
@@ -309,7 +313,7 @@ struct QishuiLoginView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（不是抖音扫）。登录后点右上角「保存登录态」。")
+            Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "请自备两台设备，点页面里的登录，用另一台设备的汽水音乐 App 扫码（不是抖音扫）。登录后点右上角「保存登录态」。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -404,16 +408,14 @@ private struct QishuiWebView: UIViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        // Official passport page with Luna's aid (386088) and
-        // api.qishui.com as the callback service — the Soda
-        // desktop login QR, scanned with the Soda Music app on
-        // a second device. qishui.douyin.com only serves a
-        // download landing page, so it is not an entry.
+        // Official Luna web client; tap 登录 there for the Soda
+        // desktop QR, scanned with the Soda Music app on a
+        // second device.
         webView.customUserAgent =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0 Safari/537.36"
-        if let url = URL(string: "https://sso.douyin.com/?aid=386088&service=https%3A%2F%2Fapi.qishui.com") {
+        if let url = URL(string: "https://www.qishui.com/") {
             webView.load(URLRequest(url: url))
         }
         return webView

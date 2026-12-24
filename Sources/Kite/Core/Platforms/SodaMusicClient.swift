@@ -240,9 +240,16 @@ enum SodaMusicClient {
         var meComponents = URLComponents(
             string: "https://api.qishui.com/luna/pc/me")!
         meComponents.queryItems = baseQueryItems()
-        guard let meData = try? await fetchPreferringWeb(meComponents.url!),
-              let userID = parseUserID(meData) else {
-            await logFailure("汽水歌单同步不可用：pc/me 未返回账号")
+        var meData = try? await fetchPreferringWeb(meComponents.url!)
+        if meData.flatMap(parseUserID) == nil {
+            // Session may just need rotating: visit the Luna web
+            // client with the stored cookie, harvest its refreshed
+            // Set-Cookie fields, then retry pc/me once.
+            await refreshSession()
+            meData = try? await fetchPreferringWeb(meComponents.url!)
+        }
+        guard let meData, let userID = parseUserID(meData) else {
+            await logFailure("汽水歌单同步不可用：pc/me 未返回账号（登录态可能已失效，请重新扫码登录）")
             throw ClientError.playlistSyncUnavailable
         }
         var components = URLComponents(
@@ -567,6 +574,38 @@ enum SodaMusicClient {
         return try await fetch(url)
     }
 
+    /// Rotates the stored session against the Luna web client
+    /// and merges any refreshed cookies back into the Keychain.
+    static func refreshSession() async {
+        guard let cookie = PlatformAccountStore.storedQishuiCookie
+        else { return }
+        var request = URLRequest(
+            url: URL(string: "https://www.qishui.com/")!)
+        request.timeoutInterval = 10
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        guard let (_, response) = try? await URLSession.shared
+                .data(for: request),
+              let http = response as? HTTPURLResponse,
+              let url = http.url else { return }
+        let fields = QQQRLoginClient.setCookieFields(
+            from: http.allHeaderFields, url: url)
+        var refreshed: [String: String] = [:]
+        for field in fields where !field.value.isEmpty {
+            refreshed[field.name] = field.value
+        }
+        if !refreshed.isEmpty {
+            PlatformAccountStore.updateQishuiCookie(
+                refreshed: refreshed)
+            await logFailure(
+                "汽水登录态已刷新 cookie 名：\(refreshed.keys.sorted().joined(separator: ","))")
+        }
+    }
+
     // MARK: - Share-link import (zero-login fallback)
 
     /// Extracts a Soda playlist id from pasted share text: a full
@@ -809,21 +848,44 @@ enum SodaMusicClient {
         return []
     }
 
-    private static func coverURL(from dict: [String: Any]?) -> URL? {
+    /// Luna image envelope (verified live 2026-12-24):
+    /// `url_cover: {uri, urls: ["https://p3-luna.douyinpic.com/img/"],
+    /// template_prefix: "tplv-b829550vbb"}` — the urls are bare
+    /// prefixes; the playable cover is prefix + uri +
+    /// "~<template_prefix>-crop-center:300:300.jpeg" (200 JPEG;
+    /// prefix alone and prefix+uri both 400). Other envelopes
+    /// carry complete urls in `url_list`.
+    static func coverURL(from dict: [String: Any]?) -> URL? {
         guard let dict else { return nil }
         for key in ["url_cover", "cover", "cover_url", "pic_url",
-                    "album_pic"] {
-            if let cover = dict[key] as? [String: Any],
-               let urls = cover["urls"] as? [String],
-               let first = urls.first, let url = URL(string: first) {
-                return url
+                    "album_pic", "url_avatar"] {
+            if let cover = dict[key] as? [String: Any] {
+                if let url = lunaImageURL(from: cover) { return url }
             }
             if let value = dict[key] as? String,
-               let url = URL(string: value), url.scheme == "https" {
+               let url = URL(string: value), url.scheme == "https",
+               !value.hasSuffix("/img/") {
                 return url
             }
         }
         return nil
+    }
+
+    static func lunaImageURL(from cover: [String: Any]) -> URL? {
+        if let list = (cover["url_list"] as? [String])
+            ?? (cover["urls"] as? [String]),
+           let complete = list.first(where: {
+               $0.hasPrefix("https://") && !$0.hasSuffix("/img/")
+           }), let url = URL(string: complete) {
+            return url
+        }
+        guard let uri = cover["uri"] as? String, !uri.isEmpty,
+              let prefix = (cover["urls"] as? [String])?.first,
+              prefix.hasPrefix("https://") else { return nil }
+        let template = cover["template_prefix"] as? String
+            ?? "tplv-b829550vbb"
+        return URL(string: prefix + uri
+            + "~\(template)-crop-center:300:300.jpeg")
     }
 
     /// Finds the player-info URL inside a `track_v2` payload.

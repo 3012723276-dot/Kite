@@ -908,3 +908,7 @@
 "这里还没有歌曲" = "No songs here yet";
 "未登录网易云音乐" = "Not signed in to NetEase Cloud Music";
 "未找到我喜欢的音乐歌单" = "Liked Songs playlist not found";
+"QQ音乐接口返回异常（HTTP %lld）" = "QQ Music returned an unexpected response (HTTP %lld)";
+"QQ音乐接口返回异常（code %lld）" = "QQ Music returned an unexpected response (code %lld)";
+"使用汽水音乐 App 扫码登录" = "Scan with the Soda Music app";
+"请自备两台设备，点页面里的登录，用另一台设备的汽水音乐 App 扫码（不是抖音扫）。登录后点右上角「保存登录态」。" = "Use two devices: tap Sign In on the page and scan with the Soda Music app on the other device (not Douyin). Then tap Save Session at the top right.";

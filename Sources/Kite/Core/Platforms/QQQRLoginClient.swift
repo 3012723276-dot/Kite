@@ -239,6 +239,11 @@ final class QQQRLoginClient {
         } else {
             await logFailure("QQ扫码登录：authorize/换证未成功，回退 p_skey 登录态")
         }
+        // Names only, never values: tells a fallback-only session
+        // (uin+p_skey, which QQ Music endpoints reject) apart from
+        // a full qm_keyst session in the run log.
+        await logFailure(
+            "QQ扫码登录 cookie 名：\(fields.keys.sorted().joined(separator: ","))")
         _ = try? await get(URL(string: "https://y.qq.com/")!)
         for (key, value) in currentCookieFields()
         where fields[key] == nil { fields[key] = value }
@@ -316,7 +321,8 @@ final class QQQRLoginClient {
             stopRedirects: true)
         if let location = response.value(
             forHTTPHeaderField: "Location"),
-           let url = URL(string: location),
+           let url = URL(string: location,
+                         relativeTo: request.url)?.absoluteURL,
            let code = Self.queryValue("code", in: url) {
             return code
         }
@@ -326,6 +332,32 @@ final class QQQRLoginClient {
         }
         let text = String(data: data, encoding: .utf8) ?? ""
         if let code = Self.codeInText(text) { return code }
+        // Second attempt: GET authorize following redirects (the
+        // harvester keeps every hop's cookies); an already-granted
+        // app redirects straight to wx_redirect with the code.
+        var get = URLComponents(
+            string: "https://graph.qq.com/oauth2.0/authorize")!
+        get.queryItems = [
+            .init(name: "response_type", value: "code"),
+            .init(name: "client_id", value: Self.thirdPartyAppID),
+            .init(name: "redirect_uri",
+                  value: "https://y.qq.com/portal/wx_redirect.html"
+                    + "?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F"),
+            .init(name: "scope", value: "get_user_info,get_app_friends"),
+            .init(name: "state", value: "state"),
+        ]
+        let (pageData, pageResponse) = try await perform(
+            URLRequest(url: get.url!), referer: "https://graph.qq.com/")
+        if let url = pageResponse.url,
+           let code = Self.queryValue("code", in: url) {
+            return code
+        }
+        if let code = Self.codeInText(
+            String(data: pageData, encoding: .utf8) ?? "") {
+            return code
+        }
+        await logFailure(
+            "QQ扫码登录：authorize 未返回 code（HTTP \(response.statusCode)/\(pageResponse.statusCode)）")
         throw LoginError.stageFailed("authorize")
     }
 
@@ -333,26 +365,57 @@ final class QQQRLoginClient {
     /// via musicu (the same call the web player makes after the
     /// wx_redirect landing).
     private func exchangeCode(_ code: String) async throws -> [String: String] {
-        var request = URLRequest(
-            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let uin = currentCookieFields()["uin"]
             .map { $0.hasPrefix("o") ? String($0.dropFirst()) : $0 } ?? "0"
-        let body: [String: Any] = [
-            "comm": ["uin": Int(uin) ?? 0, "format": "json", "ct": 24,
-                     "cv": 0, "g_tk": Self.gTK(
-                        currentCookieFields()["p_skey"] ?? "")],
-            "req": ["module": "music.login.LoginServer",
-                    "method": "QQConnectLogin",
-                    "param": ["code": code]],
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await perform(request)
-        guard let fields = Self.parseCredential(data) else {
-            throw LoginError.stageFailed("exchange")
+        // The web player has shipped both `req` and `req_1`
+        // envelopes for this module; try both before giving up.
+        for envelope in ["req", "req_1"] {
+            var request = URLRequest(
+                url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json",
+                             forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = [
+                "comm": ["uin": Int(uin) ?? 0, "format": "json",
+                         "ct": 24, "cv": 4747474,
+                         "g_tk": Int(Self.gTK(
+                            currentCookieFields()["p_skey"] ?? ""))],
+                envelope: ["module": "music.login.LoginServer",
+                           "method": "QQConnectLogin",
+                           "param": ["code": code]],
+            ]
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: body)
+            guard let (data, _) = try? await perform(request) else {
+                continue
+            }
+            if let fields = Self.parseCredential(data) {
+                return fields
+            }
+            await logFailure(
+                "QQ扫码登录：QQConnectLogin(\(envelope)) 未返回 musickey，code=\(Self.responseCodes(data))")
         }
-        return fields
+        throw LoginError.stageFailed("exchange")
+    }
+
+    /// Numeric `code` fields anywhere in a musicu reply, for the
+    /// run log (codes only — never credential values).
+    nonisolated static func responseCodes(_ data: Data) -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return "unparseable" }
+        var codes: [String] = []
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let code = dict["code"] as? NSNumber {
+                    codes.append(code.stringValue)
+                }
+                dict.values.forEach(walk)
+            } else if let array = node as? [Any] {
+                array.forEach(walk)
+            }
+        }
+        walk(root)
+        return codes.isEmpty ? "none" : codes.joined(separator: "/")
     }
 
     // MARK: - Transport
@@ -539,12 +602,19 @@ final class QQQRLoginClient {
 
     /// Finds `code=...` inside an authorize HTML/JS landing page.
     nonisolated static func codeInText(_ text: String) -> String? {
-        guard let range = text.range(of: "code=") else { return nil }
-        let tail = text[range.upperBound...]
-        let code = tail.prefix {
-            $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-"
+        // OAuth codes are long; short code= values in the page are
+        // error codes. Scan every occurrence, keep the first long
+        // one.
+        var search = text.startIndex
+        while let range = text.range(of: "code=",
+                                     range: search..<text.endIndex) {
+            let code = text[range.upperBound...].prefix {
+                $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-"
+            }
+            if code.count >= 16 { return String(code) }
+            search = range.upperBound
         }
-        return code.count >= 8 ? String(code) : nil
+        return nil
     }
 
     /// Extracts the QQ Music credential from a QQConnectLogin reply,
@@ -560,7 +630,7 @@ final class QQQRLoginClient {
                         ?? (value as? NSNumber)?.stringValue
                     if let text, !text.isEmpty {
                         switch key.lowercased() {
-                        case "musickey", "qm_keyst", "qqmusic_key":
+                        case "musickey", "qm_keyst", "qqmusic_key", "keyst", "music_key":
                             if found["qm_keyst"] == nil {
                                 found["qm_keyst"] = text
                             }

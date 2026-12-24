@@ -62,61 +62,93 @@ enum AggregatePlatformService {
 
     /// Searches QQ Music plus every enabled search-capable plugin.
     /// `includeQQ` / `includePlugins` back the source picker.
+    /// Sources run concurrently with a per-source timeout, so one
+    /// hung platform (Beta11: QQ's dead endpoint) cannot stall
+    /// switching to the others. Cancellation is silent — a
+    /// superseded search never surfaces as an error group.
     @MainActor
     static func search(keyword: String, includeQQ: Bool,
                        includeSoda: Bool = false,
                        includePlugins: Bool) async -> [PlatformResultGroup] {
+        async let qq: PlatformResultGroup? = includeQQ
+            ? await sourceGroup(
+                platformID: QQMusicClient.platformID,
+                displayName: QQMusicClient.displayName,
+                { try await QQMusicClient.searchSongs(keyword: keyword) })
+            : nil
+        async let soda: PlatformResultGroup? = includeSoda
+            ? await sourceGroup(
+                platformID: SodaMusicClient.platformID,
+                displayName: SodaMusicClient.displayName,
+                { try await SodaMusicClient.searchSongs(keyword: keyword) })
+            : nil
+        async let plugins: [PlatformResultGroup] = includePlugins
+            ? await pluginGroups(keyword: keyword) : []
         var groups: [PlatformResultGroup] = []
-        if includeQQ {
-            do {
-                async let songs = QQMusicClient.searchSongs(keyword: keyword)
-                async let playlists = QQMusicClient.searchPlaylists(keyword: keyword)
-                var result = try await songs
-                result.playlists = (try? await playlists) ?? []
-                groups.append(normalizedGroup(
-                    platformID: QQMusicClient.platformID,
-                    displayName: QQMusicClient.displayName, result: result))
-            } catch {
-                groups.append(PlatformResultGroup(
-                    platformID: QQMusicClient.platformID,
-                    displayName: QQMusicClient.displayName,
-                    errorMessage: error.localizedDescription))
-            }
-        }
-        if includeSoda {
-            do {
-                let result = try await SodaMusicClient.searchSongs(
-                    keyword: keyword)
-                groups.append(normalizedGroup(
-                    platformID: SodaMusicClient.platformID,
-                    displayName: SodaMusicClient.displayName,
-                    result: result))
-            } catch {
-                groups.append(PlatformResultGroup(
-                    platformID: SodaMusicClient.platformID,
-                    displayName: SodaMusicClient.displayName,
-                    errorMessage: error.localizedDescription))
-            }
-        }
-        if includePlugins {
-            for plugin in enabledPlugins(capability: .search) {
-                do {
-                    let result = try await pluginSearch(plugin: plugin, keyword: keyword)
-                    groups.append(normalizedGroup(
-                        platformID: plugin.id,
-                        displayName: plugin.manifest.name, result: result))
-                } catch {
-                    groups.append(PlatformResultGroup(
-                        platformID: plugin.id,
-                        displayName: plugin.manifest.name,
-                        errorMessage: error.localizedDescription))
-                    RunLogStore.shared.log(
-                        "插件平台搜索失败（\(plugin.manifest.name)）：\(error.localizedDescription)",
-                        level: .warning, category: "platforms")
-                }
-            }
+        if let group = await qq { groups.append(group) }
+        if let group = await soda { groups.append(group) }
+        groups += await plugins
+        return groups
+    }
+
+    @MainActor
+    private static func pluginGroups(keyword: String) async
+        -> [PlatformResultGroup] {
+        var groups: [PlatformResultGroup] = []
+        for plugin in enabledPlugins(capability: .search) {
+            if Task.isCancelled { break }
+            groups.append(await sourceGroup(
+                platformID: plugin.id,
+                displayName: plugin.manifest.name) {
+                try await pluginSearch(plugin: plugin, keyword: keyword)
+            })
         }
         return groups
+    }
+
+    @MainActor
+    private static func sourceGroup(
+        platformID: String, displayName: String,
+        _ work: @escaping () async throws -> PlatformSearchResult
+    ) async -> PlatformResultGroup {
+        do {
+            let result = try await withTimeout(seconds: 8, work)
+            return normalizedGroup(platformID: platformID,
+                                   displayName: displayName,
+                                   result: result)
+        } catch is CancellationError {
+            return PlatformResultGroup(platformID: platformID,
+                                       displayName: displayName)
+        } catch {
+            if (error as? URLError)?.code == .cancelled {
+                return PlatformResultGroup(platformID: platformID,
+                                           displayName: displayName)
+            }
+            RunLogStore.shared.log(
+                "平台搜索失败（\(displayName)）：\(error.localizedDescription)",
+                level: .warning, category: "platforms")
+            return PlatformResultGroup(
+                platformID: platformID, displayName: displayName,
+                errorMessage: error.localizedDescription)
+        }
+    }
+
+    private static func withTimeout<T: Sendable>(
+        seconds: Double,
+        _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw URLError(.timedOut)
+            }
+            return first
+        }
     }
 
     @MainActor

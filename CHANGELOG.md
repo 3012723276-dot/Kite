@@ -7,6 +7,24 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta12 - 2026-12-24
+
+### Fixed
+
+- QQ Music search works again: the legacy search endpoints now answer HTTP 500 / code -3003 unsigned, so search moved to musicu's desktop search module with the signed-in cookie attached, falling back to the smartbox suggestions when the result list is filtered empty. QQ QR sign-in exchange is hardened (relative authorize redirects, a GET authorize retry, both req/req_1 QQConnectLogin envelopes) so it can reach the full qm_keyst session the playlist/profile endpoints accept instead of the p_skey-only fallback; the run log records cookie names and API/HTTP codes (never values) so a failure says exactly where it broke.
+- Soda Music sign-in opens the official Luna web client (www.qishui.com) for the Soda desktop QR instead of sso.douyin.com, whose session died quickly; the saved qishui.com session is refreshed against the web client and merged back before playlist sync retries pc/me → pc/user/playlist.
+- Search source switching no longer shows the previous source's content under the newly selected tab, stutters, or flashes a cancellation error: results are cached per query and source set, sources load concurrently with a per-source timeout so one hung platform cannot stall the others, and superseded loads are dropped silently.
+- Soda Music search covers load again: Luna image envelopes carry a bare CDN prefix plus uri/template, and the full cover URL is now assembled from them (verified live) instead of using the prefix alone.
+
+---
+
+### 修复
+
+- QQ音乐搜索恢复：旧搜索接口无签名时已返回 HTTP 500 / code -3003，搜索改走 musicu 桌面搜索模块并带已登录 cookie，结果被过滤为空时用智能提示兜底。QQ扫码换证加固（authorize 相对重定向、GET 重试、QQConnectLogin 的 req/req_1 两种信封都试），尽量拿到歌单/资料接口认的完整 qm_keyst 登录态，而不是只有 p_skey 的回退态；运行日志只记 cookie 名与接口/HTTP code（不记值），失败能定位到具体一步。
+- 汽水音乐登录改打开官方 Luna 网页客户端（www.qishui.com）出汽水桌面端二维码，不再用活不久的 sso.douyin.com 登录态；歌单同步前会先向网页客户端刷新已存登录态并合并回钥匙串，再重试 pc/me → pc/user/playlist。
+- 搜索来源切换不再出现选中与内容错位、卡顿或「已取消」报错：结果按关键词与来源组合缓存，各来源并发加载并带单来源超时，一个平台卡住不拖其他来源，被取代的加载静默丢弃。
+- 汽水音乐搜索封面恢复：Luna 图片字段是 CDN 前缀加 uri/模板，现按实测形状拼出完整封面地址，不再只用前缀。
+
 ## iOS 0.1.7-Beta11 - 2026-12-24
 
 ### Added

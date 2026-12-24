@@ -28,53 +28,113 @@ enum QQMusicClient {
 
     enum ClientError: LocalizedError {
         case badResponse
+        case httpStatus(Int)
+        case apiCode(Int)
         case noPlayableURL
 
         var errorDescription: String? {
             switch self {
             case .badResponse: return String(localized: "QQ音乐接口返回异常")
+            case .httpStatus(let code):
+                return String(format: String(localized:
+                    "QQ音乐接口返回异常（HTTP %lld）"), Int64(code))
+            case .apiCode(let code):
+                return String(format: String(localized:
+                    "QQ音乐接口返回异常（code %lld）"), Int64(code))
             case .noPlayableURL: return String(localized: "QQ音乐未能提供播放地址（可能需要登录或会员）")
             }
         }
     }
 
+    /// musicu comm block with the signed-in identity when present;
+    /// the desktop search module filters anonymous requests
+    /// (is_filter < 0, empty lists) when these fields are missing.
+    static func musicuComm() -> [String: Any] {
+        let uin = Int(PlatformAccountStore.storedQQUin ?? "") ?? 0
+        return ["ct": 24, "cv": 4747474, "format": "json",
+                "inCharset": "utf-8", "outCharset": "utf-8",
+                "notice": 0, "platform": "yqq.json",
+                "needNewCode": 1, "uin": uin,
+                "g_tk_new_20200303": Int(gTK), "g_tk": Int(gTK)]
+    }
+
     // MARK: - Search / browse
 
+    /// Beta12: the legacy soso endpoints now answer 500 /
+    /// code -3003 unsigned, so search moved to musicu's desktop
+    /// search module (the one the current web player uses), with
+    /// the stored cookie attached by `fetch`. When musicu still
+    /// filters the result list empty (is_filter < 0), smartbox —
+    /// verified live — supplies a small unpaged fallback instead
+    /// of an error or fake results.
     static func searchSongs(keyword: String, page: Int = 1,
                             pageSize: Int = 30) async throws -> PlatformSearchResult {
-        var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp")!
-        components.queryItems = [
-            .init(name: "ct", value: "24"),
-            .init(name: "qqmusic_ver", value: "1298"),
-            .init(name: "new_json", value: "1"),
-            .init(name: "remoteplace", value: "txt.yqq.song"),
-            .init(name: "t", value: "0"),
-            .init(name: "aggr", value: "1"),
-            .init(name: "cr", value: "1"),
-            .init(name: "catZhida", value: "1"),
-            .init(name: "lossless", value: "0"),
-            .init(name: "flag_qc", value: "0"),
-            .init(name: "p", value: String(page)),
-            .init(name: "n", value: String(pageSize)),
-            .init(name: "w", value: keyword),
-            .init(name: "format", value: "json"),
-        ]
-        let data = try await fetch(components.url!)
-        return try parseSearchSongs(data)
+        let data = try await musicuSearch(keyword: keyword, page: page,
+                                          pageSize: pageSize)
+        var result = try parseMusicuSearch(data)
+        if result.tracks.isEmpty, page == 1 {
+            await logFailure(
+                "QQ音乐搜索结果为空（is_filter=\(musicuSearchFilter(data) ?? 0)），改用智能提示兜底")
+            if var fallback = try? await smartboxSearch(keyword: keyword),
+               !fallback.tracks.isEmpty {
+                fallback.playlists = result.playlists
+                result = fallback
+            }
+        }
+        return result
     }
 
     static func searchPlaylists(keyword: String, page: Int = 0,
                                 pageSize: Int = 20) async throws -> [PlatformPlaylistRef] {
+        let data = try await musicuSearch(keyword: keyword,
+                                          page: page + 1,
+                                          pageSize: pageSize)
+        return try parseMusicuSearch(data).playlists
+    }
+
+    private static func musicuSearch(keyword: String, page: Int,
+                                     pageSize: Int) async throws -> Data {
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "comm": musicuComm(),
+            "req_1": [
+                "module": "music.search.SearchCgiService",
+                "method": "DoSearchForQQMusicDesktop",
+                "param": [
+                    "remoteplace": "txt.mqq.all",
+                    "searchid": String(Int64(
+                        Date().timeIntervalSince1970 * 1000)),
+                    "search_type": 0,
+                    "query": keyword,
+                    "page_num": page,
+                    "num_per_page": pageSize,
+                ],
+            ],
+        ])
+        return try await fetch(request)
+    }
+
+    private static func smartboxSearch(keyword: String) async throws
+        -> PlatformSearchResult {
         var components = URLComponents(
-            string: "https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist")!
+            string: "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg")!
         components.queryItems = [
-            .init(name: "page_no", value: String(page)),
-            .init(name: "num_per_page", value: String(pageSize)),
-            .init(name: "query", value: keyword),
+            .init(name: "key", value: keyword),
             .init(name: "format", value: "json"),
+            .init(name: "g_tk", value: String(gTK)),
         ]
-        let data = try await fetch(components.url!)
-        return try parseSearchPlaylists(data)
+        return try parseSmartboxSearch(try await fetch(components.url!))
+    }
+
+    private static func logFailure(_ message: String) async {
+        await MainActor.run {
+            RunLogStore.shared.log(message, level: .warning,
+                                   category: "qqmusic")
+        }
     }
 
     static func playlistDetail(id: String) async throws -> PlatformPlaylistResult {
@@ -498,13 +558,13 @@ enum QQMusicClient {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                throw ClientError.badResponse
+                throw ClientError.httpStatus(http.statusCode)
             }
             return data
         } catch {
             await MainActor.run {
                 RunLogStore.shared.log(
-                    "QQ音乐请求失败：\(error.localizedDescription)",
+                    "QQ音乐请求失败（\(request.url?.path ?? "?")）：\(error.localizedDescription)",
                     level: .warning, category: "qqmusic")
             }
             throw error
@@ -594,6 +654,66 @@ enum QQMusicClient {
                 coverURL: string(item, ["imgurl", "picurl", "cover"]),
                 trackCount: int(item, ["song_count", "songnum"]))
         }
+    }
+
+    /// musicu desktop search: `req_1.data.body.song.list` /
+    /// `songlist.list`, song objects in the same shape trackRef
+    /// already reads. A non-zero module code is an explicit error.
+    static func parseMusicuSearch(_ data: Data) throws -> PlatformSearchResult {
+        let root = try jsonObject(data)
+        let req = dict(root["req_1"])
+        if let code = int(req, ["code"]), code != 0 {
+            throw ClientError.apiCode(code)
+        }
+        let body = dict(dict(req["data"])["body"])
+        let tracks = array(dict(body["song"])["list"])
+            .compactMap(trackRef(from:))
+        let playlists = array(dict(body["songlist"])["list"])
+            .compactMap { item -> PlatformPlaylistRef? in
+                guard let id = string(item, ["dissid", "tid", "id"])
+                else { return nil }
+                return PlatformPlaylistRef(
+                    platformID: platformID, playlistID: id,
+                    title: string(item, ["dissname", "name", "title"]) ?? "",
+                    coverURL: string(item, ["imgurl", "picurl", "cover"]),
+                    trackCount: int(item, ["song_count", "songnum"]))
+            }
+        let meta = dict(dict(req["data"])["meta"])
+        let total = int(meta, ["sum"]) ?? tracks.count
+        return PlatformSearchResult(
+            tracks: tracks, playlists: playlists,
+            hasMore: tracks.count < total)
+    }
+
+    static func musicuSearchFilter(_ data: Data) -> Int? {
+        guard let root = try? jsonObject(data) else { return nil }
+        return int(dict(dict(dict(root["req_1"])["data"])["meta"]),
+                   ["is_filter"])
+    }
+
+    /// smartbox fallback: `data.song.itemlist` rows carry
+    /// mid/name/singer only — no album or duration, left nil
+    /// rather than invented.
+    static func parseSmartboxSearch(_ data: Data) throws -> PlatformSearchResult {
+        let root = try jsonObject(data)
+        if let code = int(root, ["code"]), code != 0 {
+            throw ClientError.apiCode(code)
+        }
+        let tracks = array(dict(dict(root["data"])["song"])["itemlist"])
+            .compactMap { item -> PlatformTrackRef? in
+                guard let mid = string(item, ["mid"]) else { return nil }
+                var extra: [String: String] = [:]
+                if let songID = string(item, ["id", "docid"]) {
+                    extra["songID"] = songID
+                }
+                return PlatformTrackRef(
+                    platformID: platformID, trackID: mid,
+                    title: string(item, ["name"]) ?? "",
+                    artist: string(item, ["singer"]) ?? "",
+                    album: nil, durationMS: nil, coverURL: nil,
+                    extra: extra.isEmpty ? nil : extra)
+            }
+        return PlatformSearchResult(tracks: tracks)
     }
 
     static func parsePlaylistDetail(_ data: Data,
@@ -687,7 +807,15 @@ enum QQMusicClient {
     static func parseUserPlaylists(_ data: Data) throws -> UserPlaylists {
         let root = try jsonObject(data)
         let payload = dict(root["data"])
-        guard !payload.isEmpty else { throw ClientError.badResponse }
+        guard !payload.isEmpty else {
+            // Signed-out / fallback-only cookies answer code 1000
+            // with empty data; surface the code instead of a
+            // generic failure so the log says why.
+            if let code = int(root, ["code"]), code != 0 {
+                throw ClientError.apiCode(code)
+            }
+            throw ClientError.badResponse
+        }
         func rows(_ value: Any?) -> [PlatformPlaylistRef] {
             var seen = Set<String>()
             return array(value).compactMap { item -> PlatformPlaylistRef? in

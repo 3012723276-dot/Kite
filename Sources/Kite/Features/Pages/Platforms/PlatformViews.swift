@@ -107,7 +107,16 @@ struct AggregateSearchView: View {
     @ObservedObject private var pluginManager = PluginManager.shared
     @State private var groups: [PlatformResultGroup] = []
     @State private var isLoading = false
-    @State private var loadedQuery = ""
+    /// Results cached per query+source-set: switching back to a
+    /// source already loaded for this query is instant and never
+    /// re-requests (Beta11 keyed only on the query, so switching
+    /// sources kept the previous source's content on screen).
+    @State private var cache: [String: [PlatformResultGroup]] = [:]
+    @State private var generation = 0
+
+    private var cacheKey: String {
+        "\(query)|\(includeQQ)|\(includeSoda)|\(includePlugins)"
+    }
 
     private var hasSearchPlugins: Bool {
         !AggregatePlatformService.enabledPlugins(capability: .search).isEmpty
@@ -234,13 +243,28 @@ struct AggregateSearchView: View {
             groups = []
             return
         }
-        guard force || loadedQuery != trimmed || groups.isEmpty else { return }
+        let key = cacheKey
+        if !force, let cached = cache[key] {
+            groups = cached
+            isLoading = false
+            return
+        }
+        generation += 1
+        let ticket = generation
         isLoading = true
-        defer { isLoading = false }
-        loadedQuery = trimmed
-        groups = await AggregatePlatformService.search(
+        let result = await AggregatePlatformService.search(
             keyword: trimmed, includeQQ: includeQQ,
             includeSoda: includeSoda, includePlugins: includePlugins)
+        // A newer switch superseded this load, or the task was
+        // cancelled by switching away: drop the result silently
+        // instead of painting another source's content or an
+        // "已取消" error.
+        guard ticket == generation, !Task.isCancelled else { return }
+        isLoading = false
+        groups = result
+        if result.contains(where: { !$0.isEmpty }) {
+            cache[key] = result
+        }
     }
 }
 

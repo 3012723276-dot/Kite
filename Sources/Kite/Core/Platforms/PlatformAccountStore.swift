@@ -132,6 +132,33 @@ final class PlatformAccountStore: ObservableObject {
         RunLogStore.shared.log("汽水音乐账号已登录", category: "qishui")
     }
 
+    /// Merges refreshed Set-Cookie fields into the stored session
+    /// (names only are ever logged). Keeps the long-lived refresh
+    /// cookies (sid_guard / sessionid_ss / uid_tt ...) the Luna
+    /// web client rotates, instead of freezing the login-day set.
+    nonisolated static func mergedQishuiCookie(
+        existing: String, refreshed: [String: String]
+    ) -> String {
+        var fields = cookieFields(existing)
+        for (key, value) in refreshed where !value.isEmpty {
+            fields[key] = value
+        }
+        return fields.keys.sorted()
+            .map { "\($0)=\(fields[$0] ?? "")" }
+            .joined(separator: "; ")
+    }
+
+    nonisolated static func updateQishuiCookie(
+        refreshed: [String: String]
+    ) {
+        guard let existing = storedQishuiCookie, !refreshed.isEmpty
+        else { return }
+        let merged = mergedQishuiCookie(existing: existing,
+                                        refreshed: refreshed)
+        guard isPlausibleQishuiCookie(merged) else { return }
+        keychainWrite(merged, account: qishuiCookieAccount)
+    }
+
     func clearQishuiCookie() {
         Self.keychainDelete(account: Self.qishuiCookieAccount)
         hasQishuiCookie = false
