@@ -12,6 +12,16 @@ struct LibraryView: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openLogin) private var openLogin
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #if os(iOS)
+    /// QQ音乐/汽水音乐 created playlists synced for the
+    /// 创建的歌单 section (Beta14). Empty until loaded, and stays
+    /// empty when a platform is signed out or sync fails — the
+    /// section never invents rows.
+    @State private var qqCreatedPlaylists: [PlatformPlaylistRef] = []
+    @State private var sodaPlaylists: [PlatformPlaylistRef] = []
+    @ObservedObject private var localPlaylists =
+        LocalAggregatePlaylistStore.shared
+    #endif
 
     /// Stage 3: iPhone landscape turns the library into a Cover Flow.
     /// Portrait (and iPad/Mac, whose vertical size class is regular)
@@ -47,7 +57,33 @@ struct LibraryView: View {
                 await account.refreshLibrary()
             }
         }
+        #if os(iOS)
+        .task { await loadPlatformCreatedPlaylists() }
+        #endif
     }
+
+    #if os(iOS)
+    /// QQ: only the created bucket (collected playlists stay out
+    /// of 创建的歌单). Soda's account endpoint returns the user's
+    /// own playlists without a created/collected split, so they
+    /// are shown as returned; failure leaves the rows absent.
+    private func loadPlatformCreatedPlaylists() async {
+        async let qq: [PlatformPlaylistRef] = {
+            guard PlatformAccountStore.storedQQUin != nil,
+                  let playlists = try? await QQMusicClient.userPlaylists()
+            else { return [] }
+            return playlists.created
+        }()
+        async let soda: [PlatformPlaylistRef] = {
+            guard PlatformAccountStore.storedQishuiCookie != nil,
+                  let playlists = try? await SodaMusicClient.userPlaylists()
+            else { return [] }
+            return playlists
+        }()
+        qqCreatedPlaylists = await qq
+        sodaPlaylists = await soda
+    }
+    #endif
 
 
     /// Row-icon color: monochrome black/white following the color
@@ -118,21 +154,6 @@ struct LibraryView: View {
                     }
                 }
 
-                if !account.createdPlaylists.isEmpty {
-                    Section("创建的歌单") {
-                        ForEach(account.createdPlaylists) { playlist in
-                            playlistRow(playlist)
-                        }
-                    }
-                }
-
-                if !account.subscribedPlaylists.isEmpty {
-                    Section("收藏的歌单") {
-                        ForEach(account.subscribedPlaylists) { playlist in
-                            playlistRow(playlist)
-                        }
-                    }
-                }
             } else {
                 Section {
                     Button {
@@ -152,6 +173,39 @@ struct LibraryView: View {
                             }
                         }
                         .padding(.vertical, 6)
+                    }
+                }
+            }
+
+            // 创建的歌单 aggregates every signed-in platform
+            // (Beta14): NetEase + QQ音乐 created + 汽水音乐 own
+            // playlists, each row badged with its platform.
+            // Collected playlists never enter this section.
+            if hasCreatedPlaylists {
+                Section("创建的歌单") {
+                    #if os(iOS)
+                    ForEach(localPlaylists.playlists) { playlist in
+                        localPlaylistRow(playlist)
+                    }
+                    #endif
+                    ForEach(account.createdPlaylists) { playlist in
+                        playlistRow(playlist, showsBadge: true)
+                    }
+                    #if os(iOS)
+                    ForEach(qqCreatedPlaylists) { ref in
+                        platformPlaylistRow(ref)
+                    }
+                    ForEach(sodaPlaylists) { ref in
+                        platformPlaylistRow(ref)
+                    }
+                    #endif
+                }
+            }
+
+            if !account.subscribedPlaylists.isEmpty {
+                Section("收藏的歌单") {
+                    ForEach(account.subscribedPlaylists) { playlist in
+                        playlistRow(playlist)
                     }
                 }
             }
@@ -232,7 +286,19 @@ struct LibraryView: View {
         }
     }
 
-    private func playlistRow(_ playlist: PlaylistSummary) -> some View {
+    private var hasCreatedPlaylists: Bool {
+        #if os(iOS)
+        !account.createdPlaylists.isEmpty
+            || !localPlaylists.playlists.isEmpty
+            || !qqCreatedPlaylists.isEmpty
+            || !sodaPlaylists.isEmpty
+        #else
+        !account.createdPlaylists.isEmpty
+        #endif
+    }
+
+    private func playlistRow(_ playlist: PlaylistSummary,
+                             showsBadge: Bool = false) -> some View {
         NavigationLink(value: Destination.playlist(playlist.id)) {
             HStack(spacing: 10) {
                 CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
@@ -242,13 +308,74 @@ struct LibraryView: View {
                     Text(playlist.name)
                         .font(.system(size: 14))
                         .lineLimit(1)
-                    Text("\(playlist.trackCount) 首")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        if showsBadge {
+                            PlatformBadge(platformID: "netease")
+                        }
+                        Text("\(playlist.trackCount) 首")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
     }
+
+    #if os(iOS)
+    private func localPlaylistRow(
+        _ playlist: LocalAggregatePlaylist
+    ) -> some View {
+        NavigationLink(value: Destination.localPlaylist(playlist.id)) {
+            HStack(spacing: 10) {
+                LocalPlaylistCoverView(playlist: playlist, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(playlist.name)
+                        .font(.system(size: 14))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("本地歌单")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.updateBlue.opacity(0.12),
+                                        in: Capsule())
+                            .foregroundStyle(Theme.updateBlue)
+                        Text("\(playlist.entries.count) 首")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func platformPlaylistRow(
+        _ ref: PlatformPlaylistRef
+    ) -> some View {
+        NavigationLink(value: Destination.platformPlaylist(ref)) {
+            HStack(spacing: 10) {
+                CachedAsyncImage(url: ref.coverURL?.resizedImageURL(80),
+                                 animated: false)
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ref.title)
+                        .font(.system(size: 14))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        PlatformBadge(platformID: ref.platformID)
+                        if let trackCount = ref.trackCount {
+                            Text("\(trackCount) 首")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #endif
 }
 
 /// 我喜欢的音乐 — Beta11: platform switcher on iPhone/iPad
