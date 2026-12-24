@@ -185,12 +185,14 @@ struct SongCommentsColumn: View {
                 if let match { found[source] = match }
             }
         }
-        guard player.currentTrack?.id == track.id else { return }
+        // A cancelled refresh (pull-to-refresh superseded, sheet
+        // dismissed, track changed) must not wipe what's on screen.
+        guard !Task.isCancelled, player.currentTrack?.id == track.id else { return }
         matched = found
         pages = [:]
         exhausted = Set(Self.sources.filter { found[$0] == nil })
-        allComments = []
-        total = 0
+        // Keep existing comments visible until the new first page
+        // actually lands; fetchPages replaces them on success.
         await fetchPages(track: track, firstPage: true)
     }
 
@@ -204,20 +206,39 @@ struct SongCommentsColumn: View {
     /// Fetches the next page from every not-yet-exhausted source and
     /// merges. One platform failing never sinks the others; an error
     /// surfaces only when nothing at all came back on the first page.
+    /// Cancellation (refresh superseded, sheet dismissed, track
+    /// changed) is not a load failure and must never surface as one.
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            return true
+        }
+        return false
+    }
+
     private func fetchPages(track: Track, firstPage: Bool) async {
         var collected: [SongComment] = []
         var failures: [String] = []
+        var collectedTotal = 0
+        var cancelled = false
         for source in Self.sources where !exhausted.contains(source) {
             guard let matchedTrack = matched[source] else { continue }
+            if Task.isCancelled { cancelled = true; break }
             let page = pages[source, default: 0]
             do {
                 let (comments, sourceTotal, more) = try await fetch(
                     source: source, matchedTrack: matchedTrack, page: page)
                 collected.append(contentsOf: comments)
-                if firstPage { total += sourceTotal }
+                if firstPage { collectedTotal += sourceTotal }
                 pages[source] = page + 1
                 if !more || comments.isEmpty { exhausted.insert(source) }
             } catch {
+                if Self.isCancellation(error) {
+                    // Silently stop: keep existing comments, don't
+                    // mark the source exhausted, don't show an error.
+                    cancelled = true
+                    break
+                }
                 exhausted.insert(source)
                 failures.append(error.localizedDescription)
                 RunLogStore.shared.log(
@@ -225,8 +246,14 @@ struct SongCommentsColumn: View {
                     level: .warning, category: "comments")
             }
         }
-        guard player.currentTrack?.id == track.id else { return }
-        allComments = CommentSortMode.merged(allComments, adding: collected)
+        guard !cancelled, !Task.isCancelled,
+              player.currentTrack?.id == track.id else { return }
+        if firstPage {
+            total = collectedTotal
+            allComments = CommentSortMode.merged([], adding: collected)
+        } else {
+            allComments = CommentSortMode.merged(allComments, adding: collected)
+        }
         if firstPage, allComments.isEmpty, let failure = failures.first {
             errorMessage = failure
         }

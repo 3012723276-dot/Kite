@@ -20,6 +20,7 @@
 
 ### Improved
 
+- Pull-to-refresh in song comments no longer reports a CancellationError load failure or wipes the comments already on screen: a cancelled refresh is ignored silently and existing comments stay until the new page lands.
 - The QQ QR sign-in Retry label is monochrome black/white following the color scheme instead of blue.
 
 ---
@@ -35,6 +36,7 @@
 
 ### 改进
 
+- 评论区下拉刷新不再报 CancellationError 加载失败、也不再清空已显示的评论：被取消的刷新静默忽略，新一页到达前保留原有评论。
 - QQ扫码登录页「重试」文字改为黑白随深浅模式变换，不再是蓝色。
 
 ## iOS 0.1.7-Beta10 - 2026-12-24
