@@ -83,6 +83,9 @@ struct PlayContext: Codable, Hashable {
 
 enum RightPanel {
     case lyrics, queue
+    /// Song comments (stage 2, iOS/iPad only; the macOS PlayerService
+    /// keeps its own two-case enum).
+    case comments
 }
 
 /// The playback engine: queue, shuffle/repeat, personal FM, URL resolution,
@@ -745,6 +748,25 @@ final class PlayerService: ObservableObject {
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
+        // Imported local files play straight from disk: no URL resolution,
+        // no cache, no unblock. A missing file is simply unplayable.
+        if track.isLocal {
+            guard let fileURL = LocalMusicStore.shared.fileURL(forTrack: track) else {
+                handleUnplayable(track)
+                return
+            }
+            let asset = AVURLAsset(url: fileURL)
+            var durationMS: Int? = track.durationMS > 0 ? track.durationMS : nil
+            if durationMS == nil,
+               let duration = try? await asset.load(.duration), duration.isNumeric {
+                durationMS = Int(duration.seconds * 1000)
+            }
+            guard generation == resolveGeneration else { return }
+            _ = await installResolvedAsset(asset, for: track, generation: generation,
+                                           durationMS: durationMS, resumeAt: resumeAt)
+            return
+        }
+
         let quality = SettingsManager.shared.audioQuality.rawValue
         let allowsUnblock = SettingsManager.shared.canResolveUnblockedTracks
         let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
@@ -1261,6 +1283,9 @@ final class PlayerService: ObservableObject {
     }
 
     private func loadLyrics(for track: Track, generation: Int) async {
+        // No NetEase lyrics for imported local files (sidecar .lrc is a
+        // later stage).
+        guard !track.isLocal else { return }
         let scope = offlineAccountScope
         if let scope, let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: scope) {
             guard generation == resolveGeneration else { return }
@@ -1325,7 +1350,8 @@ final class PlayerService: ObservableObject {
         guard isPlaying, !isBuffering, SettingsManager.shared.enableAudioCache, let current = currentTrack,
               QueuePrefetcher.permits(network: networkState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         else { queuePrefetcher.update(nil); return }
-        let upcoming = PrefetchLimits().window(nextCandidates().map(\.track))
+        // Local files need no prefetch; keep them out of the cache window.
+        let upcoming = PrefetchLimits().window(nextCandidates().map(\.track).filter { !$0.isLocal })
         guard !upcoming.isEmpty else { queuePrefetcher.update(nil); return }
         let scope = offlineAccountScope
         let pending = Set(DownloadManager.shared.pendingJobs.filter { $0.accountScope == scope }.map(\.track.id))
@@ -1496,7 +1522,8 @@ final class PlayerService: ObservableObject {
     // MARK: - Scrobble
 
     private func scrobbleStartIfNeeded() {
-        guard let track = currentTrack, !startScrobbled else { return }
+        // Local files have no NetEase id to scrobble.
+        guard let track = currentTrack, !track.isLocal, !startScrobbled else { return }
         startScrobbled = true
         let trackID = track.id
         let sourceID = source.sourceID
@@ -1509,6 +1536,12 @@ final class PlayerService: ObservableObject {
         guard let track = currentTrack, !scrobbled, progress > 1 else { return }
         scrobbled = true
         let seconds = completed ? Int(duration) : Int(progress)
+        // Listening report (stage 2): same once-per-play hook as the
+        // NetEase scrobble, but local files count here too.
+        let stats = ListeningStatsStore.shared
+        stats.activate(scope: AccountStore.shared.offlineScope)
+        stats.record(track: track, seconds: seconds)
+        guard !track.isLocal else { return }
         let sourceID = source.sourceID
         Task.detached {
             await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: seconds)

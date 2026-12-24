@@ -218,11 +218,6 @@ struct SettingsView: View {
                     Label("关于 Kite", systemImage: "info.circle")
                 }
                 NavigationLink {
-                    DisclaimerView()
-                } label: {
-                    Label("免责声明", systemImage: "doc.text")
-                }
-                NavigationLink {
                     RunLogView()
                 } label: {
                     Label("运行日志", systemImage: "list.bullet.rectangle")

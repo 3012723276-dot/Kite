@@ -1269,6 +1269,9 @@ private struct CompactTrackHeader: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @State private var showAddToPlaylist = false
+    #if os(iOS)
+    @State private var showComments = false
+    #endif
 
     let showsExpandedArtwork: Bool
     let onOpenDestination: (Destination) -> Void
@@ -1352,6 +1355,12 @@ private struct CompactTrackHeader: View {
                         Divider()
 
                         #if os(iOS)
+                        Button {
+                            showComments = true
+                        } label: {
+                            Label("歌曲评论", systemImage: "text.bubble")
+                        }
+
                         SleepTimerMenu(player: player)
 
                         Divider()
@@ -1384,6 +1393,13 @@ private struct CompactTrackHeader: View {
                 AddToPlaylistSheet(track: track)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showComments) {
+            SongCommentsColumn()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        #endif
     }
 }
 

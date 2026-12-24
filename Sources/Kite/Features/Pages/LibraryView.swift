@@ -71,6 +71,17 @@ struct LibraryView: View {
                 }
             }
 
+            #if os(iOS)
+            Section {
+                NavigationLink(value: Destination.listeningReport) {
+                    Label("听歌报告", systemImage: "chart.bar.fill")
+                }
+                NavigationLink(value: Destination.localMusic) {
+                    Label("本地音乐", systemImage: "folder.fill")
+                }
+            }
+            #endif
+
             Section {
                 NavigationLink(value: Destination.downloaded) {
                     Label("已下载", systemImage: "arrow.down.circle.fill")

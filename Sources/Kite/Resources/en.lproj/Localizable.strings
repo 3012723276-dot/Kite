@@ -210,7 +210,6 @@
 "无损" = "Lossless";
 "高解析" = "Hi-Res";
 "无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质" = "Lossless and Hi-Res require VIP; falls back automatically otherwise";
-"灰色歌曲解锁" = "Unblock Gray Tracks";
 "无版权或下架歌曲将从已启用音源中匹配播放" = "Unavailable tracks are matched from enabled sources";
 "外观" = "Appearance";
 "主题" = "Theme";
@@ -524,14 +523,13 @@
 "接续需要登录同一网易云账号" = "Sign in to the same NetEase account to continue playback";
 "iCloud 账号已更改" = "iCloud account changed";
 
-/* Stage 1: about, disclaimer, run log, onboarding, library */
+/* Stage 1: about, run log, onboarding, library */
 "资料库" = "Library";
 "我的音乐" = "My Music";
 "同步我喜欢的音乐、歌单与每日推荐" = "Sync your liked songs, playlists and daily recs";
 "通用" = "General";
 "新手引导" = "Getting Started";
 "关于 Kite" = "About Kite";
-"免责声明" = "Disclaimer";
 "运行日志" = "Run Log";
 "版本" = "Version";
 "版本号" = "Version";
@@ -542,16 +540,6 @@
 "项目仓库" = "Project Repository";
 "开源许可证" = "Open Source Licence";
 "本项目以 LGPL-3.0-only 协议开源，随附 GPL-3.0 文本；音乐数据与版权归网易云音乐及各音源平台所有" = "Open source under LGPL-3.0-only, with the GPL-3.0 text included. Music data and rights belong to NetEase Cloud Music and the respective source platforms.";
-"第三方客户端" = "Third-Party Client";
-"Kite 是独立开发的第三方音乐客户端，与网易云音乐及其运营方不存在隶属、合作或背书关系。应用内展示的歌曲、歌单、歌词与封面等数据均来自网易云音乐及各音源平台，相关权利归原权利方所有。" = "Kite is an independently developed third-party music client with no affiliation, partnership or endorsement from NetEase Cloud Music or its operator. Songs, playlists, lyrics and artwork shown in the app come from NetEase Cloud Music and other source platforms; all rights belong to their respective owners.";
-"账号与使用" = "Account and Use";
-"登录即表示你使用自己的账号访问上述服务，并自行承担账号使用产生的后果。请遵守各平台的服务条款与所在地区的法律法规；因使用本应用导致的账号限制、数据丢失或其他损失，开发者不承担责任。" = "By signing in you access the services above with your own account and accept the consequences of that use. Please follow each platform's terms and your local laws; the developer is not responsible for account restrictions, data loss or other damage arising from use of this app.";
-"灰色歌曲与音源" = "Unavailable Songs and Sources";
-"灰色歌曲解锁会从第三方音源匹配可播放的音频，匹配结果的可用性、音质与版权状态由对应音源决定，Kite 不存储、不分发任何音乐文件。" = "Unavailable-song unlocking matches playable audio from third-party sources; availability, quality and rights status are determined by those sources. Kite does not store or distribute any music files.";
-"无担保" = "No Warranty";
-"本软件按「现状」提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性与不侵权担保。测试版功能可能随时变更或移除。" = "This software is provided \"as is\", without warranty of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement. Beta features may change or be removed at any time.";
-"本地数据" = "Local Data";
-"登录凭据、设置、缓存与运行日志保存在你的设备上；启用 iCloud 同步后，同步数据保存在你自己的 iCloud Drive 文件夹中。运行日志不包含密码或 Cookie，可在「运行日志」页面随时查看、复制与清空。" = "Sign-in credentials, settings, caches and the run log stay on your device; with iCloud sync enabled, synced data lives in your own iCloud Drive folder. The run log contains no passwords or cookies and can be viewed, copied and cleared at any time on the Run Log page.";
 "暂无运行日志" = "No Run Log Entries";
 "应用运行中的关键事件会记录在这里" = "Key events while the app runs are recorded here";
 "日志保存在本机，不包含密码或 Cookie；反馈问题时可复制后附上" = "The log stays on this device and contains no passwords or cookies. Copy and attach it when reporting an issue.";
@@ -578,3 +566,46 @@
 "iCloud 同步" = "iCloud Sync";
 "账号、偏好与播放进度可通过你自己的 iCloud Drive 在设备间同步接力，无需额外服务器。" = "Your account, preferences and playback progress sync and hand off between devices through your own iCloud Drive, with no extra server.";
 "新手引导已完成" = "Onboarding completed";
+
+/* Stage 2: song comments, listening report, local music */
+"歌曲评论" = "Song Comments";
+"热门评论" = "Top Comments";
+"最新评论" = "Latest Comments";
+"加载更多评论" = "Load More Comments";
+"评论加载中…" = "Loading comments…";
+"还没有评论" = "No comments yet";
+"来听这首歌的人还没有留下评论" = "Nobody who heard this song has commented yet";
+"本地歌曲没有评论" = "Local songs have no comments";
+"评论来自网易云音乐" = "Comments come from NetEase Cloud Music";
+"暂无正在播放的歌曲" = "Nothing is playing";
+"评论加载失败" = "Failed to load comments";
+"关闭评论" = "Close comments";
+"网易云用户" = "NetEase user";
+"回复 %@：%@" = "Reply to %@: %@";
+"%lld 条" = "%lld comments";
+"听歌报告" = "Listening Report";
+"时间范围" = "Time Range";
+"本周" = "This Week";
+"本月" = "This Month";
+"今年" = "This Year";
+"这段时间还没有听歌记录" = "No listening yet in this period";
+"播放一些音乐，报告会从这里开始统计" = "Play some music and the report will start counting here";
+"常听歌曲" = "Most Played Songs";
+"常听歌手" = "Most Played Artists";
+"%lld 次 · %@" = "%lld plays · %@";
+"听歌报告 · %@" = "Listening Report · %@";
+"播放次数" = "Plays";
+"听过的歌曲" = "Songs heard";
+"最常听的歌手" = "Top artist";
+"最常听" = "Most played";
+"分享听歌报告" = "Share listening report";
+"%lld 秒" = "%lld sec";
+"本地音乐" = "Local Music";
+"本地歌曲" = "Local Songs";
+"还没有本地音乐" = "No local music yet";
+"从「文件」导入音频，离线也能播放" = "Import audio from Files and play it offline";
+"导入音频文件" = "Import Audio Files";
+"导入本地音乐" = "Import local music";
+"导入中…" = "Importing…";
+"导入失败" = "Import Failed";
+"无法读取文件：%@" = "Could not read file: %@";
