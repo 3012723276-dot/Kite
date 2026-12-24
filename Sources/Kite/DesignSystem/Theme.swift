@@ -2,6 +2,17 @@ import SwiftUI
 
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
+    #if os(iOS)
+    /// Blue accent on iPhone/iPad (0.1.7-Beta7): replaces the NetEase
+    /// red everywhere Theme.accent is used.
+    static let accent = Color.blue
+    static let accentDeep = Color(red: 0.0, green: 0.35, blue: 0.85)
+
+    static let accentGradient = LinearGradient(
+        colors: [Color(red: 0.35, green: 0.62, blue: 1.0), accentDeep],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    #else
     /// NetEase red, tuned slightly warmer for macOS.
     static let accent = Color(red: 0.925, green: 0.286, blue: 0.286) // #EC4949
     static let accentDeep = Color(red: 0.788, green: 0.161, blue: 0.161) // #C92929
@@ -10,6 +21,7 @@ enum Theme {
         colors: [Color(red: 0.973, green: 0.357, blue: 0.357), accentDeep],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
+    #endif
 
     /// Blue used for the update sheet (beta3): the sheet's red accent
     /// (icon, install button, download text, progress ring) is blue there.
