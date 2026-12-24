@@ -51,21 +51,21 @@ struct PlaybackReportTests {
             progress: -5, duration: 200, completed: false) == 0)
     }
 
-    @Test("QQ report body carries songmid, uin and actual seconds")
+    @Test("QQ report body is ReportPlayRecentlyInfo param shape")
     func qqBody() throws {
         let body = QQMusicClient.playReportBody(
-            songMid: "mid123", songID: "456", uin: "789",
-            seconds: 95, finished: true)
+            songMid: "mid123", songID: "456", listenCnt: 8,
+            lastTime: 1_700_000_000)
         let data = try JSONSerialization.data(withJSONObject: body)
         let json = try #require(
             JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let req = try #require(json["req_1"] as? [String: Any])
-        let param = try #require(req["param"] as? [String: Any])
-        #expect(param["songmid"] as? String == "mid123")
-        #expect(param["songid"] as? Int == 456)
-        #expect(param["uin"] as? String == "789")
-        #expect(param["play_time"] as? Int == 95)
-        #expect(param["event"] as? String == "play_finish")
+        let rows = try #require(json["data"] as? [[String: Any]])
+        let row = try #require(rows.first)
+        #expect(row["id"] as? String == "456")
+        #expect(row["type"] as? Int == 2)
+        #expect(row["listenCnt"] as? Int == 8)
+        #expect(row["auxillaryID"] as? String == "mid123")
+        #expect(row["lastTime"] as? Int == 1_700_000_000)
     }
 
     @Test("Soda report bodies carry track id and actual seconds")

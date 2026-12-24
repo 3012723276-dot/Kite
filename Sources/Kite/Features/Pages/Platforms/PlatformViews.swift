@@ -35,6 +35,9 @@ struct PlatformBadge: View {
 struct PlatformTrackRow: View {
     let ref: PlatformTrackRef
     var showsBadge = true
+    /// In a platform's own 我喜欢 list every row is already liked
+    /// there, so the heart renders filled red like NetEase's page.
+    var likedHeart = false
 
     @ObservedObject private var favorites = CrossPlatformFavoritesStore.shared
     @State private var showAddToLocalPlaylist = false
@@ -66,8 +69,10 @@ struct PlatformTrackRow: View {
             Button {
                 favorites.toggle(ref)
             } label: {
-                Image(systemName: favorites.contains(ref) ? "heart.fill" : "heart")
-                    .foregroundStyle(favorites.contains(ref) ? Theme.favoriteRed : .secondary)
+                Image(systemName: (likedHeart || favorites.contains(ref))
+                      ? "heart.fill" : "heart")
+                    .foregroundStyle((likedHeart || favorites.contains(ref))
+                                     ? Theme.favoriteRed : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(favorites.contains(ref) ? "取消收藏" : "收藏")
@@ -297,6 +302,10 @@ struct AggregateSearchView: View {
 
 struct PlatformPlaylistView: View {
     let playlist: PlatformPlaylistRef
+    /// QQ/汽水 我喜欢 page: same header layout as NetEase's liked
+    /// page (cover, title + count, play-all capsule, download /
+    /// collect buttons, red hearts on rows).
+    var isLikedList = false
 
     @EnvironmentObject private var player: PlayerService
     @State private var tracks: [PlatformTrackRef] = []
@@ -304,8 +313,9 @@ struct PlatformPlaylistView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    init(playlist: PlatformPlaylistRef) {
+    init(playlist: PlatformPlaylistRef, isLikedList: Bool = false) {
         self.playlist = playlist
+        self.isLikedList = isLikedList
         _title = State(initialValue: playlist.title)
     }
 
@@ -327,12 +337,22 @@ struct PlatformPlaylistView: View {
                 EmptyStateView(icon: "music.note.list", title: "歌单里还没有歌曲")
             } else {
                 List {
-                    Section {
-                        Button {
-                            playAll()
-                        } label: {
-                            Label("播放全部", systemImage: "play.fill")
-                                .foregroundStyle(Theme.updateBlue)
+                    if isLikedList {
+                        Section {
+                            likedHeader
+                                .listRowInsets(EdgeInsets(
+                                    top: 12, leading: 16,
+                                    bottom: 8, trailing: 16))
+                                .listRowSeparator(.hidden)
+                        }
+                    } else {
+                        Section {
+                            Button {
+                                playAll()
+                            } label: {
+                                Label("播放全部", systemImage: "play.fill")
+                                    .foregroundStyle(Theme.updateBlue)
+                            }
                         }
                     }
                     Section {
@@ -340,7 +360,8 @@ struct PlatformPlaylistView: View {
                             Button {
                                 play(ref)
                             } label: {
-                                PlatformTrackRow(ref: ref)
+                                PlatformTrackRow(ref: ref,
+                                                 likedHeart: isLikedList)
                             }
                             .buttonStyle(.plain)
                         }
@@ -353,9 +374,11 @@ struct PlatformPlaylistView: View {
                 .listStyle(.plain)
             }
         }
-        .navigationTitle(title.isEmpty
-            ? AggregatePlatformService.displayName(for: playlist.platformID)
-            : title)
+        .navigationTitle(isLikedList
+            ? AppLanguageBundle.localizedString("我喜欢的音乐")
+            : (title.isEmpty
+                ? AggregatePlatformService.displayName(for: playlist.platformID)
+                : title))
         .toolbar {
             // Synced platform playlists are read-only in Kite: view,
             // play, or copy into a local playlist — no delete entry.
@@ -371,6 +394,82 @@ struct PlatformPlaylistView: View {
             }
         }
         .task { await load() }
+    }
+
+    /// NetEase liked-page header, mirrored for QQ/汽水: cover,
+    /// 我喜欢的音乐 + 首数, play-all capsule, download + collect.
+    private var likedHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                if let cover = playlist.coverURL ?? tracks.first?.coverURL {
+                    CachedAsyncImage(url: cover.resizedImageURL(384))
+                        .frame(width: 120, height: 120)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: Theme.Radius.standard,
+                            style: .continuous))
+                        .shadow(color: .black.opacity(0.2),
+                                radius: 10, y: 4)
+                } else {
+                    ZStack {
+                        RoundedRectangle(
+                            cornerRadius: Theme.Radius.standard,
+                            style: .continuous)
+                            .fill(Theme.favoriteRed.opacity(0.15))
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 44))
+                            .foregroundStyle(Theme.favoriteRed)
+                    }
+                    .frame(width: 120, height: 120)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("我喜欢的音乐")
+                        .font(.system(size: 16, weight: .bold))
+                        .lineLimit(3)
+                    Text("\(tracks.count) 首 · \(AggregatePlatformService.displayName(for: playlist.platformID))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    playAll()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                        Text("播放全部 (\(tracks.count))")
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.onAccent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .shadow(color: Theme.accent.opacity(0.3),
+                            radius: 6, y: 2)
+                }
+                .buttonStyle(.pressable)
+                .disabled(tracks.isEmpty)
+
+                DownloadCollectionButton(
+                    tracks: tracks.map { Track(platformRef: $0) },
+                    owner: "platform-playlist:\(playlist.id)",
+                    name: AppLanguageBundle.localizedString("我喜欢的音乐"),
+                    compact: true)
+
+                Button {
+                    importToLocalPlaylist()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 38, height: 38)
+                        .background(.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("收藏")
+            }
+        }
     }
 
     private func playAll() {

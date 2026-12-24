@@ -170,20 +170,20 @@ enum ListeningReportSync {
     }
 
     /// Pulls synced listening data for every signed-in platform,
-    /// concurrently. NetEase only exposes week / all-time rankings,
-    /// so month and year stay on local statistics rather than
-    /// presenting all-time numbers as this month's. Any platform
-    /// that fails or returns nothing is simply absent from the
-    /// result and falls back to local data in `combine`.
+    /// concurrently. Period coverage is per platform and never
+    /// faked: NetEase exposes week / all-time only, Soda's recent
+    /// list has no counts at all (sync only if a payload ever
+    /// carries them, week/all), QQ's ListenReport rank covers
+    /// week/month/year and its recent window covers all. A period
+    /// a platform cannot answer stays on local statistics.
     static func fetchSynced(
         period: ListeningStatsStore.Period, neteaseUID: Int?,
         qqSignedIn: Bool, qishuiSignedIn: Bool
     ) async -> [String: ListeningStatsStore.Report] {
-        guard period == .week || period == .all else { return [:] }
         return await withTaskGroup(
             of: (String, ListeningStatsStore.Report)?.self
         ) { group in
-            if let neteaseUID {
+            if let neteaseUID, period == .week || period == .all {
                 group.addTask {
                     guard let records = try? await NeteaseAPI.playRecords(
                         uid: neteaseUID, week: period == .week),
@@ -196,7 +196,8 @@ enum ListeningReportSync {
             if qqSignedIn {
                 group.addTask {
                     guard let rows = try? await QQMusicClient
-                        .recentPlayCounts(), !rows.isEmpty else {
+                        .recentPlayCounts(period: period),
+                          !rows.isEmpty else {
                         return nil
                     }
                     return ("qqmusic", syncedReport(
@@ -205,7 +206,7 @@ enum ListeningReportSync {
                         platform: "qqmusic"))
                 }
             }
-            if qishuiSignedIn {
+            if qishuiSignedIn, period == .week || period == .all {
                 group.addTask {
                     guard let rows = try? await SodaMusicClient
                         .recentPlayCounts(), !rows.isEmpty else {

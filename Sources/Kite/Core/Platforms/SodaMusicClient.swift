@@ -501,26 +501,55 @@ enum SodaMusicClient {
     /// nothing usable this throws `playlistSyncUnavailable` so the UI
     /// can say so plainly instead of showing fake playlists.
     static func userPlaylists() async throws -> [PlatformPlaylistRef] {
-        guard PlatformAccountStore.storedQishuiCookie != nil else {
-            throw ClientError.playlistSyncUnavailable
+        guard let cookie = PlatformAccountStore.storedQishuiCookie
+        else { throw ClientError.playlistSyncUnavailable }
+        // Beta14, from public signed-in measurements (Yinxe/
+        // qishui-api APP_ENDPOINTS, probed 2026-10-17..19; Luna PC
+        // signing notes in XL1126/SodaMusic-Download): account
+        // endpoints need a real Luna session (sessionid cookie);
+        // the car OAuth access_code/open_id alone is exchange
+        // material, not a session. pc collection paths are
+        // BDMS/BDTicket signed in the official client, while
+        // account reads with a real session may pass unsigned.
+        // GetMyPlaylists' exact upstream path is not published, so
+        // candidates are tried in order and each answer's
+        // status_code is logged (names/codes only, never values):
+        // 1000016 = session invalid, empty body = signing gate.
+        let fields = PlatformAccountStore.cookieFields(cookie)
+        await logFailure(
+            "汽水歌单同步尝试：cookie 名 \(fields.keys.sorted().joined(separator: ","))")
+        let candidates = ["me/playlist", "me/playlists",
+                          "pc/me/collection/playlist"]
+        for path in candidates {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "cursor", value: "0"),
+                .init(name: "count", value: "100"),
+            ]
+            guard let url = components.url,
+                  let data = try? await fetchPreferringWeb(url)
+            else { continue }
+            if let playlists = try? parseUserPlaylists(data),
+               !playlists.isEmpty {
+                return playlists
+            }
+            await logFailure(
+                "汽水歌单候选 \(path) 未返回歌单（status_code \(statusCode(data).map(String.init) ?? "无"))")
         }
-        // Real endpoints (probed 2026-12-24): `pc/me` exists and
-        // answers 登录状态已失效 when signed out; `pc/user/playlist`
-        // exists and requires `user_id` (ERR_INVALID_PARAM without
-        // it). The guessed me/playlist/list-style paths all 404.
+        // Previous path: pc/me -> pc/user/playlist (both real
+        // endpoints, probed 2026-12-24; pc/user/playlist requires
+        // user_id). Refresh the session once if pc/me rejects it.
         var meComponents = URLComponents(
             string: "https://api.qishui.com/luna/pc/me")!
         meComponents.queryItems = baseQueryItems()
         var meData = try? await fetchPreferringWeb(meComponents.url!)
         if meData.flatMap(parseUserID) == nil {
-            // Session may just need rotating: visit the Luna web
-            // client with the stored cookie, harvest its refreshed
-            // Set-Cookie fields, then retry pc/me once.
             await refreshSession()
             meData = try? await fetchPreferringWeb(meComponents.url!)
         }
         guard let meData, let userID = parseUserID(meData) else {
-            await logFailure("汽水歌单同步不可用：pc/me 未返回账号（登录态可能已失效，请重新扫码登录）")
+            await logFailure("汽水歌单同步不可用：pc/me 未返回账号（status_code \(meData.flatMap(statusCode).map(String.init) ?? "无")，登录态可能已失效或非 Luna 会话，请重新扫码登录）")
             throw ClientError.playlistSyncUnavailable
         }
         var components = URLComponents(
@@ -537,6 +566,13 @@ enum SodaMusicClient {
             throw ClientError.playlistSyncUnavailable
         }
         return playlists
+    }
+
+    /// Luna envelope status_code, for failure diagnosis only.
+    static func statusCode(_ data: Data) -> Int? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        return (root["status_code"] as? NSNumber)?.intValue
     }
 
     /// The signed-in user's id from a pc/me payload (tolerant:
@@ -682,41 +718,41 @@ enum SodaMusicClient {
         return try parsePlaylistDetail(data, playlistID: id)
     }
 
-    // MARK: - Play reporting
+    // MARK: - Listening report sync
 
-    /// Best-effort play report so listening in Kite counts on the
-    /// signed-in Soda account. Start writes the track into the
-    /// account's recently-played list (`/luna/me/recently-played`,
-    /// the channel the official clients use); finish posts the
-    /// actual played seconds to the Luna action endpoint. Both may
-    /// demand request signing (a_bogus/BDMS) we cannot produce, so
-    /// every failure is swallowed silently — one start + one finish
-    /// per play session (player scrobble flags), no retries, never
-    /// Best-effort pull of the signed-in account's recent plays with
-    /// play counts, for the aggregated listening report. Luna has no
-    /// documented endpoint and may demand signing; candidate paths
-    /// are tried in order and anything unusable throws, so the
-    /// report falls back to local stats instead of fake numbers.
+    /// Best-effort pull of recent plays with play counts for the
+    /// aggregated listening report.
     static func recentPlayCounts() async throws
         -> [(ref: PlatformTrackRef, plays: Int)] {
         guard PlatformAccountStore.storedQishuiCookie != nil else {
             throw ClientError.playlistSyncUnavailable
         }
-        for path in ["me/recently-played", "pc/me/recently-played",
-                     "me/recent-play", "pc/recently-played/list"] {
-            var components = URLComponents(
-                string: "https://api.qishui.com/luna/\(path)")!
-            components.queryItems = baseQueryItems() + [
-                .init(name: "cursor", value: ""),
-                .init(name: "count", value: "100"),
-            ]
-            guard let url = components.url,
-                  let data = try? await fetch(url) else { continue }
-            let rows = parseRecentPlayCounts(data)
-            if !rows.isEmpty { return rows }
+        // Real table is the non-pc /luna/me/recently-played
+        // (cursor is a string offset, first page "0"; probed
+        // 2026-10-17..19 in Yinxe/qishui-api). The pc variant
+        // pc/me/recently-played-media answers {} even signed in.
+        // Rows dedupe to the latest play and carry no play count
+        // in published measurements, so unless a payload actually
+        // carries counts this throws and the report stays on
+        // local statistics — counts are never invented.
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/me/recently-played")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "cursor", value: "0"),
+            .init(name: "count", value: "100"),
+        ]
+        guard let url = components.url,
+              let data = try? await fetchPreferringWeb(url) else {
+            await logFailure("汽水听歌同步不可用：最近播放请求失败")
+            throw ClientError.playlistSyncUnavailable
         }
-        await logFailure("汽水听歌同步不可用：接口未返回带次数的最近播放")
-        throw ClientError.playlistSyncUnavailable
+        let rows = parseRecentPlayCounts(data)
+        guard !rows.isEmpty else {
+            await logFailure(
+                "汽水听歌同步不可用：最近播放未返回带次数的行（status_code \(statusCode(data).map(String.init) ?? "无")），报告显示本机统计")
+            throw ClientError.playlistSyncUnavailable
+        }
+        return rows
     }
 
     /// Tolerant recent-play parser: track-shaped dicts carrying an
@@ -748,7 +784,13 @@ enum SodaMusicClient {
         return rows.sorted { $0.plays > $1.plays }
     }
 
-    /// an error in the UI. Signed out is a no-op.
+    // MARK: - Play reporting
+
+    /// Start writes the track into the account's recently-played
+    /// list (`/luna/me/recently-played`); finish posts the actual
+    /// played seconds to the Luna action endpoint. Both may demand
+    /// signing we cannot produce; failures are swallowed, signed
+    /// out is a no-op.
     static func reportPlayStart(ref: PlatformTrackRef) async {
         guard PlatformAccountStore.storedQishuiCookie != nil,
               !ref.trackID.isEmpty else { return }

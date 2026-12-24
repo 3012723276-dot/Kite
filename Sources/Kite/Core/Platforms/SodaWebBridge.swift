@@ -38,6 +38,13 @@ enum SodaWebBridge {
     /// degrade to the native request.
     static func fetch(_ url: URL) async throws -> Data {
         let view = try await readyWebView()
+        // Re-inject on every call: the cached web view outlives
+        // re-sign-ins, and stale cookies made playlist sync keep
+        // failing with the old session (Beta14).
+        if let cookie = PlatformAccountStore.storedQishuiCookie {
+            await injectCookies(cookie,
+                                into: view.configuration.websiteDataStore)
+        }
         let script = """
         const response = await fetch(url, {credentials: "include", \
         headers: {"Accept": "application/json"}});

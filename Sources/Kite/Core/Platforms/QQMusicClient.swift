@@ -499,43 +499,75 @@ enum QQMusicClient {
                 signature: nil)
     }
 
-    /// Best-effort pull of the signed-in account's recent plays with
-    /// play counts, for the aggregated listening report. QQ has no
-    /// documented endpoint; this tries the musicu recent-play module
-    /// the web player reports into, with a tolerant parser. Throws
-    /// when signed out or when the payload carries no usable
-    /// song+count rows — the report then falls back to local stats
-    /// and says so, never fabricating counts.
-    static func recentPlayCounts() async throws
-        -> [(ref: PlatformTrackRef, plays: Int)] {
-        guard let uin = PlatformAccountStore.storedQQUin else {
-            throw ClientError.badResponse
-        }
+    // MARK: - Listening report + play reporting
+    //
+    // Interface shapes from public projects with signed-in
+    // verification notes (yakult-green-tea/qq-music-api, commits
+    // 2026-11; LuckyLxi/kanade docs, 2026-12-07; read-back probe
+    // eohh-zhou/lx-flow-music-desktop, 2026-09-12). Tencent has no
+    // public musicu documentation; the old
+    // music.recentplay.RecentPlay/GetRecentPlay + ReportRecentPlay
+    // pairing used before Beta14 does not exist on the wire, which
+    // is why counts/duration never moved.
+
+    /// One musicu POST with the signed-in cookie (fetch adds it).
+    private static func musicu(module: String, method: String,
+                               param: [String: Any]) async throws -> Data {
         var request = URLRequest(
             url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
         request.httpMethod = "POST"
+        let uin = PlatformAccountStore.storedQQUin ?? "0"
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "req_1": [
-                "module": "music.recentplay.RecentPlay",
-                "method": "GetRecentPlay",
-                "param": ["uin": Int(uin) ?? 0, "type": 1,
-                          "page": 1, "pageSize": 100],
-            ],
+            "req_1": ["module": module, "method": method, "param": param],
             "comm": ["uin": Int(uin) ?? 0, "format": "json",
                      "ct": 24, "cv": 0],
         ])
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
-        let data = try await fetch(request)
+        return try await fetch(request)
+    }
+
+    /// Synced play counts for the listening report.
+    /// - week/month/year: official ListenReport rank
+    ///   (`music.individuation.ListenReportSvr/GetRank`, type
+    ///   2/3/4) — real per-period counts.
+    /// - all: recent-play window (`PlayRecentlyRead/
+    ///   GetPlayRecentlyInfo`, type 2 = songs) with `listenCnt`
+    ///   per song; only the recent window (<=2500 songs), not a
+    ///   lifetime total, and labelled synced as-is.
+    /// Throws when signed out or no counted rows come back; the
+    /// report falls back to local stats, never fabricating counts.
+    static func recentPlayCounts(
+        period: ListeningStatsStore.Period
+    ) async throws -> [(ref: PlatformTrackRef, plays: Int)] {
+        guard PlatformAccountStore.storedQQUin != nil else {
+            throw ClientError.badResponse
+        }
+        let data: Data
+        switch period {
+        case .week, .month, .year:
+            let type = period == .week ? 2 : (period == .month ? 3 : 4)
+            data = try await musicu(
+                module: "music.individuation.ListenReportSvr",
+                method: "GetRank",
+                param: ["type": type, "uin": "", "version": "v2",
+                        "token": ""])
+        case .all:
+            data = try await musicu(
+                module: "music.musicasset.PlayRecentlyRead",
+                method: "GetPlayRecentlyInfo",
+                param: ["requestCnt": 2500, "type": 2,
+                        "updateTime": 0, "lastTime": 0])
+        }
         let rows = parseRecentPlayCounts(data)
         guard !rows.isEmpty else { throw ClientError.badResponse }
         return rows
     }
 
-    /// Tolerant recent-play parser: any song-shaped dict carrying an
-    /// explicit play-count field, anywhere in the payload. Songs
-    /// without a count are skipped — a bare recent list must not be
-    /// presented as play counts.
+    /// Parser for both shapes: recent-play `songList[]`
+    /// ({track, listenCnt, lastTime}) and ListenReport `rank[]`
+    /// ({track, listenCnt}). Only rows with an explicit positive
+    /// listenCnt count; a bare recent list is not play counts.
     static func parseRecentPlayCounts(
         _ data: Data
     ) -> [(ref: PlatformTrackRef, plays: Int)] {
@@ -544,10 +576,9 @@ enum QQMusicClient {
         var seen = Set<String>()
         func walk(_ node: Any) {
             if let dict = node as? [String: Any] {
-                if let ref = trackRef(from: dict),
-                   let plays = int(dict, ["playCount", "play_count",
-                                          "listenCount", "listen_count",
-                                          "count"]),
+                if let track = dict["track"] as? [String: Any],
+                   let ref = trackRef(from: track),
+                   let plays = int(dict, ["listenCnt", "listen_cnt"]),
                    plays > 0, seen.insert(ref.trackID).inserted {
                     rows.append((ref, plays))
                     return
@@ -561,66 +592,50 @@ enum QQMusicClient {
         return rows.sorted { $0.plays > $1.plays }
     }
 
-    // MARK: - Play reporting
-
-    /// Best-effort play report so listening in Kite counts on the
-    /// signed-in QQ account (recent plays / listening time), shaped
-    /// like the y.qq.com web player's musicu calls. Signed out is a
-    /// no-op; any failure is swallowed — reporting never disturbs
-    /// playback and never surfaces an error. One start + one finish
-    /// per play session is enforced by the player's scrobble flags.
+    /// Play reporting, finish-only: writes the song into the
+    /// account's recent plays with listenCnt = current + 1
+    /// (read-back first; public probes suggest absolute-value
+    /// semantics, so a constant 1 would pin the count at 1).
+    /// This channel carries no duration field — QQ listening
+    /// time is a separate Android statistics gateway
+    /// (stat6.y.qq.com imusic_tj) bound to the actual stream
+    /// vkey, not implemented here; duration therefore still may
+    /// not move, counts/recent should. Failures are swallowed.
     static func reportPlayStart(ref: PlatformTrackRef) async {
-        await reportPlay(ref: ref, seconds: 0, finished: false)
+        // No start write: one finish write per play session.
     }
 
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
-        await reportPlay(ref: ref, seconds: seconds, finished: true)
-    }
-
-    private static func reportPlay(ref: PlatformTrackRef, seconds: Int,
-                                   finished: Bool) async {
         guard PlatformAccountStore.storedQQCookie != nil,
-              let uin = PlatformAccountStore.storedQQUin,
-              !ref.trackID.isEmpty else { return }
+              PlatformAccountStore.storedQQUin != nil,
+              seconds >= 5,
+              let songID = ref.extra?["songID"], !songID.isEmpty
+        else { return }
+        let current = (try? await recentPlayCounts(period: .all))?
+            .first { $0.ref.trackID == ref.trackID }?.plays ?? 0
         let body = playReportBody(songMid: ref.trackID,
-                                  songID: ref.extra?["songID"],
-                                  uin: uin, seconds: seconds,
-                                  finished: finished)
-        var request = URLRequest(
-            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
-        request.httpMethod = "POST"
-        request.httpBody = try? JSONSerialization.data(
-            withJSONObject: body)
-        request.setValue("application/json",
-                         forHTTPHeaderField: "Content-Type")
-        _ = try? await fetch(request)
+                                  songID: songID,
+                                  listenCnt: current + 1,
+                                  lastTime: Int(Date()
+                                      .timeIntervalSince1970))
+        _ = try? await musicu(
+            module: "music.musicasset.PlayRecentlyWrite",
+            method: "ReportPlayRecentlyInfo",
+            param: body)
     }
 
-    /// Pure body builder (testable). `seconds` is the actual played
-    /// time on finish, 0 on start.
-    static func playReportBody(songMid: String, songID: String?,
-                               uin: String, seconds: Int,
-                               finished: Bool) -> [String: Any] {
-        var param: [String: Any] = [
-            "uin": uin,
-            "songmid": songMid,
-            "play_time": max(0, seconds),
-            "event": finished ? "play_finish" : "play_start",
-            "platform": "20",
-        ]
-        if let songID, let numeric = Int(songID) {
-            param["songid"] = numeric
-        }
-        return [
-            "req_1": [
-                "module": "music.recentplay.RecentPlay",
-                "method": "ReportRecentPlay",
-                "param": param,
-            ],
-            "comm": ["uin": Int(uin) ?? 0, "format": "json",
-                     "ct": 24, "cv": 0],
-        ]
+    /// Pure param builder (testable) for ReportPlayRecentlyInfo.
+    static func playReportBody(songMid: String, songID: String,
+                               listenCnt: Int,
+                               lastTime: Int) -> [String: Any] {
+        ["data": [[
+            "id": songID,
+            "type": 2,
+            "lastTime": lastTime,
+            "listenCnt": max(1, listenCnt),
+            "auxillaryID": songMid,
+        ]]]
     }
 
     // MARK: - Transport

@@ -347,7 +347,7 @@ struct LikedSongsView: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let platformRef {
-            PlatformPlaylistView(playlist: platformRef)
+            PlatformPlaylistView(playlist: platformRef, isLikedList: true)
                 .id(platformRef.playlistID)
         } else {
             VStack(spacing: 12) {

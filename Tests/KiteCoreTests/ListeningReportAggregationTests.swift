@@ -104,14 +104,16 @@ struct ListeningReportAggregationTests {
     }
 
     @Test func qqRecentPlayParserRequiresCounts() {
+        // PlayRecentlyRead songList + ListenReport rank shapes:
+        // {track, listenCnt}; rows without listenCnt are skipped.
         let json = """
-        {"req_1":{"data":{"list":[
-          {"mid":"m1","name":"Q1","singer":[{"name":"甲"}],
-           "album":{"name":"Al","mid":"am"},"interval":200,
-           "playCount":7},
-          {"mid":"m2","name":"Q2","singer":[{"name":"乙"}],
-           "interval":180}
-        ]}}}
+        {"req_1":{"data":{"code":0,"data":{"songList":[
+          {"track":{"mid":"m1","name":"Q1","singer":[{"name":"甲"}],
+           "album":{"name":"Al","mid":"am"},"interval":200},
+           "listenCnt":7,"lastTime":1700000000},
+          {"track":{"mid":"m2","name":"Q2","singer":[{"name":"乙"}],
+           "interval":180},"lastTime":1700000001}
+        ]}}}}
         """
         let rows = QQMusicClient.parseRecentPlayCounts(Data(json.utf8))
         #expect(rows.count == 1)

@@ -126,18 +126,11 @@ struct SettingsView: View {
                         }
                     ))
                     .tint(.green)
-                    // Locked on: greyed, tapping explains instead
-                    // of switching off.
+                    // Fixed on: cannot be switched off, no lock icon.
                     ForEach([AudioSourceID.qqmusic, .qishui], id: \.self) { source in
                         Toggle(source.displayName, isOn: .constant(true))
                             .tint(.green)
                             .disabled(true)
-                            .overlay(alignment: .trailing) {
-                                Image(systemName: "lock.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.trailing, 52)
-                            }
                     }
                     Text("QQ音乐与汽水音乐音源固定开启：取链失败时按播放源顺序用这两家找替代链接")
                         .font(.caption)

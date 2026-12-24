@@ -7,6 +7,32 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta14 - 2026-12-24
+
+### Added
+
+- Listening report syncs QQ Music play counts for real: week/month/year from the official ListenReport rank, all-time from the recent-play window listenCnt; duration stays labelled as plays × track length estimate. NetEase (week/all only) and Soda (recent list carries no counts) keep local statistics for periods they cannot answer — nothing is faked.
+- QQ Music and Soda Music liked pages now use the NetEase liked-page layout: cover header, title and track count, play-all capsule, download and collect buttons, red hearts on every row.
+
+### Fixed
+
+- QQ Music play reporting wrote to a musicu module/method that does not exist on the wire, so counts never moved; it now writes ReportPlayRecentlyInfo with listenCnt read back and incremented. QQ listening duration is a separate statistics gateway bound to the stream vkey and is not yet reported.
+- Soda Music playlist/liked sync tries the published account paths (non-pc me/playlist candidates, pc/me/collection/playlist, then pc/me → pc/user/playlist), logs each answer status_code and cookie names for diagnosis, and the web JS channel re-injects the current session instead of a stale cached one. Soda recent plays read the real non-pc me/recently-played table.
+- Settings audio-source switches for QQ Music and Soda Music no longer show a lock icon; they stay fixed on and cannot be tapped off.
+
+---
+
+### 新增
+
+- 听歌报告同步 QQ音乐真实播放次数：本周/本月/今年走官方听歌报告排行，全部走最近播放窗口的 listenCnt；时长仍标注为次数 × 歌曲长度估算。网易云（只有本周/全部）与汽水音乐（最近播放不带次数）答不了的周期继续显示本机统计，不冒充平台数据。
+- QQ音乐、汽水音乐我喜欢页改成网易云同款：头图、标题与首数、播放全部胶囊、下载与收藏按钮、歌曲行红心。
+
+### 修复
+
+- QQ音乐播放上报此前写的是线上不存在的 musicu module/method，次数一直不涨；现改走 ReportPlayRecentlyInfo，先回读 listenCnt 再 +1 写入。QQ听歌时长是另一条绑播放 vkey 的统计通道，尚未上报。
+- 汽水音乐歌单/我喜欢同步改试公开资料的账号路径（非 pc 的 me/playlist 候选、pc/me/collection/playlist，再 pc/me → pc/user/playlist），日志记录每条回包 status_code 与 cookie 名便于定位；网页 JS 通道每次重新注入当前登录态，不再用缓存的旧会话。汽水最近播放改读非 pc 的 me/recently-played 真表。
+- 设置音源里 QQ音乐、汽水音乐开关去掉锁图标，仍固定开启、点不动。
+
 ## iOS 0.1.7-Beta13 - 2026-12-24
 
 ### Added
