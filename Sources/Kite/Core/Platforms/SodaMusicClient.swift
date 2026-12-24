@@ -1,0 +1,346 @@
+import Foundation
+
+/// 汽水音乐 (Soda Music / Luna) built-in platform, reimplemented
+/// against the public Luna PC web endpoints the qishui web player
+/// uses (`api.qishui.com/luna/pc/...`, aid 386088). Parsing is
+/// deliberately tolerant — Luna wraps tracks in `result_groups` /
+/// `entity` envelopes whose exact nesting shifts between releases —
+/// and every parser is a pure function over `Data` so tests can pin
+/// the shapes.
+///
+/// The search endpoint sometimes answers with an empty body when it
+/// wants request signing (a_bogus) or a signed-in session; that is
+/// surfaced as an explicit error, never fake results. When the user
+/// has signed in (see `PlatformAccountStore`), the stored cookie is
+/// attached. Cookies never enter logs or the plugin sandbox.
+enum SodaMusicClient {
+    static let platformID = "qishui"
+    static let displayName = String(localized: "汽水音乐")
+
+    enum ClientError: LocalizedError {
+        case badResponse
+        case emptyResponse
+        case noPlayableURL
+
+        var errorDescription: String? {
+            switch self {
+            case .badResponse:
+                return String(localized: "汽水音乐接口返回异常")
+            case .emptyResponse:
+                return String(localized:
+                    "汽水搜索暂不可用：接口未返回数据，可能需要先登录汽水音乐账号后重试")
+            case .noPlayableURL:
+                return String(localized:
+                    "汽水音乐未能提供播放地址（可能需要登录或会员）")
+            }
+        }
+    }
+
+    // MARK: - Search
+
+    static func searchSongs(keyword: String) async throws
+        -> PlatformSearchResult {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/search/track")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "q", value: keyword),
+            .init(name: "cursor", value: ""),
+            .init(name: "search_id", value: ""),
+            .init(name: "search_method", value: "input"),
+            .init(name: "from_search_id", value: ""),
+            .init(name: "search_scene", value: ""),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseSearch(data)
+    }
+
+    // MARK: - Playback
+
+    /// Two-stage Luna playback: `track_v2` returns a player-info URL,
+    /// whose payload carries the actual audio stream URL.
+    static func playbackURL(ref: PlatformTrackRef) async throws -> URL {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/track_v2")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "track_id", value: ref.trackID),
+            .init(name: "media_type", value: "track"),
+            .init(name: "queue_type", value: ""),
+        ]
+        let data = try await fetch(components.url!)
+        if let direct = parsePlayableURL(data) { return direct }
+        guard let playerInfo = parsePlayerInfoURL(data) else {
+            await logFailure("汽水播放解析失败：track_v2 未返回播放信息")
+            throw ClientError.noPlayableURL
+        }
+        let infoData = try await fetch(playerInfo)
+        guard let url = parsePlayableURL(infoData) else {
+            await logFailure("汽水播放解析失败：播放信息里没有音频地址")
+            throw ClientError.noPlayableURL
+        }
+        return url
+    }
+
+    private static func baseQueryItems() -> [URLQueryItem] {
+        [
+            .init(name: "aid", value: "386088"),
+            .init(name: "app_name", value: "luna_pc"),
+            .init(name: "device_platform", value: "web"),
+            .init(name: "channel", value: "pc_web"),
+            .init(name: "version_name", value: ""),
+            .init(name: "version_code", value: ""),
+            .init(name: "region", value: ""),
+            .init(name: "geo_region", value: ""),
+            .init(name: "os_region", value: ""),
+            .init(name: "sim_region", value: ""),
+            .init(name: "device_id", value: ""),
+            .init(name: "cdid", value: ""),
+            .init(name: "iid", value: ""),
+            .init(name: "network_carrier", value: ""),
+            .init(name: "ac", value: ""),
+            .init(name: "tz_name", value: ""),
+            .init(name: "resolution", value: ""),
+            .init(name: "device_type", value: ""),
+            .init(name: "os_version", value: ""),
+            .init(name: "fp", value: ""),
+        ]
+    }
+
+    // MARK: - Transport
+
+    private static func fetch(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("https://qishui.douyin.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        if let cookie = PlatformAccountStore.storedQishuiCookie {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(
+                for: request)
+            if let http = response as? HTTPURLResponse,
+               !(200..<300).contains(http.statusCode) {
+                throw ClientError.badResponse
+            }
+            if data.isEmpty { throw ClientError.emptyResponse }
+            return data
+        } catch {
+            await logFailure(
+                "汽水音乐请求失败：\(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    private static func logFailure(_ message: String) async {
+        await MainActor.run {
+            RunLogStore.shared.log(message, level: .warning,
+                                   category: "qishui")
+        }
+    }
+
+    // MARK: - Pure parsers (testable)
+
+    /// Extracts tracks wherever Luna nests them (`result_groups`,
+    /// `entity.track`, plain `tracks` arrays, ...). A dict counts as
+    /// a track when it carries an id, a name and artist info.
+    static func parseSearch(_ data: Data) throws -> PlatformSearchResult {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { throw ClientError.badResponse }
+        var tracks: [PlatformTrackRef] = []
+        var seen = Set<String>()
+        collectTracks(from: object, into: &tracks, seen: &seen)
+        return PlatformSearchResult(tracks: tracks, playlists: [])
+    }
+
+    private static func collectTracks(
+        from node: Any, into tracks: inout [PlatformTrackRef],
+        seen: inout Set<String>
+    ) {
+        if let dict = node as? [String: Any] {
+            if let ref = trackRef(from: dict) {
+                if seen.insert(ref.trackID).inserted { tracks.append(ref) }
+                return
+            }
+            for value in dict.values {
+                collectTracks(from: value, into: &tracks, seen: &seen)
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                collectTracks(from: value, into: &tracks, seen: &seen)
+            }
+        }
+    }
+
+    private static func trackRef(
+        from dict: [String: Any]
+    ) -> PlatformTrackRef? {
+        // Unwrap entity/track envelopes one level.
+        if let inner = dict["track"] as? [String: Any],
+           let ref = trackRef(from: inner) {
+            return ref
+        }
+        if let entity = dict["entity"] as? [String: Any],
+           let ref = trackRef(from: entity) {
+            return ref
+        }
+        guard let name = string(dict, ["name", "title"]), !name.isEmpty,
+              let id = idString(dict, ["id", "track_id", "trackId"]),
+              !id.isEmpty else { return nil }
+        let artists = artistNames(from: dict)
+        guard !artists.isEmpty else { return nil }
+
+        let album = dict["album"] as? [String: Any]
+        let albumName = album.flatMap { string($0, ["name", "title"]) }
+        let cover = coverURL(from: album) ?? coverURL(from: dict)
+        let duration = intValue(dict, ["duration", "duration_ms",
+                                       "durationMs"])
+        return PlatformTrackRef(
+            platformID: platformID,
+            trackID: id,
+            title: name,
+            artist: artists.joined(separator: " / "),
+            album: albumName,
+            durationMS: duration.map { $0 < 10_000 ? $0 * 1000 : $0 },
+            coverURL: cover?.absoluteString)
+    }
+
+    private static func artistNames(from dict: [String: Any]) -> [String] {
+        if let artists = dict["artists"] as? [[String: Any]] {
+            let names = artists.compactMap { string($0, ["name"]) }
+            if !names.isEmpty { return names }
+        }
+        if let artist = dict["artist"] as? [String: Any],
+           let name = string(artist, ["name"]) {
+            return [name]
+        }
+        if let name = string(dict, ["artist_name", "artistName", "singer"]) {
+            return [name]
+        }
+        return []
+    }
+
+    private static func coverURL(from dict: [String: Any]?) -> URL? {
+        guard let dict else { return nil }
+        for key in ["url_cover", "cover", "cover_url", "pic_url",
+                    "album_pic"] {
+            if let cover = dict[key] as? [String: Any],
+               let urls = cover["urls"] as? [String],
+               let first = urls.first, let url = URL(string: first) {
+                return url
+            }
+            if let value = dict[key] as? String,
+               let url = URL(string: value), url.scheme == "https" {
+                return url
+            }
+        }
+        return nil
+    }
+
+    /// Finds the player-info URL inside a `track_v2` payload.
+    static func parsePlayerInfoURL(_ data: Data) -> URL? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        return findString(in: object, keys: [
+            "url_player_info", "URLPlayerInfo", "player_info_url",
+            "urlPlayerInfo",
+        ]).flatMap { URL(string: $0) }
+    }
+
+    /// Finds a playable audio URL: `main_url` (plain or base64, as
+    /// Douyin play-info payloads use) or any https audio-looking URL.
+    static func parsePlayableURL(_ data: Data) -> URL? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        if let main = findString(in: object, keys: ["main_url", "mainUrl"]) {
+            if let url = URL(string: main), url.scheme == "https" {
+                return url
+            }
+            if let decoded = Data(base64Encoded: main),
+               let text = String(data: decoded, encoding: .utf8),
+               let url = URL(string: text), url.scheme == "https" {
+                return url
+            }
+        }
+        var found: URL?
+        walkStrings(in: object) { value in
+            guard found == nil, value.hasPrefix("https://") else { return }
+            let lower = value.lowercased()
+            if lower.contains(".m4a") || lower.contains(".mp3")
+                || lower.contains("audio") {
+                found = URL(string: value)
+            }
+        }
+        return found
+    }
+
+    private static func findString(in node: Any, keys: [String]) -> String? {
+        if let dict = node as? [String: Any] {
+            for key in keys {
+                if let value = dict[key] as? String, !value.isEmpty {
+                    return value
+                }
+            }
+            for value in dict.values {
+                if let found = findString(in: value, keys: keys) {
+                    return found
+                }
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                if let found = findString(in: value, keys: keys) {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func walkStrings(in node: Any,
+                                    visit: (String) -> Void) {
+        if let dict = node as? [String: Any] {
+            for value in dict.values { walkStrings(in: value, visit: visit) }
+        } else if let array = node as? [Any] {
+            for value in array { walkStrings(in: value, visit: visit) }
+        } else if let string = node as? String {
+            visit(string)
+        }
+    }
+
+    private static func string(_ dict: [String: Any],
+                               _ keys: [String]) -> String? {
+        for key in keys {
+            if let value = dict[key] as? String, !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private static func idString(_ dict: [String: Any],
+                                 _ keys: [String]) -> String? {
+        for key in keys {
+            if let value = dict[key] as? String, !value.isEmpty {
+                return value
+            }
+            if let value = dict[key] as? NSNumber {
+                return value.stringValue
+            }
+        }
+        return nil
+    }
+
+    private static func intValue(_ dict: [String: Any],
+                                 _ keys: [String]) -> Int? {
+        for key in keys {
+            if let value = dict[key] as? NSNumber {
+                return value.intValue
+            }
+        }
+        return nil
+    }
+}

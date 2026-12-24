@@ -902,6 +902,17 @@ final class PlayerService: ObservableObject {
             url = try? await QQMusicClient.playbackURL(
                 ref: ref, quality: quality.rawValue)
             if url != nil { unblockSource = QQMusicClient.displayName }
+        } else if ref.platformID == SodaMusicClient.platformID {
+            do {
+                url = try await SodaMusicClient.playbackURL(ref: ref)
+                unblockSource = SodaMusicClient.displayName
+            } catch {
+                url = nil
+                RunLogStore.shared.log(
+                    "汽水曲目无法播放：\(error.localizedDescription)",
+                    level: .warning, category: "qishui")
+                ToastCenter.shared.show(error.localizedDescription)
+            }
         } else if let plugin = PluginManager.shared.plugin(id: ref.platformID),
                   plugin.isEnabled {
             let resolved = await PluginRuntime.shared.resolveAudioSource(

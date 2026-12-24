@@ -89,6 +89,7 @@ struct PlatformTrackRow: View {
 struct AggregateSearchView: View {
     let query: String
     var includeQQ: Bool
+    var includeSoda: Bool = false
     var includePlugins: Bool
 
     @EnvironmentObject private var player: PlayerService
@@ -107,7 +108,8 @@ struct AggregateSearchView: View {
                 if isLoading && groups.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
-                } else if groups.allSatisfy(\.isEmpty) {
+                } else if groups.allSatisfy(\.isEmpty),
+                          groups.allSatisfy({ $0.errorMessage == nil }) {
                     emptyState
                 } else {
                     ForEach(groups) { group in
@@ -118,7 +120,7 @@ struct AggregateSearchView: View {
             }
             .padding(.top, 12)
         }
-        .task(id: "\(query)|\(includeQQ)|\(includePlugins)") {
+        .task(id: "\(query)|\(includeQQ)|\(includeSoda)|\(includePlugins)") {
             await load()
         }
     }
@@ -225,7 +227,8 @@ struct AggregateSearchView: View {
         defer { isLoading = false }
         loadedQuery = trimmed
         groups = await AggregatePlatformService.search(
-            keyword: trimmed, includeQQ: includeQQ, includePlugins: includePlugins)
+            keyword: trimmed, includeQQ: includeQQ,
+            includeSoda: includeSoda, includePlugins: includePlugins)
     }
 }
 

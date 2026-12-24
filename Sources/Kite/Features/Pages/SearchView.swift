@@ -70,11 +70,13 @@ final class SearchViewModel: ObservableObject {
 enum AggregateSearchSource: String, CaseIterable, Identifiable {
     case netease = "网易云"
     case qq = "QQ音乐"
+    case soda = "汽水音乐"
     case plugins = "插件平台"
     case all = "聚合"
 
     var id: String { rawValue }
     var includeQQ: Bool { self == .qq || self == .all }
+    var includeSoda: Bool { self == .soda || self == .all }
     var includePlugins: Bool { self == .plugins || self == .all }
 }
 
@@ -157,6 +159,7 @@ struct SearchView: View {
                 AggregateSearchView(
                     query: searchText,
                     includeQQ: source.includeQQ,
+                    includeSoda: source.includeSoda,
                     includePlugins: source.includePlugins)
             }
         }

@@ -144,7 +144,7 @@ struct PluginsView: View {
                 Label(isImporting ? "导入中…" : "导入插件脚本（.js）",
                       systemImage: "square.and.arrow.down")
             }
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(Theme.updateBlue)
         }
         .disabled(isImporting)
     }
@@ -203,8 +203,8 @@ struct PluginsView: View {
             .font(.caption2)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Theme.accent.opacity(0.12), in: Capsule())
-            .foregroundStyle(Theme.accent)
+            .background(Theme.updateBlue.opacity(0.12), in: Capsule())
+            .foregroundStyle(Theme.updateBlue)
     }
 
     private func importFiles(_ urls: [URL]) {

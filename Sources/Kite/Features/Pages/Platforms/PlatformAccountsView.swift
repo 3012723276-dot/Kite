@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Stage 5 (iOS entry): platform accounts — NetEase login state, QQ
-/// Music cookie import (Keychain-backed), and plugin platforms with
+/// Platform accounts — NetEase login state, QQ Music QR login, 汽水
+/// web sign-in (both Keychain-backed), and plugin platforms with
 /// their enablement. Plugin platforms never receive credentials; a
 /// plugin that needs an account must handle it inside its own script.
 struct PlatformAccountsView: View {
@@ -10,10 +10,10 @@ struct PlatformAccountsView: View {
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
     @ObservedObject private var pluginManager = PluginManager.shared
 
-    @State private var showsQQImport = false
-    @State private var qqCookieDraft = ""
-    @State private var importError: String?
+    @State private var showsQQLogin = false
+    @State private var showsQishuiLogin = false
     @State private var showsQQLogoutConfirm = false
+    @State private var showsQishuiLogoutConfirm = false
 
     var body: some View {
         List {
@@ -37,7 +37,7 @@ struct PlatformAccountsView: View {
                     Button {
                         openLogin()
                     } label: {
-                        Label("登录网易云音乐", systemImage: "person.crop.circle.badge.plus")
+                        Label("登录音乐账号", systemImage: "person.crop.circle.badge.plus")
                     }
                 }
             }
@@ -49,10 +49,10 @@ struct PlatformAccountsView: View {
                             .font(.system(size: 28))
                             .foregroundStyle(Theme.updateBlue)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("已导入 QQ音乐账号")
+                            Text("已登录 QQ音乐账号")
                                 .font(.headline)
                             Text(platformAccounts.qqUin.map { "QQ号 \($0)" }
-                                 ?? String(localized: "Cookie 已保存到钥匙串"))
+                                 ?? String(localized: "登录态已保存到钥匙串"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -64,16 +64,50 @@ struct PlatformAccountsView: View {
                     }
                 } else {
                     Button {
-                        showsQQImport = true
+                        showsQQLogin = true
                     } label: {
-                        Label("导入 QQ音乐 Cookie", systemImage: "key.fill")
+                        Label("QQ音乐扫码登录", systemImage: "qrcode")
                     }
-                    Text("在浏览器登录 y.qq.com 后复制 Cookie 粘贴导入，用于解析会员歌曲；Cookie 只保存在本机钥匙串，不会上传，也不会提供给插件")
+                    Text("使用 QQ 扫码登录，用于解析会员歌曲；登录态只保存在本机钥匙串，不会上传，也不会提供给插件")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("QQ音乐")
+            }
+
+            Section {
+                if platformAccounts.hasQishuiCookie {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Theme.updateBlue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("已登录汽水音乐账号")
+                                .font(.headline)
+                            Text("登录态已保存到钥匙串")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Button(role: .destructive) {
+                        showsQishuiLogoutConfirm = true
+                    } label: {
+                        Label("退出汽水音乐账号",
+                              systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                } else {
+                    Button {
+                        showsQishuiLogin = true
+                    } label: {
+                        Label("汽水音乐登录", systemImage: "drop.fill")
+                    }
+                    Text("使用抖音账号在网页扫码或验证码登录；目前仅保存登录态，汽水场景歌单仍来自现有货架")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("汽水音乐")
             }
 
             Section {
@@ -83,6 +117,7 @@ struct PlatformAccountsView: View {
                             .foregroundStyle(.secondary)
                         NavigationLink(value: Destination.plugins) {
                             Label("去插件页安装", systemImage: "puzzlepiece.extension")
+                                .foregroundStyle(Theme.updateBlue)
                         }
                     }
                 } else {
@@ -119,61 +154,29 @@ struct PlatformAccountsView: View {
             }
         }
         .navigationTitle("平台账号")
-        .sheet(isPresented: $showsQQImport) {
-            qqImportSheet
+        .sheet(isPresented: $showsQQLogin) {
+            NavigationStack { QQQRLoginView() }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsQishuiLogin) {
+            NavigationStack { QishuiLoginView() }
+        }
+        #endif
         .confirmationDialog("退出 QQ音乐账号？",
                             isPresented: $showsQQLogoutConfirm,
                             titleVisibility: .visible) {
-            Button("退出并删除 Cookie", role: .destructive) {
+            Button("退出并删除登录态", role: .destructive) {
                 platformAccounts.clearQQCookie()
             }
             Button("取消", role: .cancel) {}
         }
-    }
-
-    private var qqImportSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextEditor(text: $qqCookieDraft)
-                        .frame(minHeight: 140)
-                        .font(.system(size: 12, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .noAutocapitalization()
-                } header: {
-                    Text("粘贴 QQ音乐 Cookie")
-                } footer: {
-                    Text("需要包含 uin 与 qm_keyst（或 qqmusic_key）。只保存在本机钥匙串。")
-                }
-                if let importError {
-                    Section {
-                        Text(importError)
-                            .foregroundStyle(.red)
-                            .font(.caption)
-                    }
-                }
+        .confirmationDialog("退出汽水音乐账号？",
+                            isPresented: $showsQishuiLogoutConfirm,
+                            titleVisibility: .visible) {
+            Button("退出并删除登录态", role: .destructive) {
+                platformAccounts.clearQishuiCookie()
             }
-            .navigationTitle("导入 QQ音乐账号")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showsQQImport = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("导入") {
-                        do {
-                            try platformAccounts.importQQCookie(qqCookieDraft)
-                            qqCookieDraft = ""
-                            importError = nil
-                            showsQQImport = false
-                        } catch {
-                            importError = error.localizedDescription
-                        }
-                    }
-                    .disabled(qqCookieDraft
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            Button("取消", role: .cancel) {}
         }
     }
 }

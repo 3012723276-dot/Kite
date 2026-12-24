@@ -4,16 +4,17 @@ import Security
 
 /// Stage 5: credentials for built-in platforms other than NetEase.
 ///
-/// QQ Music has no third-party OAuth; the practical login is importing
-/// the cookie from a signed-in y.qq.com web session (扫码登录 would need
-/// QQ's private QR protocol, out of scope for a test build). The cookie
-/// lives only in the Keychain, is attached only to QQ requests by
-/// `QQMusicClient`, and never reaches logs or the plugin sandbox.
+/// QQ Music login is the ptlogin QR flow (`QQQRLoginClient`); 汽水音乐
+/// has no public QR API, so its login is an in-app web sign-in whose
+/// session cookie is captured from the web view. Both cookies live only
+/// in the Keychain, are attached only to their own platform's requests,
+/// and never reach logs or the plugin sandbox.
 @MainActor
 final class PlatformAccountStore: ObservableObject {
     static let shared = PlatformAccountStore()
 
     @Published private(set) var hasQQCookie: Bool
+    @Published private(set) var hasQishuiCookie: Bool
 
     /// QQ number parsed from the cookie (`uin=o123456`), for vkey calls
     /// and display. Not a secret by itself; computed from the Keychain so
@@ -24,10 +25,12 @@ final class PlatformAccountStore: ObservableObject {
 
     private nonisolated static let service = "im.missuo.Kite.platform-accounts"
     private nonisolated static let qqCookieAccount = "qqmusic-cookie"
+    private nonisolated static let qishuiCookieAccount = "qishui-cookie"
 
     private init() {
-        let cookie = Self.keychainRead(account: Self.qqCookieAccount)
-        hasQQCookie = cookie != nil
+        hasQQCookie = Self.keychainRead(account: Self.qqCookieAccount) != nil
+        hasQishuiCookie =
+            Self.keychainRead(account: Self.qishuiCookieAccount) != nil
     }
 
     /// The raw cookie for `QQMusicClient` only. Read fresh from the
@@ -53,14 +56,15 @@ final class PlatformAccountStore: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .invalidCookie:
-                return String(localized: "Cookie 格式不正确：需要包含 uin 与 qm_keyst（或 qqmusic_key）")
+                return String(localized: "登录态不完整，请重新扫码登录")
             case .keychainFailed:
                 return String(localized: "无法保存到钥匙串")
             }
         }
     }
 
-    func importQQCookie(_ raw: String) throws {
+    /// Saves the cookie assembled by the QQ QR login flow.
+    func saveQQCookie(_ raw: String) throws {
         let cookie = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isPlausibleQQCookie(cookie) else {
             throw AccountError.invalidCookie
@@ -69,7 +73,7 @@ final class PlatformAccountStore: ObservableObject {
             throw AccountError.keychainFailed
         }
         hasQQCookie = true
-        RunLogStore.shared.log("QQ音乐账号已导入（Cookie）", category: "qqmusic")
+        RunLogStore.shared.log("QQ音乐账号已扫码登录", category: "qqmusic")
     }
 
     func clearQQCookie() {
@@ -103,6 +107,61 @@ final class PlatformAccountStore: ObservableObject {
             if !key.isEmpty, !value.isEmpty { fields[key] = value }
         }
         return fields
+    }
+
+
+    // MARK: - 汽水音乐 (web sign-in session)
+
+    nonisolated static var storedQishuiCookie: String? {
+        keychainRead(account: qishuiCookieAccount)
+    }
+
+    /// Saves the session cookie captured from the 汽水 web sign-in.
+    /// For now this only preserves the login state; scene playlists
+    /// still come from the existing NetEase/QQ shelves.
+    func saveQishuiCookie(_ raw: String) throws {
+        let cookie = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isPlausibleQishuiCookie(cookie) else {
+            throw AccountError.invalidCookie
+        }
+        guard Self.keychainWrite(cookie,
+                                 account: Self.qishuiCookieAccount) else {
+            throw AccountError.keychainFailed
+        }
+        hasQishuiCookie = true
+        RunLogStore.shared.log("汽水音乐账号已登录", category: "qishui")
+    }
+
+    func clearQishuiCookie() {
+        Self.keychainDelete(account: Self.qishuiCookieAccount)
+        hasQishuiCookie = false
+        RunLogStore.shared.log("汽水音乐账号已退出", category: "qishui")
+    }
+
+    /// A signed-in Douyin/汽水 web session carries a session id cookie.
+    nonisolated static func isPlausibleQishuiCookie(
+        _ cookie: String
+    ) -> Bool {
+        let fields = cookieFields(cookie)
+        return fields["sessionid"] != nil || fields["sessionid_ss"] != nil
+            || fields["sid_tt"] != nil
+    }
+
+    /// Filters web-view cookies down to the Douyin/汽水 session set and
+    /// assembles a Cookie header. Pure so tests can pin the domains.
+    nonisolated static func qishuiCookieHeader(
+        from cookies: [(name: String, value: String, domain: String)]
+    ) -> String {
+        let domains = ["douyin.com", "iesdouyin.com", "snssdk.com"]
+        var fields: [String: String] = [:]
+        for cookie in cookies.sorted(by: { $0.domain.count < $1.domain.count })
+        where !cookie.value.isEmpty
+            && domains.contains(where: { cookie.domain.hasSuffix($0) }) {
+            fields[cookie.name] = cookie.value
+        }
+        return fields.keys.sorted()
+            .map { "\($0)=\(fields[$0] ?? "")" }
+            .joined(separator: "; ")
     }
 
     // MARK: - Keychain (generic password, this-device only)

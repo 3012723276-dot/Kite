@@ -7,7 +7,7 @@ import Foundation
 /// parser is a pure function over `Data` so tests can pin the shapes.
 ///
 /// No credentials are required for search/browse/lyrics. Playback URLs
-/// come from the vkey service; a user-imported cookie (see
+/// come from the vkey service; the QR-login cookie (see
 /// `PlatformAccountStore`) is attached when present so VIP tracks the
 /// user is entitled to can resolve. The cookie never enters logs or the
 /// plugin sandbox.

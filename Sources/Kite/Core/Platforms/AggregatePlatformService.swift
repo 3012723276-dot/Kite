@@ -25,6 +25,7 @@ enum AggregatePlatformService {
     @MainActor
     static func displayName(for platformID: String) -> String {
         if platformID == QQMusicClient.platformID { return QQMusicClient.displayName }
+        if platformID == SodaMusicClient.platformID { return SodaMusicClient.displayName }
         if let plugin = PluginManager.shared.plugin(id: platformID) {
             return plugin.manifest.name
         }
@@ -62,6 +63,7 @@ enum AggregatePlatformService {
     /// `includeQQ` / `includePlugins` back the source picker.
     @MainActor
     static func search(keyword: String, includeQQ: Bool,
+                       includeSoda: Bool = false,
                        includePlugins: Bool) async -> [PlatformResultGroup] {
         var groups: [PlatformResultGroup] = []
         if includeQQ {
@@ -77,6 +79,21 @@ enum AggregatePlatformService {
                 groups.append(PlatformResultGroup(
                     platformID: QQMusicClient.platformID,
                     displayName: QQMusicClient.displayName,
+                    errorMessage: error.localizedDescription))
+            }
+        }
+        if includeSoda {
+            do {
+                let result = try await SodaMusicClient.searchSongs(
+                    keyword: keyword)
+                groups.append(normalizedGroup(
+                    platformID: SodaMusicClient.platformID,
+                    displayName: SodaMusicClient.displayName,
+                    result: result))
+            } catch {
+                groups.append(PlatformResultGroup(
+                    platformID: SodaMusicClient.platformID,
+                    displayName: SodaMusicClient.displayName,
                     errorMessage: error.localizedDescription))
             }
         }

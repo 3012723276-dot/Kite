@@ -96,10 +96,10 @@ struct LibraryView: View {
                                 .font(.system(size: 32))
                                 .foregroundStyle(Theme.updateBlue)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("登录网易云音乐")
+                                Text("登录音乐账号")
                                     .font(.headline)
                                     .foregroundStyle(.primary)
-                                Text("同步我喜欢的音乐、歌单与每日推荐")
+                                Text("网易云 / QQ音乐 / 汽水音乐扫码登录")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
