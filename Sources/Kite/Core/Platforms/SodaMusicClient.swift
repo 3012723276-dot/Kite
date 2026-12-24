@@ -755,6 +755,73 @@ enum SodaMusicClient {
         return rows
     }
 
+    /// Recent plays for the 最近播放 page: rows as returned
+    /// (latest first), counts only when the payload carries them
+    /// — never invented. Week view keeps only rows with a
+    /// timestamp inside 7 days; untimestamped rows cannot prove
+    /// they belong to this week and are left to 所有时间.
+    static func recentPlays(week: Bool) async throws
+        -> [(ref: PlatformTrackRef, plays: Int?)] {
+        guard PlatformAccountStore.storedQishuiCookie != nil else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/me/recently-played")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "cursor", value: "0"),
+            .init(name: "count", value: "100"),
+        ]
+        guard let url = components.url else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        let data = try await fetchPreferringWeb(url)
+        let rows = parseRecentPlays(data)
+        guard !rows.isEmpty else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        guard week else { return rows.map { ($0.ref, $0.plays) } }
+        let cutoff = Date().addingTimeInterval(-7 * 24 * 3600)
+        return rows.filter { ($0.playedAt ?? .distantPast) >= cutoff }
+            .map { ($0.ref, $0.plays) }
+    }
+
+    /// Recent-play rows in payload order, deduped; count and
+    /// played-at only when explicitly present.
+    static func parseRecentPlays(
+        _ data: Data
+    ) -> [(ref: PlatformTrackRef, plays: Int?, playedAt: Date?)] {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+        var rows: [(PlatformTrackRef, Int?, Date?)] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let ref = trackRef(from: dict),
+                   seen.insert(ref.trackID).inserted {
+                    let plays = intValue(
+                        dict, ["play_count", "playCount",
+                               "listen_count", "listenCount"])
+                    let stamp = intValue(
+                        dict, ["played_at", "play_time", "last_play_time",
+                               "updated_at", "timestamp"])
+                    rows.append((ref, plays.flatMap { $0 > 0 ? $0 : nil },
+                                 stamp.map {
+                                     Date(timeIntervalSince1970:
+                                         $0 > 10_000_000_000
+                                             ? Double($0) / 1000
+                                             : Double($0))
+                                 }))
+                    return
+                }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value) }
+            }
+        }
+        walk(root)
+        return rows
+    }
+
     /// Tolerant recent-play parser: track-shaped dicts carrying an
     /// explicit play-count field. Tracks without a count are
     /// skipped — a bare recent list is not play counts.

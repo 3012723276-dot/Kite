@@ -564,6 +564,15 @@ enum QQMusicClient {
         return rows
     }
 
+    /// Recent plays for the 最近播放 page: week = ListenReport
+    /// rank (type 2), all = PlayRecentlyRead window; both carry
+    /// real listenCnt.
+    static func recentPlays(week: Bool) async throws
+        -> [(ref: PlatformTrackRef, plays: Int?)] {
+        try await recentPlayCounts(period: week ? .week : .all)
+            .map { ($0.ref, $0.plays) }
+    }
+
     /// Parser for both shapes: recent-play `songList[]`
     /// ({track, listenCnt, lastTime}) and ListenReport `rank[]`
     /// ({track, listenCnt}). Only rows with an explicit positive

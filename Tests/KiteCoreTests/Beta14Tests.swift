@@ -54,4 +54,21 @@ struct Beta14Tests {
         #expect(SodaMusicClient.parseRecentPlayCounts(
             Data(json.utf8)).isEmpty)
     }
+
+    @Test func sodaRecentPlaysKeepRowsWithoutCounts() {
+        // 最近播放 page: uncounted Soda rows stay, count nil.
+        let json = """
+        {"status_code":0,"tracks":[
+          {"id":"s1","name":"S1","artists":[{"name":"甲"}],
+           "duration":200000},
+          {"id":"s2","name":"S2","artists":[{"name":"乙"}],
+           "duration":180000,"play_count":4,"played_at":1700000000}
+        ]}
+        """
+        let rows = SodaMusicClient.parseRecentPlays(Data(json.utf8))
+        #expect(rows.count == 2)
+        #expect(rows.first?.plays == nil)
+        #expect(rows.last?.plays == 4)
+        #expect(rows.last?.playedAt != nil)
+    }
 }

@@ -14,6 +14,7 @@
 - Listening report syncs QQ Music play counts for real: week/month/year from the official ListenReport rank, all-time from the recent-play window listenCnt; duration stays labelled as plays × track length estimate. NetEase (week/all only) and Soda (recent list carries no counts) keep local statistics for periods they cannot answer — nothing is faked.
 - QQ Music and Soda Music liked pages now use the NetEase liked-page layout: cover header, title and track count, play-all capsule, download and collect buttons, red hearts on every row.
 - Library「创建的歌单」now aggregates local playlists plus created playlists from NetEase, QQ Music and Soda Music, each row badged with its source and opening its detail page; collected playlists stay out of the section, and a platform that cannot sync simply shows no rows.
+- Recent plays merge NetEase, QQ Music (PlayRecentlyRead / weekly ListenReport rank) and Soda Music (me/recently-played) with platform labels and counts where the platform gives them — Soda rows without counts show none; play-all keeps each track on its own platform.
 - Add-songs「已有歌单」now lists local, NetEase, QQ Music and Soda Music playlists with source badges — tap one to pick songs from it; the playlist being added to is never shown as a source.
 
 ### Fixed
@@ -29,6 +30,7 @@
 - 听歌报告同步 QQ音乐真实播放次数：本周/本月/今年走官方听歌报告排行，全部走最近播放窗口的 listenCnt；时长仍标注为次数 × 歌曲长度估算。网易云（只有本周/全部）与汽水音乐（最近播放不带次数）答不了的周期继续显示本机统计，不冒充平台数据。
 - QQ音乐、汽水音乐我喜欢页改成网易云同款：头图、标题与首数、播放全部胶囊、下载与收藏按钮、歌曲行红心。
 - 资料库「创建的歌单」聚合本地歌单与网易云、QQ音乐、汽水音乐创建的歌单，每行带来源标签、点进详情；收藏歌单不混入创建区，同步不到的平台不显示、不造假。
+- 最近播放合并网易云、QQ音乐（PlayRecentlyRead／本周听歌报告排行）与汽水音乐（me/recently-played），带平台标签与平台给出的次数，汽水无次数不编；播放全部保源。
 - 添加歌曲「已有歌单」加入本地、网易云、QQ音乐、汽水音乐歌单并带来源标签，点进选歌添加；当前正在添加到的目标歌单本身不显示。
 
 ### 修复
