@@ -295,6 +295,7 @@ enum QQMusicClient {
             ("lossless", "F000\(mediaMid).flac"),
             ("exhigh", "M800\(mediaMid).mp3"),
             ("higher", "M500\(mediaMid).mp3"),
+            ("standard", "C400\(mediaMid).m4a"),
         ]
         let order = ["standard", "higher", "exhigh", "lossless", "hires"]
         let wanted = order.firstIndex(of: quality) ?? 0
@@ -320,20 +321,59 @@ enum QQMusicClient {
         // quality is unavailable, the walk down used to cost a full
         // request (up to the 15s timeout) per step before any audio.
         let attempts = (filenames.map { Optional($0) } + [nil]).map { filename in
-            Task { try? await vkeyURL(songMid: ref.trackID, filename: filename) }
-        }
-        defer { attempts.forEach { $0.cancel() } }
-        for attempt in attempts {
-            if let url = await attempt.value {
-                return url
+            Task { () -> Result<URL, Error> in
+                do { return .success(try await vkeyURL(songMid: ref.trackID, filename: filename)) }
+                catch { return .failure(error) }
             }
         }
+        defer { attempts.forEach { $0.cancel() } }
+        var reasons: [String] = []
+        for (index, attempt) in attempts.enumerated() {
+            switch await attempt.value {
+            case .success(let url): return url
+            case .failure(let error):
+                let name = index < filenames.count ? filenames[index] : "默认"
+                reasons.append("\(name): \(error.localizedDescription)")
+            }
+        }
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQQCookie ?? "")
+        await logFailure(
+            "QQ取链失败 songmid=\(ref.trackID) mediaMid=\(mediaMid) "
+            + "uin有=\(PlatformAccountStore.storedQQUin != nil) "
+            + "authst有=\(fields["qm_keyst"] != nil || fields["qqmusic_key"] != nil) "
+            + "cookie名=\(fields.keys.sorted().joined(separator: ",")) "
+            + reasons.joined(separator: "；"))
         throw ClientError.noPlayableURL
+    }
+
+    /// Persistent random guid: QQ binds the issued vkey to it;
+    /// a shared constant ("10000") is risk-flagged for VIP songs.
+    static var vkeyGuid: String {
+        let key = "qqmusicVkeyGuid"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let guid = String(Int.random(in: 100_000_000...999_999_999))
+        UserDefaults.standard.set(guid, forKey: key)
+        return guid
+    }
+
+    /// vkey comm in the shape the web player sends (cv 0, not the
+    /// desktop-search cv): mismatched comm makes QQ answer VIP
+    /// songs with an empty purl despite a valid musickey.
+    static func vkeyComm(authst: String?) -> [String: Any] {
+        var comm: [String: Any] = [
+            "uin": Int(PlatformAccountStore.storedQQUin ?? "") ?? 0,
+            "format": "json", "ct": 24, "cv": 0,
+            "platform": "yqq", "needNewCode": 1,
+            "g_tk": Int(gTK), "g_tk_new_20200303": Int(gTK),
+        ]
+        if let authst { comm["authst"] = authst }
+        return comm
     }
 
     private static func vkeyURL(songMid: String, filename: String?) async throws -> URL {
         var param: [String: Any] = [
-            "guid": "10000",
+            "guid": vkeyGuid,
             "songmid": [songMid],
             "songtype": [0],
             "uin": PlatformAccountStore.storedQQUin ?? "0",
@@ -357,7 +397,7 @@ enum QQMusicClient {
                 "method": "CgiGetVkey",
                 "param": param,
             ],
-            "comm": musicuComm(),
+            "comm": vkeyComm(authst: param["authst"] as? String),
         ]
         var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
         request.httpMethod = "POST"
@@ -439,7 +479,7 @@ enum QQMusicClient {
             .init(name: "reqtype", value: "0"),
         ]
         let data = try await fetch(components.url!)
-        return try parseUserPlaylists(data)
+        return try parseUserPlaylists(data, ownUin: uin)
     }
 
     /// The account's「我喜欢」playlist: QQ lists it in `mymusic`
@@ -1015,12 +1055,17 @@ enum QQMusicClient {
 
     static func parseVkey(_ data: Data) throws -> URL {
         let root = try jsonObject(data)
-        let payload = dict(dict(root["req_1"])["data"])
+        let req = dict(root["req_1"])
+        let payload = dict(req["data"])
         let sip = (payload["sip"] as? [Any])?.compactMap { $0 as? String } ?? []
         let infos = array(payload["midurlinfo"])
         guard let purl = infos.first.flatMap({ string($0, ["purl"]) }),
               let host = sip.first else {
-            throw ClientError.noPlayableURL
+            // Surface why purl is empty: module code + per-song
+            // result (e.g. 104003 = no permission/VIP) in the log.
+            let code = int(req, ["code"]) ?? int(root, ["code"]) ?? -1
+            let result = infos.first.flatMap { int($0, ["result"]) } ?? -1
+            throw ClientError.apiCode(code != 0 ? code : result)
         }
         let joined = host + purl
         guard let url = URL(string: joined.replacingOccurrences(
@@ -1054,7 +1099,8 @@ enum QQMusicClient {
     /// collected ones. Field spellings vary by generation, so both
     /// lists go through the same tolerant row parser; a payload with
     /// neither list is an error, not an empty library.
-    static func parseUserPlaylists(_ data: Data) throws -> UserPlaylists {
+    static func parseUserPlaylists(_ data: Data,
+                                   ownUin: String? = nil) throws -> UserPlaylists {
         let root = try jsonObject(data)
         let payload = dict(root["data"])
         guard !payload.isEmpty else {
@@ -1079,9 +1125,34 @@ enum QQMusicClient {
                     trackCount: int(item, ["songnum", "song_count", "num0"]))
             }
         }
-        let created = rows(payload["mymusic"])
-        let subscribed = rows(dict(payload["mydiss"])["list"])
-            .filter { ref in !created.contains { $0.playlistID == ref.playlistID } }
+        // mymusic only carries system lists （我喜欢 etc.); playlists
+        // the user created in QQ Music sit in mydiss.list next to
+        // collected ones, marked by creator uin == own uin (or
+        // ismine). Beta14 labelled them all 收藏， so created
+        // playlists never reached Library's 创建区.
+        func isMine(_ item: [String: Any]) -> Bool {
+            if (int(item, ["ismine", "is_mine", "isMine"]) ?? 0) > 0 { return true }
+            guard let ownUin else { return false }
+            let creator = dict(item["creator"])
+            let candidates = [
+                string(item, ["uin", "creator_uin", "owner_uin",
+                              "host_uin", "encrypt_uin"]),
+                string(creator, ["uin", "id", "encrypt_uin"]),
+            ].compactMap { $0 }
+            return candidates.contains {
+                $0.filter(\.isNumber) == ownUin.filter(\.isNumber)
+                    && !$0.filter(\.isNumber).isEmpty
+            }
+        }
+        var created = rows(payload["mymusic"])
+        var subscribed: [PlatformPlaylistRef] = []
+        for item in array(dict(payload["mydiss"])["list"]) {
+            guard let ref = rows([item]).first,
+                  !created.contains(where: { $0.playlistID == ref.playlistID }),
+                  !subscribed.contains(where: { $0.playlistID == ref.playlistID })
+            else { continue }
+            if isMine(item) { created.append(ref) } else { subscribed.append(ref) }
+        }
         return UserPlaylists(created: created, subscribed: subscribed)
     }
 

@@ -7,6 +7,23 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta15 - 2026-12-24
+
+### Fixed
+
+- QQ Music VIP tracks still fell back to Kuwo despite membership: the vkey request now uses a persistent random guid (QQ binds the issued vkey to it; a shared constant is risk-flagged), the web-player comm shape (cv 0, authst in both param and comm), and an extra C400 m4a filename rung; when purl comes back empty the run log now records the module code and per-song result (e.g. 104003) plus which credentials were present, so the next failure says why.
+- Playlists created in QQ Music (Kite, 凛江剑起雪, …) were labelled collected and never reached Library: profile-homepage puts user-created playlists in mydiss.list next to collected ones, so they are now split by creator uin == own uin and all created playlists show in Library's 创建区.
+- Soda Music scan login stored only the car access_code, which account endpoints reject (1000016): login now trades it for a real Luna session (sessionid) immediately, playlist sync retries the trade for existing logins, and each candidate's HTTP/status_code and harvested cookie names are logged.
+- Settings no longer shows the 账号 section （当前账号 / 退出登录）.
+
+---
+### 修复
+
+- QQ音乐 VIP 歌有会员仍走酷我：取链改用持久随机 guid（QQ 把 vkey 绑 guid，写死常量会被风控）、网页播放器 comm 形状（cv 0，authst 同时进 param 与 comm），并加 C400 m4a 文件名档；purl 为空时运行日志记录 module code 与每首 result（如 104003）及凭证是否齐全，下次失败能直接定位。
+- 在 QQ音乐创建的歌单（Kite、凛江剑起雪等）此前被标成收藏、进不了资料库：个人主页接口把自建歌单放在 mydiss.list 与收藏混排，现按创建者 uin 等于本人拆分，全部创建歌单进资料库创建区。
+- 汽水音乐扫码登录只存了车机 access_code，账号接口不认（1000016）：登录后立即换正式 Luna 会话（sessionid），歌单同步时对旧登录态重试换取，每条候选的 HTTP/status_code 与拿到的 cookie 名都记日志。
+- 设置里删掉账号一栏（当前账号 / 退出登录）。
+
 ## iOS 0.1.7-Beta14 - 2026-12-24
 
 ### Added

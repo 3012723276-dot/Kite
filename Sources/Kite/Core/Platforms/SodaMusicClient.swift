@@ -304,9 +304,88 @@ enum SodaMusicClient {
         if let openID = find(root, "open_id") ?? find(root, "open_uid") {
             fields["luna_open_id"] = openID
         }
+        // Beta15: access_code alone is not a Luna session —
+        // account endpoints answer 1000016 with only luna_* fields
+        // stored (真机日志 2026-12-24). Trade it for a real
+        // sessionid right away and keep both.
+        for (key, value) in await exchangeSession(
+            accessCode: access, openID: fields["luna_open_id"]) {
+            fields[key] = value
+        }
         return fields.keys.sorted()
             .map { "\($0)=\(fields[$0] ?? "")" }
             .joined(separator: "; ")
+    }
+
+    /// access_code -> Luna session (sessionid cookie). Public
+    /// car-flow implementations (guowenye/qishui-api, 2026-12-23)
+    /// end scan login holding data.auth.sessionid; the exact
+    /// trade endpoint is unpublished, so candidates are tried and
+    /// any session-shaped Set-Cookie / body field is harvested.
+    /// Names/codes logged only, never values.
+    static func exchangeSession(accessCode: String,
+                                openID: String?) async -> [String: String] {
+        let candidates: [(String, [String: Any])] = [
+            ("https://open.qishui.com/api/luna/v1/platform/session/get/",
+             ["access_code": accessCode]),
+            ("https://open.qishui.com/api/luna/v1/platform/access/session/get/",
+             ["access_code": accessCode]),
+            ("https://api.qishui.com/luna/pc/me",
+             ["access_code": accessCode]),
+        ]
+        for (base, body) in candidates {
+            var components = URLComponents(string: base)!
+            components.queryItems = (base.contains("open.qishui")
+                ? carQueryItems() : baseQueryItems()) + [
+                .init(name: "access_code", value: accessCode),
+            ]
+            guard let url = components.url else { continue }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json",
+                             forHTTPHeaderField: "Content-Type")
+            request.setValue(accessCode, forHTTPHeaderField: "access-token")
+            var payload = body
+            if let openID { payload["open_id"] = openID }
+            request.httpBody = try? JSONSerialization.data(
+                withJSONObject: payload)
+            guard let (data, response) = try? await URLSession.shared
+                    .data(for: request),
+                  let http = response as? HTTPURLResponse else { continue }
+            var fields: [String: String] = [:]
+            for field in QQQRLoginClient.setCookieFields(
+                from: http.allHeaderFields, url: url)
+            where ["sessionid", "sessionid_ss", "sid_tt", "sid_guard",
+                   "uid_tt", "uid_tt_ss"].contains(field.name)
+                && !field.value.isEmpty {
+                fields[field.name] = field.value
+            }
+            if let root = try? JSONSerialization.jsonObject(with: data) {
+                func walk(_ node: Any) {
+                    if let dict = node as? [String: Any] {
+                        for (key, value) in dict {
+                            if ["sessionid", "session_id", "sessionid_ss"]
+                                .contains(key),
+                               let text = value as? String, !text.isEmpty {
+                                fields["sessionid"] = text
+                            }
+                            walk(value)
+                        }
+                    } else if let array = node as? [Any] {
+                        array.forEach(walk)
+                    }
+                }
+                walk(root)
+            }
+            await logFailure(
+                "汽水会话换取 \(base) HTTP \(http.statusCode) "
+                + "status_code \(statusCode(data).map(String.init) ?? "无") "
+                + "拿到 \(fields.keys.sorted().joined(separator: ","))")
+            if fields["sessionid"] != nil || fields["sessionid_ss"] != nil {
+                return fields
+            }
+        }
+        return [:]
     }
 
     static func carPlaybackURL(trackID: String) async -> URL? {
@@ -515,7 +594,16 @@ enum SodaMusicClient {
         // candidates are tried in order and each answer's
         // status_code is logged (names/codes only, never values):
         // 1000016 = session invalid, empty body = signing gate.
-        let fields = PlatformAccountStore.cookieFields(cookie)
+        var fields = PlatformAccountStore.cookieFields(cookie)
+        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil,
+           let access = fields["luna_access_code"] {
+            let session = await exchangeSession(
+                accessCode: access, openID: fields["luna_open_id"])
+            if !session.isEmpty {
+                PlatformAccountStore.updateQishuiCookie(refreshed: session)
+                fields.merge(session) { _, new in new }
+            }
+        }
         await logFailure(
             "汽水歌单同步尝试：cookie 名 \(fields.keys.sorted().joined(separator: ","))")
         let candidates = ["me/playlist", "me/playlists",

@@ -285,20 +285,6 @@ struct SettingsView: View {
 
             SyncSettingsSection()
 
-            Section("账号") {
-                if let profile = account.profile {
-                    LabeledContent("当前账号", value: profile.nickname)
-                    Button("退出登录", role: .destructive) {
-                        Task {
-                            do { try await AccountStore.shared.logout() }
-                            catch { ToastCenter.shared.show(error.localizedDescription) }
-                        }
-                    }
-                } else {
-                    Text("未登录")
-                        .foregroundStyle(.secondary)
-                }
-            }
 
             Section("更新") {
                 Toggle("启动时自动检查更新", isOn: $settings.autoCheckUpdates)
