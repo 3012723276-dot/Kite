@@ -302,14 +302,14 @@ struct AggregateSearchView: View {
 
 struct PlatformPlaylistView: View {
     let playlist: PlatformPlaylistRef
-    /// QQ/汽水 我喜欢 page: same header layout as NetEase's liked
-    /// page (cover, title + count, play-all capsule, download /
-    /// collect buttons, red hearts on rows).
+    /// 我喜欢 page: red hearts on rows. Every platform playlist
+    /// uses the NetEase-style header below regardless.
     var isLikedList = false
 
     @EnvironmentObject private var player: PlayerService
     @State private var tracks: [PlatformTrackRef] = []
     @State private var title: String
+    @State private var loadedCoverURL: String?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -337,23 +337,12 @@ struct PlatformPlaylistView: View {
                 EmptyStateView(icon: "music.note.list", title: "歌单里还没有歌曲")
             } else {
                 List {
-                    if isLikedList {
-                        Section {
-                            likedHeader
-                                .listRowInsets(EdgeInsets(
-                                    top: 12, leading: 16,
-                                    bottom: 8, trailing: 16))
-                                .listRowSeparator(.hidden)
-                        }
-                    } else {
-                        Section {
-                            Button {
-                                playAll()
-                            } label: {
-                                Label("播放全部", systemImage: "play.fill")
-                                    .foregroundStyle(Theme.updateBlue)
-                            }
-                        }
+                    Section {
+                        playlistHeader
+                            .listRowInsets(EdgeInsets(
+                                top: 12, leading: 16,
+                                bottom: 8, trailing: 16))
+                            .listRowSeparator(.hidden)
                     }
                     Section {
                         ForEach(tracks) { ref in
@@ -396,12 +385,13 @@ struct PlatformPlaylistView: View {
         .task { await load() }
     }
 
-    /// NetEase liked-page header, mirrored for QQ/汽水: cover,
-    /// 我喜欢的音乐 + 首数, play-all capsule, download + collect.
-    private var likedHeader: some View {
+    /// NetEase playlist header mirrored for every platform
+    /// playlist (QQ/汽水/插件): cover, title + 首数·平台,
+    /// play-all capsule, download + collect buttons.
+    private var playlistHeader: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                if let cover = playlist.coverURL ?? tracks.first?.coverURL {
+                if let cover = loadedCoverURL ?? playlist.coverURL ?? tracks.first?.coverURL {
                     CachedAsyncImage(url: cover.resizedImageURL(384))
                         .frame(width: 120, height: 120)
                         .clipShape(RoundedRectangle(
@@ -415,15 +405,23 @@ struct PlatformPlaylistView: View {
                             cornerRadius: Theme.Radius.standard,
                             style: .continuous)
                             .fill(Theme.favoriteRed.opacity(0.15))
-                        Image(systemName: "heart.fill")
+                        Image(systemName: isLikedList
+                              ? "heart.fill" : "music.note.list")
                             .font(.system(size: 44))
-                            .foregroundStyle(Theme.favoriteRed)
+                            .foregroundStyle(isLikedList
+                                             ? Theme.favoriteRed
+                                             : Theme.accent)
                     }
                     .frame(width: 120, height: 120)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("我喜欢的音乐")
+                    Text(isLikedList
+                         ? AppLanguageBundle.localizedString("我喜欢的音乐")
+                         : (title.isEmpty
+                            ? AggregatePlatformService.displayName(
+                                for: playlist.platformID)
+                            : title))
                         .font(.system(size: 16, weight: .bold))
                         .lineLimit(3)
                     Text("\(tracks.count) 首 · \(AggregatePlatformService.displayName(for: playlist.platformID))")
@@ -454,7 +452,9 @@ struct PlatformPlaylistView: View {
                 DownloadCollectionButton(
                     tracks: tracks.map { Track(platformRef: $0) },
                     owner: "platform-playlist:\(playlist.id)",
-                    name: AppLanguageBundle.localizedString("我喜欢的音乐"),
+                    name: isLikedList
+                        ? AppLanguageBundle.localizedString("我喜欢的音乐")
+                        : title,
                     compact: true)
 
                 Button {
@@ -504,6 +504,9 @@ struct PlatformPlaylistView: View {
             tracks = result.tracks
             if let loadedTitle = result.playlist?.title, !loadedTitle.isEmpty {
                 title = loadedTitle
+            }
+            if let cover = result.playlist?.coverURL, !cover.isEmpty {
+                loadedCoverURL = cover
             }
         } catch {
             errorMessage = error.localizedDescription
