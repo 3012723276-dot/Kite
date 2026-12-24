@@ -33,6 +33,19 @@ struct Beta15Tests {
         }
     }
 
+    @Test func qqListeningTimeXMLAndGzip() throws {
+        let xml = QQMusicClient.listeningTimeXML(
+            uin: "123", authst: "k&\"", songID: "9",
+            songMid: "M1", seconds: 200, optime: 42)
+        #expect(xml.contains("<qq>123</qq>"))
+        #expect(xml.contains("playtime=\"200\""))
+        #expect(xml.contains("k&amp;&quot;"))
+        let gz = try #require(QQMusicClient.gzip(Data(xml.utf8)))
+        #expect(Array(gz.prefix(3)) == [0x1f, 0x8b, 8])
+        #expect(QQMusicClient.crc32(Data("123456789".utf8))
+                == 0xCBF4_3926)
+    }
+
     @Test func qqVkeyFilenamesIncludeM4a() {
         let files = QQMusicClient.vkeyFilenames(
             mediaMid: "M1", quality: "standard")

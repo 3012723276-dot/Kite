@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Compression
 
 /// Stage 5: built-in QQ Music platform, reimplemented against QQ's public
 /// web endpoints (the same shapes the y.qq.com web player uses). Parsing
@@ -652,7 +653,8 @@ enum QQMusicClient {
     }
 
     /// Play reporting, finish-only: writes the song into the
-    /// account's recent plays with listenCnt = current + 1
+    /// account's recent plays with listenCnt = current + 1,
+    /// plus listening seconds via imusic_tj (below)
     /// (read-back first; public probes suggest absolute-value
     /// semantics, so a constant 1 would pin the count at 1).
     /// This channel carries no duration field — QQ listening
@@ -682,6 +684,120 @@ enum QQMusicClient {
             module: "music.musicasset.PlayRecentlyWrite",
             method: "ReportPlayRecentlyInfo",
             param: body)
+        await reportListeningTime(ref: ref, songID: songID,
+                                  seconds: seconds)
+    }
+
+    /// Listening-time channel: the web player's statistics
+    /// gateway (stat.y.qq.com/3g/fcgi-bin/imusic_tj, verified in
+    /// the y.qq.com bundle 2026-12-24) takes gzip-compressed XML:
+    /// <root><uid/><cv/><ct/><qq/><cid>228</cid><authst/>
+    /// <item optime QQ cmd id songid songmid playtime/></root>.
+    /// Recent-play writes carry no duration, so without this the
+    /// account's listening time never moves. Result is logged
+    /// (HTTP + body prefix) for on-device verification.
+    static func reportListeningTime(ref: PlatformTrackRef,
+                                    songID: String,
+                                    seconds: Int) async {
+        guard let uin = PlatformAccountStore.storedQQUin,
+              let cookie = PlatformAccountStore.storedQQCookie
+        else { return }
+        let fields = PlatformAccountStore.cookieFields(cookie)
+        let authst = fields["qm_keyst"] ?? fields["qqmusic_key"] ?? ""
+        let xml = listeningTimeXML(
+            uin: uin, authst: authst, songID: songID,
+            songMid: ref.trackID, seconds: seconds,
+            optime: Int(Date().timeIntervalSince1970))
+        guard let gz = gzip(Data(xml.utf8)),
+              let url = URL(string:
+                "https://stat.y.qq.com/3g/fcgi-bin/imusic_tj")
+        else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = gz
+        request.timeoutInterval = 10
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue("https://y.qq.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue("application/octet-stream",
+                         forHTTPHeaderField: "Content-Type")
+        do {
+            let (data, response) = try await URLSession.shared
+                .data(for: request)
+            let http = (response as? HTTPURLResponse)?
+                .statusCode ?? -1
+            let prefix = String(data: data.prefix(80),
+                                encoding: .utf8) ?? "binary"
+            await MainActor.run {
+                RunLogStore.shared.log(
+                    "QQ听歌时长上报 imusic_tj：HTTP \(http)，"
+                    + "秒数 \(seconds)，authst有=\(!authst.isEmpty)，"
+                    + "回包 \(prefix)",
+                    level: .info, category: "qqmusic")
+            }
+        } catch {
+            await MainActor.run {
+                RunLogStore.shared.log(
+                    "QQ听歌时长上报失败：\(error.localizedDescription)",
+                    level: .warning, category: "qqmusic")
+            }
+        }
+    }
+
+    /// Pure XML builder (testable) for imusic_tj.
+    static func listeningTimeXML(uin: String, authst: String,
+                                 songID: String, songMid: String,
+                                 seconds: Int, optime: Int) -> String {
+        func esc(_ v: String) -> String {
+            v.replacingOccurrences(of: "&", with: "&amp;")
+             .replacingOccurrences(of: "\"", with: "&quot;")
+             .replacingOccurrences(of: "<", with: "&lt;")
+        }
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<root><uid></uid><cv>0</cv><ct>24</ct>"
+            + "<qq>\(esc(uin))</qq><cid>228</cid>"
+            + "<authst>\(esc(authst))</authst>"
+            + "<item optime=\"\(optime)\" QQ=\"\(esc(uin))\" "
+            + "cmd=\"1000011\" id=\"\(esc(songID))\" "
+            + "songid=\"\(esc(songID))\" "
+            + "songmid=\"\(esc(songMid))\" "
+            + "playtime=\"\(seconds)\" duration=\"\(seconds)\" "
+            + "type=\"2\" /></root>"
+    }
+
+    /// Minimal gzip wrapper over raw DEFLATE (Compression).
+    static func gzip(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return nil }
+        var dst = [UInt8](repeating: 0, count: data.count + 64)
+        let written = data.withUnsafeBytes { src -> Int in
+            guard let base = src.baseAddress else { return 0 }
+            return compression_encode_buffer(
+                &dst, dst.count,
+                base.assumingMemoryBound(to: UInt8.self),
+                data.count, nil, COMPRESSION_ZLIB)
+        }
+        // COMPRESSION_ZLIB emits a zlib wrapper; strip its
+        // 2-byte header and 4-byte Adler trailer for raw DEFLATE.
+        guard written > 6 else { return nil }
+        var out = Data([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255])
+        out.append(contentsOf: dst[2..<(written - 4)])
+        var crc = crc32(data)
+        var size = UInt32(truncatingIfNeeded: data.count)
+        withUnsafeBytes(of: &crc) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: &size) { out.append(contentsOf: $0) }
+        return out
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc >> 1)
+                    ^ (0xEDB8_8320 & (0 &- (crc & 1)))
+            }
+        }
+        return ~crc
     }
 
     /// Pure param builder (testable) for ReportPlayRecentlyInfo.
