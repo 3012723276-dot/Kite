@@ -158,6 +158,8 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let hasSeenOnboarding = "settings.hasSeenOnboarding"
+        static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
+        static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -398,9 +400,28 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(hasSeenOnboarding, forKey: Keys.hasSeenOnboarding) }
     }
 
+    /// Stage 3 (iOS): slowly flowing artwork-tinted layer over the
+    /// now-playing backdrop. Still pauses itself for Reduce Motion and
+    /// Low Power Mode; this switch turns it off entirely.
+    @Published var fluidNowPlayingBackground: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                fluidNowPlayingBackground, forKey: Keys.fluidNowPlayingBackground)
+        }
+    }
+
+    /// Stage 3 (iOS): iPhone landscape shows the library playlists as a
+    /// Cover Flow instead of the list. Portrait always keeps the list.
+    @Published var coverFlowEnabled: Bool {
+        didSet { UserDefaults.standard.set(coverFlowEnabled, forKey: Keys.coverFlowEnabled) }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         hasSeenOnboarding = defaults.object(forKey: Keys.hasSeenOnboarding) as? Bool ?? false
+        fluidNowPlayingBackground = defaults.object(
+            forKey: Keys.fluidNowPlayingBackground) as? Bool ?? true
+        coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.

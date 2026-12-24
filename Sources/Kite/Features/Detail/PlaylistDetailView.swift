@@ -158,6 +158,7 @@ struct PlaylistDetailView: View {
             }
             #endif
         }
+        .detailArtworkBackground(coverURLString: model.detail?.coverImgUrl)
         .navigationTitle(isSearchActive ? AppLanguageBundle.localizedString("搜索歌单内歌曲") : "")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
@@ -175,7 +176,15 @@ struct PlaylistDetailView: View {
     #endif
 
     private func trackList(_ tracks: [Track], layout: TrackListView.Layout = .stack) -> some View {
-        TrackListView(
+        #if os(iOS)
+        // Stage 3: iPad (regular width) shows playlist tracks in two
+        // columns; iPhone and search results keep the single column.
+        let resolvedLayout: TrackListView.Layout =
+            (!isCompact && !isSearchActive) ? .twoColumns : layout
+        #else
+        let resolvedLayout = layout
+        #endif
+        return TrackListView(
             tracks: tracks,
             privileges: model.privileges,
             source: .playlist(playlistID),
@@ -184,7 +193,7 @@ struct PlaylistDetailView: View {
             onRemoved: { track in Task { await model.remove(track) } },
             recommendationContext: recommendationContext,
             onRecommendationReduced: { model.replaceRecommendation($0, with: $1) },
-            layout: layout
+            layout: resolvedLayout
         )
     }
 

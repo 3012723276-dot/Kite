@@ -621,11 +621,81 @@ struct IOSLibraryView: View {
     @EnvironmentObject private var settings: SettingsManager
     @Binding var showLogin: Bool
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showSettings = false
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
 
+    /// Stage 3: iPhone landscape turns「我的」into a Cover Flow of the
+    /// user's playlists; portrait keeps the list.
+    private var showsCoverFlow: Bool {
+        settings.coverFlowEnabled
+            && verticalSizeClass == .compact
+            && account.hasAuthCookie
+            && !(account.createdPlaylists.isEmpty
+                 && account.subscribedPlaylists.isEmpty
+                 && account.likedSongsPlaylist == nil)
+    }
+
     var body: some View {
+        Group {
+            if showsCoverFlow {
+                PlaylistCoverFlowPage()
+            } else {
+                list
+            }
+        }
+        .navigationTitle(AppLanguageBundle.localizedString("我的"))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .tint(.primary)
+                .accessibilityLabel("设置")
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle(AppLanguageBundle.localizedString("设置"))
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") {
+                                showSettings = false
+                            }
+                        }
+                    }
+            }
+            // Settings sheet only (beta2): values, the Done button and
+            // row icons use the primary color — white in dark mode —
+            // instead of the app-wide red accent. Toggles keep their own
+            // green tint and the slider its primary tint inside Settings.
+            .tint(.primary)
+        }
+        .alert("新建歌单", isPresented: $showNewPlaylist) {
+            TextField("歌单名称", text: $newPlaylistName)
+            Button("创建") {
+                let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
+                newPlaylistName = ""
+                guard !name.isEmpty else { return }
+                Task {
+                    do {
+                        try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
+                        await account.refreshLibrary()
+                        ToastCenter.shared.show(AppLanguageBundle.localizedString("歌单已创建"))
+                    } catch {
+                        ToastCenter.shared.show(error.localizedDescription)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { newPlaylistName = "" }
+        }
+    }
+
+    private var list: some View {
         List {
             // Profile / Login header
             Section {
@@ -790,54 +860,6 @@ struct IOSLibraryView: View {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
             }
-        }
-        .navigationTitle(AppLanguageBundle.localizedString("我的"))
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .tint(.primary)
-                .accessibilityLabel("设置")
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
-                    .navigationTitle(AppLanguageBundle.localizedString("设置"))
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("完成") {
-                                showSettings = false
-                            }
-                        }
-                    }
-            }
-            // Settings sheet only (beta2): values, the Done button and
-            // row icons use the primary color — white in dark mode —
-            // instead of the app-wide red accent. Toggles keep their own
-            // green tint and the slider its primary tint inside Settings.
-            .tint(.primary)
-        }
-        .alert("新建歌单", isPresented: $showNewPlaylist) {
-            TextField("歌单名称", text: $newPlaylistName)
-            Button("创建") {
-                let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
-                newPlaylistName = ""
-                guard !name.isEmpty else { return }
-                Task {
-                    do {
-                        try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
-                        await account.refreshLibrary()
-                        ToastCenter.shared.show(AppLanguageBundle.localizedString("歌单已创建"))
-                    } catch {
-                        ToastCenter.shared.show(error.localizedDescription)
-                    }
-                }
-            }
-            Button("取消", role: .cancel) { newPlaylistName = "" }
         }
     }
 }

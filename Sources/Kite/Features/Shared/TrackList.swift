@@ -593,6 +593,9 @@ final class SpectrumBarsView: PlatformView {
 struct TrackListView: View {
     enum Layout {
         case stack
+        /// Stage 3: two side-by-side columns (iPad playlist detail).
+        /// Row-major order, same rows and playback queue as `.stack`.
+        case twoColumns
         #if os(macOS)
         /// One reusable native table cell, retaining the complete playback queue.
         case singleRow(Int)
@@ -623,6 +626,15 @@ struct TrackListView: View {
         switch layout {
         case .stack:
             LazyVStack(spacing: rowSpacing) { rows(in: tracks.indices) }
+        case .twoColumns:
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                ],
+                alignment: .leading,
+                spacing: rowSpacing
+            ) { rows(in: tracks.indices) }
         #if os(macOS)
         case .singleRow(let index):
             // The native table already provides one reusable cell. A keyed

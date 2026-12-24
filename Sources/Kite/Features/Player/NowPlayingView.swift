@@ -25,6 +25,10 @@ struct NowPlayingView: View {
     @State private var isUserScrolling = false
     @State private var showLyricsOnMobile = false
     @State private var showQueueOnMobile = false
+    #if os(iOS)
+    /// Stage 3: comments beside the regular (iPad / landscape) layout.
+    @State private var showCommentsInRegular = false
+    #endif
 
     var body: some View {
         GeometryReader { geo in
@@ -59,6 +63,14 @@ struct NowPlayingView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
+                ZStack(alignment: .topTrailing) {
+                #if os(iOS)
+                if !isCompact {
+                    RegularNowPlayingMenu(showComments: $showCommentsInRegular)
+                        .padding(.top, 20)
+                        .padding(.trailing, 20)
+                }
+                #endif
                 if isCompact, showsClassicChrome(isCompact: isCompact) {
                     Button {
                         withAnimation(AppAnimation.standard) {
@@ -74,6 +86,7 @@ struct NowPlayingView: View {
                     .buttonStyle(.pressable)
                     .padding(.top, 20)
                     .padding(.trailing, 20)
+                }
                 }
             }
             #if os(iOS)
@@ -215,6 +228,9 @@ struct NowPlayingView: View {
                 colors: [.clear, .black.opacity(0.35)],
                 startPoint: .top, endPoint: .bottom
             )
+            #if os(iOS)
+            FluidBackdropLayer(colors: colors)
+            #endif
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.8), value: colors)
@@ -256,14 +272,39 @@ struct NowPlayingView: View {
         // `.infinity` across an ultra-wide display (iPad landscape, ~1368pt)
         // left the left column's content floating in an oversized half and a
         // wide blank gutter on the right (#62).
-        let maxBandWidth: CGFloat = hasLyricsColumn ? 1040 : 560
+        #if os(iOS)
+        let showsComments = showCommentsInRegular
+        #else
+        let showsComments = false
+        #endif
+        // Wide enough (iPad landscape): cover + lyrics + comments side by
+        // side. Narrower (iPhone landscape): comments take the lyrics
+        // column's place instead of squeezing all three.
+        let commentsBesideLyrics = showsComments && size.width >= 1100
+        let maxBandWidth: CGFloat = commentsBesideLyrics
+            ? 1320
+            : (hasLyricsColumn || showsComments ? 1040 : 560)
         return HStack(spacing: 0) {
             leftColumn(artworkSize: artworkSize)
                 .frame(maxWidth: .infinity)
-            if hasLyricsColumn {
+            if hasLyricsColumn && (!showsComments || commentsBesideLyrics) {
                 lyricsColumn
                     .frame(maxWidth: .infinity)
             }
+            #if os(iOS)
+            if showsComments {
+                SongCommentsColumn()
+                    .frame(width: 340)
+                    .frame(maxHeight: .infinity)
+                    .background(.white.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: Theme.Radius.panel,
+                                                     style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel,
+                                                style: .continuous))
+                    .padding(.leading, 16)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            #endif
         }
         .frame(maxWidth: maxBandWidth)
         .frame(maxWidth: .infinity)
@@ -446,6 +487,7 @@ struct NowPlayingView: View {
 
             ZStack {
                 immersiveArtworkContent(artworkDimension: artworkDimension)
+                    .artworkSwipeToSkip(player: player)
                     .opacity(showsExpandedArtwork ? 1 : 0)
                     .allowsHitTesting(showsExpandedArtwork)
                     .accessibilityHidden(!showsExpandedArtwork)
@@ -695,6 +737,15 @@ struct NowPlayingView: View {
     // MARK: - Views
 
     private func artworkView(size: CGFloat) -> some View {
+        #if os(iOS)
+        artworkContent(size: size)
+            .artworkSwipeToSkip(player: player)
+        #else
+        artworkContent(size: size)
+        #endif
+    }
+
+    private func artworkContent(size: CGFloat) -> some View {
         Group {
             if settings.openAlbumOnArtworkClick,
                let album = player.currentTrack?.album, album.id > 0, !album.name.isEmpty {
@@ -1370,6 +1421,8 @@ private struct CompactTrackHeader: View {
                         } label: {
                             Label("歌曲评论", systemImage: "text.bubble")
                         }
+
+                        NowPlayingQualityMenu()
 
                         SleepTimerMenu(player: player)
 
@@ -2190,6 +2243,8 @@ private struct MinimalTrackInfoRow: View {
             Divider()
 
             #if os(iOS)
+            NowPlayingQualityMenu()
+
             SleepTimerMenu(player: player)
 
             Divider()

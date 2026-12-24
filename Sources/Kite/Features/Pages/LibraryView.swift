@@ -9,9 +9,47 @@ import SwiftUI
 /// can link to the whole library without duplicating the rows' targets.
 struct LibraryView: View {
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openLogin) private var openLogin
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Stage 3: iPhone landscape turns the library into a Cover Flow.
+    /// Portrait (and iPad/Mac, whose vertical size class is regular)
+    /// keeps the list exactly as before.
+    private var showsCoverFlow: Bool {
+        #if os(iOS)
+        settings.coverFlowEnabled
+            && verticalSizeClass == .compact
+            && account.hasAuthCookie
+            && !(account.createdPlaylists.isEmpty
+                 && account.subscribedPlaylists.isEmpty
+                 && account.likedSongsPlaylist == nil)
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
+        Group {
+            #if os(iOS)
+            if showsCoverFlow {
+                PlaylistCoverFlowPage()
+            } else {
+                list
+            }
+            #else
+            list
+            #endif
+        }
+        .navigationTitle("资料库")
+        .task {
+            if account.hasAuthCookie, account.userPlaylists.isEmpty {
+                await account.refreshLibrary()
+            }
+        }
+    }
+
+    private var list: some View {
         List {
             if account.hasAuthCookie {
                 Section("我的音乐") {
@@ -94,12 +132,6 @@ struct LibraryView: View {
             Section {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
-            }
-        }
-        .navigationTitle("资料库")
-        .task {
-            if account.hasAuthCookie, account.userPlaylists.isEmpty {
-                await account.refreshLibrary()
             }
         }
     }

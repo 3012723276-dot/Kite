@@ -643,3 +643,11 @@
 "导入中…" = "Importing…";
 "导入失败" = "Import Failed";
 "无法读取文件：%@" = "Could not read file: %@";
+
+/* Stage 3: cover flow, fluid background, quality menu */
+"封面流" = "Cover Flow";
+"流光背景" = "Fluid Background";
+"播放页背景随封面颜色缓慢流动；低电量或减少动态效果时自动静止" = "The now-playing background drifts slowly with the artwork colours; it stays still in Low Power Mode or with Reduce Motion on";
+"横屏封面流" = "Landscape Cover Flow";
+"iPhone 横屏时在资料库以封面流浏览歌单" = "Browse library playlists as a Cover Flow in iPhone landscape";
+"切换音质后对下一首与预取生效，当前歌曲不中断" = "Quality changes apply to the next track and prefetch; the current song keeps playing";

@@ -98,6 +98,7 @@ struct AlbumDetailView: View {
                 PlayerClearanceSpacer()
             }
         }
+        .detailArtworkBackground(coverURLString: album?.picUrl)
         #if os(macOS)
         .navigationTitle(album?.name ?? AppLanguageBundle.localizedString("专辑"))
         #else
