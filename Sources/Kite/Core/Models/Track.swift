@@ -9,31 +9,6 @@ struct ArtistRef: Codable, Hashable, Identifiable {
         self.name = name
     }
 
-    /// A NetEase track rebuilt from stored metadata (listening-report
-    /// history keeps only id/name/artists/artwork, not the full track).
-    init(restoredID: Int, name: String, artistNames: String,
-         albumName: String, artworkURL: String?, durationMS: Int) {
-        id = restoredID
-        self.name = name
-        artists = artistNames.isEmpty ? [] : artistNames
-            .components(separatedBy: " / ")
-            .filter { !$0.isEmpty }
-            .map { ArtistRef(id: 0, name: $0) }
-        album = AlbumRef(id: 0, name: albumName, picUrl: artworkURL)
-        self.durationMS = durationMS
-        alias = []
-        transNames = []
-        fee = 0
-        mvID = 0
-        trackNo = 0
-        disc = nil
-        noCopyright = false
-        isCloud = false
-        embeddedPrivilege = nil
-        localFileName = nil
-        platformRef = nil
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(Int.self, forKey: .id)) ?? 0
@@ -168,6 +143,31 @@ struct Track: Codable, Hashable, Identifiable {
         embeddedPrivilege = nil
         localFileName = nil
         self.platformRef = platformRef
+    }
+
+    /// A NetEase track rebuilt from stored metadata (listening-report
+    /// history keeps only id/name/artists/artwork, not the full track).
+    init(restoredID: Int, name: String, artistNames: String,
+         albumName: String, artworkURL: String?, durationMS: Int) {
+        id = restoredID
+        self.name = name
+        artists = artistNames.isEmpty ? [] : artistNames
+            .components(separatedBy: " / ")
+            .filter { !$0.isEmpty }
+            .map { ArtistRef(id: 0, name: $0) }
+        album = AlbumRef(id: 0, name: albumName, picUrl: artworkURL)
+        self.durationMS = durationMS
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        localFileName = nil
+        platformRef = nil
     }
 
     init(from decoder: Decoder) throws {
