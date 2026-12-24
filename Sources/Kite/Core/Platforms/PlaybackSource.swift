@@ -55,6 +55,14 @@ enum PlaybackSourceID: String, CaseIterable, Identifiable, Codable {
         return order
     }
 
+    /// First of the three music platforms in the user's order,
+    /// skipping 插件 — the default tab for pages that only offer
+    /// 网易云音乐 / QQ音乐 / 汽水音乐 (e.g. 我喜欢的音乐).
+    static func firstMusicPlatform(
+        in order: [PlaybackSourceID]) -> PlaybackSourceID {
+        order.first { $0 != .plugin } ?? .netease
+    }
+
     /// Resolution chain for a track: a manual switch pins its source
     /// first, then the user's order fills in the rest.
     static func fallbackChain(manual: PlaybackSourceID?,

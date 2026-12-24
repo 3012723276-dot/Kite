@@ -11,7 +11,7 @@
 
 ### Added
 
-- Liked Songs gains a platform switcher on iPhone/iPad (NetEase Cloud Music / QQ Music / Soda Music): each tab shows that platform's liked playlist — QQ's「我喜欢」from the signed-in profile playlists, Soda's from the synced user playlists — with a sign-in prompt when that platform is signed out and an explicit not-found state instead of guessing another playlist.
+- Liked Songs gains a platform switcher on iPhone/iPad (NetEase Cloud Music / QQ Music / Soda Music): each tab shows that platform's liked playlist — QQ's「我喜欢」from the signed-in profile playlists, Soda's from the synced user playlists — with a sign-in prompt when that platform is signed out and an explicit not-found state instead of guessing another playlist. The default tab follows the first entry of Settings → Playback Source Order (plugin first falls through to the first of the three music platforms).
 - Soda playlist share-link import: paste a Soda Music playlist share link in My Playlists (Soda section) to import it into a local playlist without signing in. Soda playback resolution and playlist sync also retry through a hidden web-view JS channel (same-origin on api.qishui.com with the saved login cookies) when the native request answers empty; the official Soda page loads no signing component and the API grants no CORS to it, so if the empty body is pure signature gating this channel degrades to the native request and an explicit error instead of fake data.
 
 ### Fixed
@@ -28,7 +28,7 @@
 
 ### 新增
 
-- 「我喜欢的音乐」在 iPhone/iPad 上新增平台切换（网易云音乐 / QQ音乐 / 汽水音乐）：每个标签显示对应平台我喜欢的音乐——QQ 取登录账号歌单里的「我喜欢」，汽水取同步歌单里的我喜欢歌单；未登录对应平台时提示去登录，找不到时明确提示、不拿别的歌单冒充。
+- 「我喜欢的音乐」在 iPhone/iPad 上新增平台切换（网易云音乐 / QQ音乐 / 汽水音乐）：每个标签显示对应平台我喜欢的音乐——QQ 取登录账号歌单里的「我喜欢」，汽水取同步歌单里的我喜欢歌单；未登录对应平台时提示去登录，找不到时明确提示、不拿别的歌单冒充。默认打开的平台与设置里播放源顺序的第一位一致（插件排第一时取顺序中第一个三平台之一）。
 - 汽水歌单分享链接导入：在「我的歌单」汽水区粘贴汽水音乐歌单分享链接，不用登录即可导入到本地歌单。汽水播放取链与歌单同步在原生请求返回空响应时，还会通过隐藏网页 JS 通道重试（api.qishui.com 同源页面+已存登录 cookie）；官方汽水页不加载签名组件、接口也不给它 CORS 放行，若空响应纯属签名拦截，该通道会降级回原生请求并明确报错，不造假数据。
 
 ### 修复

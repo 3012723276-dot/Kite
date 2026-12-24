@@ -271,7 +271,16 @@ struct LikedSongsView: View {
         }
     }
 
-    @State private var platform: LikedPlatform = .netease
+    /// Default tab follows the head of Settings → 播放源顺序
+    /// (插件 first → first of the three music platforms).
+    @State private var platform: LikedPlatform = {
+        switch PlaybackSourceID.firstMusicPlatform(
+            in: SettingsManager.shared.playbackSourceOrder) {
+        case .qqmusic: return .qq
+        case .qishui: return .qishui
+        default: return .netease
+        }
+    }()
     @State private var platformRef: PlatformPlaylistRef?
     @State private var isLoadingPlatform = false
     @State private var platformError: String?

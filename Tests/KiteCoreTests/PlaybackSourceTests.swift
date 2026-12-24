@@ -124,4 +124,13 @@ struct PlaybackSourceTests {
         #expect(hit?.source == .qqmusic)
         #expect(hit?.track.id == qq.id)
     }
+
+    @Test("firstMusicPlatform: head of order, plugin skipped")
+    func firstMusicPlatform() {
+        #expect(PlaybackSourceID.firstMusicPlatform(
+            in: [.qqmusic, .netease, .qishui, .plugin]) == .qqmusic)
+        #expect(PlaybackSourceID.firstMusicPlatform(
+            in: [.plugin, .qishui, .netease, .qqmusic]) == .qishui)
+        #expect(PlaybackSourceID.firstMusicPlatform(in: []) == .netease)
+    }
 }
