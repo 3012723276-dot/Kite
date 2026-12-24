@@ -6,6 +6,10 @@ struct FMView: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
+    #if os(iOS)
+    @StateObject private var roaming = RoamingStore.shared
+    @StateObject private var platformAccounts = PlatformAccountStore.shared
+    #endif
     @Environment(\.colorScheme) private var colorScheme
 
     private var isPhone: Bool {
@@ -16,10 +20,23 @@ struct FMView: View {
         #endif
     }
 
+    /// Whether the selected roaming source is signed in. macOS
+    /// keeps the NetEase-only behaviour.
+    private var canRoam: Bool {
+        #if os(iOS)
+        switch roaming.preferences.source {
+        case .netease: return account.hasAuthCookie
+        case .soda: return platformAccounts.hasQishuiCookie
+        }
+        #else
+        return account.hasAuthCookie
+        #endif
+    }
+
     var body: some View {
         ZStack {
             backdrop
-            if account.hasAuthCookie {
+            if canRoam {
                 content
             } else {
                 loginPrompt
@@ -27,7 +44,82 @@ struct FMView: View {
         }
         .navigationTitle(AppLanguageBundle.localizedString("漫游"))
         .compatHiddenToolbarBackground()
+        #if os(iOS)
+        .toolbar {
+            // Mode switch beside the source switch; the source
+            // switch sits at the far right of the 漫游 title bar.
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                modeMenu
+                sourceButton
+            }
+        }
+        #endif
     }
+
+    #if os(iOS)
+    /// Current source name + switch mark; tapping toggles between
+    /// NetEase Cloud Music and Soda Music (roaming's only sources).
+    private var sourceButton: some View {
+        Button {
+            roaming.toggleSource()
+            player.applyRoamingPreferences()
+        } label: {
+            HStack(spacing: 4) {
+                Text(AppLanguageBundle.localizedString(
+                    roaming.preferences.source.titleKey))
+                    .font(.system(size: 14, weight: .semibold))
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+        }
+        .accessibilityLabel("切换播放源")
+    }
+
+    /// The current source's own native roaming modes; each
+    /// platform remembers its mode separately.
+    private var modeMenu: some View {
+        Menu {
+            if roaming.preferences.source == .netease {
+                ForEach(NeteaseRoamingMode.allCases, id: \.self) { mode in
+                    Button {
+                        roaming.setNeteaseMode(mode)
+                        player.applyRoamingPreferences()
+                    } label: {
+                        if roaming.preferences.neteaseMode == mode {
+                            Label(AppLanguageBundle.localizedString(mode.titleKey),
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(AppLanguageBundle.localizedString(mode.titleKey))
+                        }
+                    }
+                }
+            } else {
+                ForEach(SodaRoamingMode.allCases, id: \.self) { mode in
+                    Button {
+                        roaming.setSodaMode(mode)
+                        player.applyRoamingPreferences()
+                    } label: {
+                        if roaming.preferences.sodaMode == mode {
+                            Label(AppLanguageBundle.localizedString(mode.titleKey),
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(AppLanguageBundle.localizedString(mode.titleKey))
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(AppLanguageBundle.localizedString(
+                    roaming.preferences.currentModeTitleKey))
+                    .font(.system(size: 14, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .accessibilityLabel("切换模式")
+    }
+    #endif
 
     private var track: Track? {
         player.isFMMode ? player.currentTrack : nil
@@ -117,10 +209,14 @@ struct FMView: View {
                     Button {
                         player.startFM()
                     } label: {
-                        Label("开始漫游", systemImage: "wave.3.right")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 28)
+                        HStack(spacing: 6) {
+                            Image(systemName: "wave.3.right")
+                                .foregroundStyle(Theme.specifiedBlue)
+                            Text("开始漫游")
+                                .foregroundStyle(Theme.onAccent)
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 28)
                             .padding(.vertical, 12)
                             .background(Theme.accentGradient, in: Capsule())
                             .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 3)
@@ -178,12 +274,22 @@ struct FMView: View {
             .buttonStyle(.pressable)
             .help("下一首")
 
-            if let track {
+            if let track, track.platformRef == nil {
                 LikeButton(trackID: track.id, size: 16)
                     .frame(width: 48, height: 48)
                     .background(.primary.opacity(0.06), in: Circle())
             }
         }
+    }
+
+    private var loginPromptSubtitle: LocalizedStringKey {
+        #if os(iOS)
+        return roaming.preferences.source == .soda
+            ? "汽水音乐会根据你的听歌口味推荐音乐"
+            : "网易云会根据你的听歌口味推荐音乐"
+        #else
+        return "网易云会根据你的听歌口味推荐音乐"
+        #endif
     }
 
     private var loginPrompt: some View {
@@ -193,7 +299,7 @@ struct FMView: View {
                 .foregroundStyle(.tertiary)
             Text("登录后开启私人漫游")
                 .font(.headline)
-            Text("网易云会根据你的听歌口味推荐音乐")
+            Text(loginPromptSubtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button("登录") { openLogin() }

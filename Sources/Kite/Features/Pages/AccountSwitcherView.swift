@@ -264,11 +264,11 @@ struct AccountSwitcherHeader: View {
             HStack(spacing: 12) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 26))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.specifiedBlue)
                     .frame(width: 40)
                 Text("添加账号")
                     .font(.body)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.specifiedBlue)
                 Spacer()
             }
             .padding(.vertical, 2)

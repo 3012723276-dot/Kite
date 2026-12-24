@@ -35,6 +35,20 @@ struct Beta9Tests {
         #expect(QQQRLoginClient.parseCredential(Data("{}".utf8)) == nil)
     }
 
+    @Test func qrsigFromSetCookieHeader() {
+        let fields = QQQRLoginClient.setCookieFields(
+            from: ["Set-Cookie":
+                "qrsig=abc123; Domain=.qq.com; Path=/; Secure"],
+            url: URL(string: "https://ssl.ptlogin2.qq.com/ptqrshow")!)
+        #expect(fields.first { $0.name == "qrsig" }?.value == "abc123")
+        #expect(QQQRLoginClient.setCookieFields(
+            from: [:],
+            url: URL(string: "https://ssl.ptlogin2.qq.com/")!).isEmpty)
+        #expect(QQQRLoginClient.isImageData(
+            Data([0x89, 0x50, 0x4E, 0x47, 0x0D])))
+        #expect(!QQQRLoginClient.isImageData(Data("<html>".utf8)))
+    }
+
     // MARK: - Aggregated comments
 
     private func comment(_ id: Int64, source: String,

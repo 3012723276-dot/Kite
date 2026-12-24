@@ -22,6 +22,7 @@ enum SodaMusicClient {
         case emptyResponse
         case noPlayableURL
         case playlistSyncUnavailable
+        case roamingUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -33,6 +34,9 @@ enum SodaMusicClient {
             case .noPlayableURL:
                 return String(localized:
                     "汽水音乐未能提供播放地址（可能需要登录或会员）")
+            case .roamingUnavailable:
+                return String(localized:
+                    "汽水漫游暂不可用：接口未返回推荐歌曲，可能需要先登录汽水音乐账号后重试")
             case .playlistSyncUnavailable:
                 return String(localized:
                     "已登录汽水音乐，但暂无法同步歌单（接口未开放或需要签名）")
@@ -153,6 +157,50 @@ enum SodaMusicClient {
         return PlatformCommentsResult(
             comments: comments, total: comments.count,
             hasMore: comments.count >= pageSize)
+    }
+
+    // MARK: - Roaming (recommendation feed)
+
+    /// Soda roaming batch for one of Soda's own feed modes
+    /// （默认模式 `default` / 熟悉模式 `familiar` / 新鲜模式 `fresh`),
+    /// passed as the `mode` parameter. Luna's feed endpoints are
+    /// undocumented and may demand request signing (a_bogus) or a
+    /// signed-in session; candidates are tried in order and when
+    /// none returns parseable tracks this throws
+    /// `roamingUnavailable` instead of inventing songs. The stored
+    /// session cookie is attached by `fetch` when signed in.
+    static func roamingTracks(mode: SodaRoamingMode) async throws -> [Track] {
+        for path in ["pc/feed/mode", "feed/mode", "pc/radio/tracks",
+                     "pc/feed/recommend", "pc/recommend/feed"] {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "mode", value: mode.rawValue),
+                .init(name: "feed_mode", value: mode.rawValue),
+                .init(name: "cursor", value: ""),
+                .init(name: "count", value: "20"),
+            ]
+            guard let url = components.url,
+                  let data = try? await fetch(url),
+                  let tracks = parseRoaming(data), !tracks.isEmpty
+            else { continue }
+            return tracks
+        }
+        await logFailure("汽水漫游不可用：接口未返回推荐歌曲")
+        throw ClientError.roamingUnavailable
+    }
+
+    /// Pure parser for a roaming feed payload: reuses the tolerant
+    /// track collector, so any entity/track envelope Luna nests the
+    /// songs in is found. Returns nil when nothing parseable.
+    static func parseRoaming(_ data: Data) -> [Track]? {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var refs: [PlatformTrackRef] = []
+        var seen = Set<String>()
+        collectTracks(from: object, into: &refs, seen: &seen)
+        guard !refs.isEmpty else { return nil }
+        return refs.map { Track(platformRef: $0) }
     }
 
     // MARK: - Signed-in user's playlists

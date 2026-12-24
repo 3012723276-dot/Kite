@@ -22,7 +22,10 @@ final class QQQRLoginClient {
 
     enum LoginError: LocalizedError {
         case badResponse
+        case network
+        case httpStatus(Int)
         case missingQRSig
+        case qrBadImage
         /// Stage-tagged so a failure says where the chain broke:
         /// check_sig (no p_skey), authorize (no code), exchange
         /// (musicu refused the code), cookie (nothing usable).
@@ -32,8 +35,19 @@ final class QQQRLoginClient {
             switch self {
             case .badResponse:
                 return String(localized: "QQ登录接口返回异常，请重试")
+            case .network:
+                return String(localized: "获取二维码失败：网络请求未完成，请重试")
+            case .httpStatus(let code):
+                return String(
+                    format: String(localized:
+                        "获取二维码失败：接口返回 HTTP %lld，请重试"),
+                    Int64(code))
             case .missingQRSig:
-                return String(localized: "未能获取登录二维码，请重试")
+                return String(localized:
+                    "获取二维码失败：接口未返回 qrsig，请重试")
+            case .qrBadImage:
+                return String(localized:
+                    "获取二维码失败：返回的不是二维码图片，请重试")
             case .stageFailed(let stage):
                 return String(
                     format: String(localized:
@@ -53,20 +67,26 @@ final class QQQRLoginClient {
 
     private let session: URLSession
     private let cookieStorage: HTTPCookieStorage
+    private let harvester = CookieHarvester()
     private var loginSig: String = ""
 
     init() {
-        // Explicit storage: an ephemeral configuration's implicit
-        // cookie jar is not reliably the one readable afterwards,
-        // which silently dropped the check_sig p_skey/uin cookies
-        // (Beta8: every scan ended in "未拿到完整登录态").
-        cookieStorage = HTTPCookieStorage()
+        // Use the ephemeral configuration's own jar (Beta8 proved it
+        // stores qrsig). A plain `HTTPCookieStorage()` assigned in
+        // Beta9 never surfaced any cookie back, so the QR fetch
+        // failed with missing qrsig before the code even appeared.
+        // Redirect-hop Set-Cookie headers (check_sig's uin/p_skey)
+        // are additionally harvested manually via the delegate, so
+        // the exchange chain does not depend on jar read-back.
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = cookieStorage
         configuration.httpShouldSetCookies = true
         configuration.httpCookieAcceptPolicy = .always
         configuration.timeoutIntervalForRequest = 15
-        session = URLSession(configuration: configuration)
+        cookieStorage = configuration.httpCookieStorage ?? .shared
+        cookieStorage.cookieAcceptPolicy = .always
+        harvester.storage = cookieStorage
+        session = URLSession(configuration: configuration,
+                             delegate: harvester, delegateQueue: nil)
     }
 
     // MARK: - Flow
@@ -108,12 +128,22 @@ final class QQQRLoginClient {
             .init(name: "u1",
                   value: "https://graph.qq.com/oauth2.0/login_jump"),
         ]
-        let data = try await get(components.url!)
-        guard let qrsig = cookieValue(named: "qrsig"), !qrsig.isEmpty else {
+        let (data, response) = try await perform(
+            URLRequest(url: components.url!))
+        // qrsig straight from this response's Set-Cookie first;
+        // jar/harvested copies are only fallbacks.
+        let headerQRSig = Self.setCookieFields(
+            from: response.allHeaderFields, url: components.url!)
+            .first { $0.name == "qrsig" }?.value
+        guard let qrsig = headerQRSig ?? cookieValue(named: "qrsig"),
+              !qrsig.isEmpty else {
             await logFailure("QQ扫码登录：ptqrshow 未返回 qrsig")
             throw LoginError.missingQRSig
         }
-        guard !data.isEmpty else { throw LoginError.badResponse }
+        guard Self.isImageData(data) else {
+            await logFailure("QQ扫码登录：ptqrshow 返回非图片数据")
+            throw LoginError.qrBadImage
+        }
         return (data, qrsig)
     }
 
@@ -182,10 +212,17 @@ final class QQQRLoginClient {
     }
 
     private func currentCookieFields() -> [String: String] {
-        Self.qqCookieFields(
+        var fields = Self.qqCookieFields(
             from: (cookieStorage.cookies ?? []).map {
                 (name: $0.name, value: $0.value, domain: $0.domain)
             })
+        // Manually harvested redirect cookies win: they are what
+        // check_sig actually sent, even if the jar dropped them.
+        for (key, value) in harvester.fields
+        where !value.isEmpty && Self.wantedCookieNames.contains(key) {
+            fields[key] = value
+        }
+        return fields
     }
 
     /// QQ Connect authorize as the y.qq.com page performs it: a form
@@ -270,22 +307,30 @@ final class QQQRLoginClient {
                 + "AppleWebKit/537.36 (KHTML, like Gecko) "
                 + "Chrome/120.0 Safari/537.36",
             forHTTPHeaderField: "User-Agent")
+        let data: Data
+        let response: URLResponse
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<400).contains(http.statusCode) else {
-                throw LoginError.badResponse
-            }
-            return (data, http)
+            (data, response) = try await session.data(for: request)
         } catch {
             await logFailure(
                 "QQ扫码登录请求失败：\(error.localizedDescription)")
-            throw error
+            throw LoginError.network
         }
+        guard let http = response as? HTTPURLResponse else {
+            throw LoginError.badResponse
+        }
+        harvester.harvest(http)
+        guard (200..<400).contains(http.statusCode) else {
+            await logFailure(
+                "QQ扫码登录请求失败：HTTP \(http.statusCode)")
+            throw LoginError.httpStatus(http.statusCode)
+        }
+        return (data, http)
     }
 
     private func cookieValue(named name: String) -> String? {
-        (cookieStorage.cookies ?? []).first { $0.name == name }?.value
+        harvester.fields[name]
+            ?? (cookieStorage.cookies ?? []).first { $0.name == name }?.value
     }
 
     private func logFailure(_ message: String) async {
@@ -364,16 +409,18 @@ final class QQQRLoginClient {
     /// Picks the cookies QQ Music requests need out of everything the
     /// login chain set, preferring y.qq.com-scoped values over
     /// .qq.com ones when a name appears twice.
+    nonisolated static let wantedCookieNames: Set<String> = [
+        "uin", "p_uin", "skey", "p_skey", "p_lskey", "pt2gguin",
+        "qm_keyst", "qqmusic_key", "qqmusic_uin", "login_type",
+        "tmeLoginType", "psrf_qqopenid", "psrf_qqunionid",
+        "psrf_qqaccess_token", "psrf_qqrefresh_token",
+        "wxopenid", "wxunionid", "wxskey",
+    ]
+
     nonisolated static func qqCookieFields(
         from cookies: [(name: String, value: String, domain: String)]
     ) -> [String: String] {
-        let wanted: Set<String> = [
-            "uin", "p_uin", "skey", "p_skey", "p_lskey", "pt2gguin",
-            "qm_keyst", "qqmusic_key", "qqmusic_uin", "login_type",
-            "tmeLoginType", "psrf_qqopenid", "psrf_qqunionid",
-            "psrf_qqaccess_token", "psrf_qqrefresh_token",
-            "wxopenid", "wxunionid", "wxskey",
-        ]
+        let wanted = wantedCookieNames
         var fields: [String: String] = [:]
         // Broad domains first so narrower ones overwrite.
         for cookie in cookies.sorted(by: { $0.domain.count < $1.domain.count })
@@ -464,5 +511,83 @@ final class QQQRLoginClient {
         found["qqmusic_key"] = key
         found["login_type"] = "1"
         return found
+    }
+
+    /// Parses the Set-Cookie header(s) of one response into fields,
+    /// independent of any cookie jar.
+    nonisolated static func setCookieFields(
+        from headerFields: [AnyHashable: Any], url: URL
+    ) -> [(name: String, value: String)] {
+        var fields: [String: String] = [:]
+        for (key, value) in headerFields {
+            guard let key = key as? String,
+                  key.lowercased() == "set-cookie",
+                  let value = value as? String else { continue }
+            fields["Set-Cookie"] = value
+        }
+        guard !fields.isEmpty else { return [] }
+        return HTTPCookie.cookies(
+            withResponseHeaderFields: fields, for: url)
+            .map { (name: $0.name, value: $0.value) }
+    }
+
+    nonisolated static func isImageData(_ data: Data) -> Bool {
+        let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
+        let jpeg: [UInt8] = [0xFF, 0xD8]
+        return data.starts(with: png) || data.starts(with: jpeg)
+    }
+}
+
+/// Captures Set-Cookie from every redirect hop (check_sig plants
+/// uin/p_skey mid-chain, invisible in the final response) and mirrors
+/// them into the session jar so later requests carry them.
+private final class CookieHarvester: NSObject, URLSessionTaskDelegate,
+    @unchecked Sendable {
+    weak var storage: HTTPCookieStorage?
+    private let lock = NSLock()
+    private var harvested: [String: String] = [:]
+
+    var fields: [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return harvested
+    }
+
+    func harvest(_ response: HTTPURLResponse) {
+        guard let url = response.url else { return }
+        let cookies = HTTPCookie.cookies(
+            withResponseHeaderFields: Self.setCookieHeader(
+                from: response.allHeaderFields),
+            for: url)
+        guard !cookies.isEmpty else { return }
+        lock.lock()
+        for cookie in cookies where !cookie.value.isEmpty {
+            harvested[cookie.name] = cookie.value
+        }
+        lock.unlock()
+        for cookie in cookies { storage?.setCookie(cookie) }
+    }
+
+    private static func setCookieHeader(
+        from headerFields: [AnyHashable: Any]
+    ) -> [String: String] {
+        for (key, value) in headerFields {
+            if let key = key as? String,
+               key.lowercased() == "set-cookie",
+               let value = value as? String {
+                return ["Set-Cookie": value]
+            }
+        }
+        return [:]
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        harvest(response)
+        completionHandler(request)
     }
 }

@@ -7,6 +7,34 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta10 - 2026-12-24
+
+### Fixed
+
+- QQ Music QR sign-in shows the QR code again: Beta9's hand-made cookie jar never surfaced the ptqrshow qrsig, so the fetch failed before the code appeared. The login session is back on the ephemeral configuration's own jar, qrsig is read straight from the ptqrshow Set-Cookie header, and every redirect hop's cookies (check_sig's uin/p_skey) are harvested manually for the exchange chain. QR fetch failures now say which stage broke (network / HTTP status / missing qrsig / non-image response). The Soda sign-in web view pairs its desktop user agent with desktop content mode and no longer cancels subframe or redirect navigations, so the Douyin web page renders instead of a blank page; load failures are shown instead of silence. Soda sign-in now opens Douyin's main-site passport login page (sso.douyin.com) instead of the www front page, which client-side redirects to the Jingxuan feed whose login demanded an unscannable QR second verification after SMS sign-in. On the main-site page the step after the SMS code is password verification, so one phone can finish; the page best-effort opens the SMS-code tab automatically and a native switch can flip to the password tab.
+
+### Added
+
+- Two-source roaming: the Roaming page gains a source switch at the far right of the title bar (NetEase Cloud Music ⇄ Soda Music, roaming's only two sources) and a mode switch beside it. Each platform keeps its own native modes — NetEase 默认模式 / 熟悉模式 / 探索模式 (sent as the `mode` parameter of the personal-FM request) and Soda 默认模式 / 熟悉模式 / 新鲜模式 (sent as the `mode` parameter of the Luna feed request) — remembered separately per platform, so switching source shows that source's mode. Switching source or mode while roaming drops the upcoming batch and the next song comes from the new source/mode; Soda roaming tracks keep their Soda playback link, and the trash button simply skips on Soda (no trash endpoint). When Soda's feed returns nothing usable, roaming says so plainly instead of inventing songs.
+
+### Improved
+
+- Specified blue exceptions on iPhone/iPad: the version-update sheet (download icon, primary button, download link), the bottom tab bar's selected item, the My tab's Downloaded and Library row icons, the account switcher's Add Account row, the Start Roaming button's icon, the QQ QR sign-in Retry button, the Soda sign-in Save button, and the now-playing bottom controls (lyrics / AirPlay / volume / queue) while active are blue again. Everything else keeps the Beta9 monochrome black/white accent and red favorite hearts.
+
+---
+
+### 修复
+
+- QQ音乐扫码登录二维码恢复显示：Beta9 手工创建的 cookie 存储读不回 ptqrshow 的 qrsig，二维码还没出现就获取失败。登录会话改回临时配置自带的 cookie 存储，qrsig 直接从 ptqrshow 的 Set-Cookie 响应头读取，每一跳重定向的 cookie（check_sig 的 uin/p_skey）手动收割供换证链使用。获取二维码失败会标明卡在哪一步（网络 / HTTP 状态 / 无 qrsig / 非图片响应）。汽水登录网页的桌面 UA 配上桌面内容模式，且不再拦截子框架与重定向导航，抖音网页版不再一片空白；加载失败会显示原因不再静默。汽水登录改打开抖音主站登录页（sso.douyin.com），不再打开会跳转抖音精选的 www 首页——精选的登录在验证码后要求扫二维码二次验证，一台手机扫不了。主站登录页验证码后是输密码验证，一台手机能走完；页面会尽力自动切到验证码登录页，也可用原生开关切到密码登录。
+
+### 新增
+
+- 漫游双源：漫游页标题栏最右边新增播放源切换（网易云音乐 ⇄ 汽水音乐，漫游只有这两个源），旁边新增模式切换。两个平台各用自己的原生模式——网易云默认模式 / 熟悉模式 / 探索模式（以 `mode` 参数随私人漫游请求发送）、汽水默认模式 / 熟悉模式 / 新鲜模式（以 `mode` 参数随汽水推荐流请求发送）——模式按平台分别记住，切换源时显示该源的模式。漫游中切换源或模式会丢弃待播批次，下一首即来自新源/新模式；汽水漫游歌曲保留汽水播放链接，汽水下垃圾桶按钮只是跳过（无垃圾桶接口）。汽水推荐流无可用数据时明确提示，不造假歌曲。
+
+### 改进
+
+- iPhone/iPad 指定蓝色例外：版本更新弹窗（下载图标、主按钮、下载链接）、底部互动栏选中项、「我的」页已下载与资料库行前图标、账号切换展开列表的「添加账号」行、漫游页「开始漫游」按钮图标、QQ扫码登录页「重试」按钮、汽水登录页「保存登录态」按钮、播放页底部四个按钮（歌词/投送/音量/播放列表）激活时改回蓝色。其余保持 Beta9 黑白动态强调色与红色收藏爱心。
+
 ## iOS 0.1.7-Beta9 - 2026-12-24
 
 ### Fixed

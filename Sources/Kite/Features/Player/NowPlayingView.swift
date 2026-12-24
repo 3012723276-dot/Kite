@@ -1650,7 +1650,7 @@ private struct CompactSecondaryControls: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(isActive ? Theme.accent : .white.opacity(0.72))
+                .foregroundStyle(isActive ? Theme.specifiedBlue : .white.opacity(0.72))
                 .frame(width: 44, height: 44)
                 .background(.white.opacity(0.08), in: Circle())
                 .frame(maxWidth: .infinity)

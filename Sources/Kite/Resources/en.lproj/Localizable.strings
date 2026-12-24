@@ -768,7 +768,7 @@
 "已登录汽水音乐账号" = "Signed in to Soda Music";
 "退出汽水音乐账号" = "Sign out of Soda Music";
 "退出汽水音乐账号？" = "Sign out of Soda Music?";
-"使用抖音账号在网页扫码或验证码登录；目前仅保存登录态，汽水场景歌单仍来自现有货架" = "Sign in on the web with your Douyin account (QR or SMS). This only preserves the login state for now; scene playlists still come from the existing shelves.";
+"使用抖音账号在抖音主站登录页登录：手机号验证码后按提示输密码验证，不用扫码；目前仅保存登录态" = "Sign in with your Douyin account on the Douyin main-site login page: after the SMS code, verify with your password when prompted, no QR scan; only the login state is saved for now";
 "退出并删除登录态" = "Sign Out and Delete Login State";
 "汽水音乐" = "Soda Music";
 "汽水音乐接口返回异常" = "Soda Music returned an unexpected response";
@@ -852,7 +852,7 @@
 "放歌时按此顺序优先匹配播放，找不到自动用下一个；本地歌单里带平台链接的歌曲直接用其平台播放。播放页手动切换的播放源优先于此顺序。" = "Songs play from the first source in this order that has them, falling through to the next on a miss. Songs with a platform link in a local playlist play from their own platform. A source switched manually in the player takes priority over this order.";
 "扫码成功但登录未完成（卡在 %@），请重试" = "Scan succeeded but sign-in did not finish (stuck at %@). Please retry";
 "已检测到抖音登录态，点右上角「保存登录态」完成汽水音乐登录。" = "Douyin sign-in detected. Tap Save Login at the top right to finish Soda Music sign-in.";
-"在下方抖音网页版点右上角「登录」，用抖音扫码或手机号验证码登录，登录后点右上角「保存登录态」。" = "Tap Sign In at the top right of the Douyin web page below and sign in with Douyin QR or SMS code, then tap Save Login.";
+"已改用抖音主站登录页（不是抖音精选）。用手机号验证码登录，验证码后按提示输入密码验证即可，不用扫码，一台手机能走完。登录后点右上角「保存登录态」。" = "Now uses the Douyin main-site login page (not Douyin Jingxuan). Sign in with an SMS code; after the code, enter your password when prompted to verify - no QR scan needed, one phone is enough. After signing in, tap Save Login State at the top right.";
 "热门" = "Hot";
 "最新" = "Latest";
 "排序" = "Sort";
@@ -866,3 +866,22 @@
 "%lld 次播放 · %lld 首歌曲" = "%lld plays · %lld songs";
 "在这个平台播放一些音乐，报告会从这里开始统计" = "Play some music on this platform and the report will start counting here";
 "登录后可同步这个平台的听歌数据" = "Sign in to sync listening data from this platform";
+"默认模式" = "Default Mode";
+"熟悉模式" = "Familiar Mode";
+"探索模式" = "Explore Mode";
+"新鲜模式" = "Fresh Mode";
+"切换播放源" = "Switch Playback Source";
+"切换模式" = "Switch Mode";
+"汽水音乐会根据你的听歌口味推荐音乐" = "Soda Music recommends songs based on your taste";
+"汽水漫游暂不可用：接口未返回推荐歌曲，可能需要先登录汽水音乐账号后重试" = "Soda roaming is unavailable: the service returned no recommended songs. Sign in to Soda Music and try again.";
+"获取二维码失败：网络请求未完成，请重试" = "Could not load the QR code: the network request did not finish, please retry";
+"获取二维码失败：接口返回 HTTP %lld，请重试" = "Could not load the QR code: the service returned HTTP %lld, please retry";
+"获取二维码失败：接口未返回 qrsig，请重试" = "Could not load the QR code: no qrsig in the response, please retry";
+"获取二维码失败：返回的不是二维码图片，请重试" = "Could not load the QR code: the response was not a QR image, please retry";
+"抖音网页加载失败（%@），请检查网络后重试" = "The Douyin web page failed to load (%@); check your network and retry";
+
+"登录方式" = "Sign-in method";
+
+"密码登录" = "Password";
+
+"验证码登录" = "SMS code";

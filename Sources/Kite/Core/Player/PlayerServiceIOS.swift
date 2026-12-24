@@ -616,10 +616,17 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Personal FM
 
+    /// Roaming source/mode currently feeding FM (Beta10: NetEase or
+    /// Soda, each with its own native mode; see Roaming.swift).
+    private(set) var fmPreferences = RoamingPreferences.load()
+
     func startFM() {
         guard !isFMMode || !isPlaying else { return }
         recordRecent(.fm)
-        preserveTrackSources = false
+        fmPreferences = RoamingPreferences.load()
+        // Soda tracks must keep their platform link; NetEase tracks
+        // follow the normal playback-source routing.
+        preserveTrackSources = fmPreferences.source == .soda
         isFMMode = true
         shuffleEnabled = false
         repeatMode = .off
@@ -638,9 +645,38 @@ final class PlayerService: ObservableObject {
 
     func fmTrash() {
         guard isFMMode, let track = currentTrack else { return }
+        let isNetease = fmPreferences.source == .netease
         Task {
             await fmAdvance()
-            try? await NeteaseAPI.fmTrash(id: track.id)
+            // Only NetEase has a trash endpoint; Soda roaming just
+            // moves on to the next song.
+            if isNetease {
+                try? await NeteaseAPI.fmTrash(id: track.id)
+            }
+        }
+    }
+
+    /// Re-read the persisted roaming source/mode (the roaming page
+    /// changed it). While roaming is playing, the upcoming batch is
+    /// dropped and the next song comes from the new source/mode;
+    /// when not roaming this only updates the remembered state.
+    func applyRoamingPreferences() {
+        fmPreferences = RoamingPreferences.load()
+        preserveTrackSources = fmPreferences.source == .soda
+        guard isFMMode else { return }
+        fmUpcoming = []
+        Task { await fmAdvance() }
+    }
+
+    /// One roaming batch from the current source in its own mode.
+    private func fetchFMBatch() async throws -> [Track] {
+        switch fmPreferences.source {
+        case .netease:
+            return try await NeteaseAPI.personalFM(
+                mode: fmPreferences.neteaseMode.rawValue)
+        case .soda:
+            return try await SodaMusicClient.roamingTracks(
+                mode: fmPreferences.sodaMode)
         }
     }
 
@@ -651,7 +687,7 @@ final class PlayerService: ObservableObject {
         }
         if fmUpcoming.isEmpty {
             for attempt in 0..<3 {
-                if let tracks = try? await NeteaseAPI.personalFM(), !tracks.isEmpty {
+                if let tracks = try? await fetchFMBatch(), !tracks.isEmpty {
                     fmUpcoming = tracks
                     break
                 }
@@ -667,7 +703,7 @@ final class PlayerService: ObservableObject {
         pendingAutoAdvance = true
         startPlaying(track)
         if fmUpcoming.count < 1 {
-            if let more = try? await NeteaseAPI.personalFM() {
+            if let more = try? await fetchFMBatch() {
                 fmUpcoming.append(contentsOf: more)
             }
         }

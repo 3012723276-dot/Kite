@@ -543,8 +543,12 @@ enum NeteaseAPI {
         let data: [Track]?
     }
 
-    static func personalFM() async throws -> [Track] {
-        try await weapi(FMResponse.self, "/v1/radio/get").data ?? []
+    /// Personal FM （私人漫游） next batch. `mode` is NetEase's own
+    /// roaming mode: `DEFAULT` （默认模式）, `FAMILIAR` （熟悉模式） or
+    /// `EXPLORE` （探索模式）.
+    static func personalFM(mode: String = "DEFAULT") async throws -> [Track] {
+        try await weapi(FMResponse.self, "/v1/radio/get",
+                        ["mode": mode]).data ?? []
     }
 
     static func fmTrash(id: Int) async throws {

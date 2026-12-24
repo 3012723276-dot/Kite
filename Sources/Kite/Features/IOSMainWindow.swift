@@ -274,7 +274,10 @@ public struct IOSMainWindow: View {
                 Label("搜索", systemImage: "magnifyingglass")
             }
         }
-        .tint(Theme.accent)
+        // Selected tab is blue (specified exception); each tab's
+        // content re-applies the monochrome accent in `tabStack`
+        // so controls inside pages do not turn blue with the bar.
+        .tint(Theme.specifiedBlue)
     }
 
     private var customTabInterface: some View {
@@ -335,6 +338,7 @@ public struct IOSMainWindow: View {
         NavigationStack(path: binding(for: tab)) {
             content().appDestinations()
         }
+        .tint(Theme.accent)
     }
 
     @ViewBuilder
@@ -713,7 +717,7 @@ struct IOSLibraryView: View {
                         Text("资料库")
                     } icon: {
                         Image(systemName: "square.stack.3d.up.fill")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.specifiedBlue)
                     }
                 }
                 NavigationLink(value: Destination.downloaded) {
@@ -721,7 +725,7 @@ struct IOSLibraryView: View {
                         Text("已下载")
                     } icon: {
                         Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.specifiedBlue)
                     }
                 }
             }

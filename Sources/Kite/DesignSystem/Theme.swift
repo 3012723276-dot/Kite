@@ -47,6 +47,19 @@ enum Theme {
     static let onAccent = Color.white
     #endif
 
+    /// Blue kept only where explicitly specified (0.1.7-Beta10):
+    /// the version-update sheet, the bottom tab bar's selected item,
+    /// the My tab's Downloaded/Library row icons, the account
+    /// switcher's Add Account row, the now-playing bottom
+    /// controls' active state, and the roaming
+    /// page's Start Roaming icon. Everything else follows the
+    /// monochrome accent; do not use this as a general accent.
+    static let specifiedBlue = Color.blue
+    static let specifiedBlueGradient = LinearGradient(
+        colors: [Color(red: 0.35, green: 0.62, blue: 1.0), Color.blue],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
     /// Liked/favorite hearts stay red on every platform, independent
     /// of the monochrome accent.
     static let favoriteRed = Color.red
