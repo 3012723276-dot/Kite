@@ -37,6 +37,7 @@ struct PlatformTrackRow: View {
     var showsBadge = true
 
     @ObservedObject private var favorites = CrossPlatformFavoritesStore.shared
+    @State private var showAddToLocalPlaylist = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -73,6 +74,16 @@ struct PlatformTrackRow: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+        #if os(iOS)
+        .contextMenu {
+            Button("添加到本地歌单…") {
+                showAddToLocalPlaylist = true
+            }
+        }
+        .sheet(isPresented: $showAddToLocalPlaylist) {
+            AddToLocalPlaylistSheet(track: Track(platformRef: ref))
+        }
+        #endif
     }
 
     static func durationText(_ durationMS: Int) -> String {

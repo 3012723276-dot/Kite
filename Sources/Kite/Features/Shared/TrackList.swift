@@ -42,6 +42,7 @@ struct TrackRow: View {
     // transient state and asynchronous completions to the song they belong to.
     @State private var hoveredTrackID: Int?
     @State private var addToPlaylistTrack: Track?
+    @State private var addToLocalPlaylistTrack: Track?
     @State private var reducingRecommendationIDs: Set<Int> = []
     /// Only this track's download state, so another row's transfer cannot
     /// re-evaluate this body four times a second.
@@ -184,9 +185,15 @@ struct TrackRow: View {
         .sheet(item: $addToPlaylistTrack) { selectedTrack in
             AddToPlaylistSheet(track: selectedTrack)
         }
+        #if os(iOS)
+        .sheet(item: $addToLocalPlaylistTrack) { selectedTrack in
+            AddToLocalPlaylistSheet(track: selectedTrack)
+        }
+        #endif
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             addToPlaylistTrack = nil
+            addToLocalPlaylistTrack = nil
         }
     }
 
@@ -352,6 +359,13 @@ struct TrackRow: View {
         Button("收藏到歌单…") {
             addToPlaylistTrack = track
         }
+        #if os(iOS)
+        if !track.isLocal {
+            Button("添加到本地歌单…") {
+                addToLocalPlaylistTrack = track
+            }
+        }
+        #endif
         if let pid = removableFromPlaylistID {
             Button("从歌单中删除", role: .destructive) {
                 Task {

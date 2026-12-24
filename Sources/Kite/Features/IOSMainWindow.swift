@@ -766,6 +766,14 @@ struct IOSLibraryView: View {
                                 .foregroundStyle(Theme.accent)
                         }
                     }
+                    NavigationLink(value: Destination.localPlaylists) {
+                        Label {
+                            Text("我的歌单")
+                        } icon: {
+                            WovenKnotIcon(size: 20)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
                     NavigationLink(value: Destination.daily) {
                         Label {
                             Text("每日推荐")

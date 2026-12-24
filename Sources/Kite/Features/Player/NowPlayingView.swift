@@ -1330,6 +1330,7 @@ private struct CompactTrackHeader: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @State private var showAddToPlaylist = false
+    @State private var showAddToLocalPlaylist = false
     #if os(iOS)
     @State private var showComments = false
     #endif
@@ -1413,6 +1414,14 @@ private struct CompactTrackHeader: View {
                             Label("加入歌单…", systemImage: "music.note.list")
                         }
 
+                        #if os(iOS)
+                        Button {
+                            showAddToLocalPlaylist = true
+                        } label: {
+                            Label("添加到本地歌单…", systemImage: "music.note.list")
+                        }
+                        #endif
+
                         Divider()
 
                         #if os(iOS)
@@ -1456,6 +1465,13 @@ private struct CompactTrackHeader: View {
                 AddToPlaylistSheet(track: track)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showAddToLocalPlaylist) {
+            if let track = player.currentTrack {
+                AddToLocalPlaylistSheet(track: track)
+            }
+        }
+        #endif
         #if os(iOS)
         .sheet(isPresented: $showComments) {
             SongCommentsColumn()
@@ -2138,6 +2154,7 @@ private struct MinimalTrackInfoRow: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @State private var showAddToPlaylist = false
+    @State private var showAddToLocalPlaylist = false
     @State private var airPlayRequest = 0
     let onOpenDestination: (Destination) -> Void
     var metadataOnly = false
@@ -2173,6 +2190,13 @@ private struct MinimalTrackInfoRow: View {
                 AddToPlaylistSheet(track: track)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showAddToLocalPlaylist) {
+            if let track = player.currentTrack {
+                AddToLocalPlaylistSheet(track: track)
+            }
+        }
+        #endif
     }
 
     private func metadata(
@@ -2239,6 +2263,14 @@ private struct MinimalTrackInfoRow: View {
             } label: {
                 Label("加入歌单…", systemImage: "music.note.list")
             }
+
+            #if os(iOS)
+            Button {
+                showAddToLocalPlaylist = true
+            } label: {
+                Label("添加到本地歌单…", systemImage: "music.note.list")
+            }
+            #endif
 
             Divider()
 

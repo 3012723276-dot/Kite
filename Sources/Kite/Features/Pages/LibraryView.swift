@@ -57,6 +57,16 @@ struct LibraryView: View {
                         Label("我喜欢的音乐", systemImage: "heart.fill")
                             .foregroundStyle(Theme.updateBlue)
                     }
+                    #if os(iOS)
+                    NavigationLink(value: Destination.localPlaylists) {
+                        Label {
+                            Text("我的歌单")
+                        } icon: {
+                            WovenKnotIcon(size: 20)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                    #endif
                     NavigationLink(value: Destination.daily) {
                         Label("每日推荐", systemImage: "calendar")
                     }
@@ -119,6 +129,19 @@ struct LibraryView: View {
                 }
                 NavigationLink(value: Destination.crossPlatformFavorites) {
                     Label("跨平台收藏", systemImage: "heart.circle.fill")
+                }
+                // Logged-out users still reach their device-only
+                // playlists here; logged-in users get the「我的歌单」
+                // row in 我的音乐 above instead of a duplicate.
+                if !account.hasAuthCookie {
+                    NavigationLink(value: Destination.localPlaylists) {
+                        Label {
+                            Text("我的歌单")
+                        } icon: {
+                            WovenKnotIcon(size: 20)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
                 }
                 NavigationLink(value: Destination.platformAccounts) {
                     Label("平台账号", systemImage: "person.2.fill")

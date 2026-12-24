@@ -11,6 +11,7 @@
 
 ### Added
 
+- Local aggregate playlists ("My Playlists" between Liked Songs and Daily Recommendations after sign-in, with a woven-knot icon): build your own playlists with a custom name, photo cover and description, mixing NetEase, QQ Music, Soda Music and plugin-platform songs in one queue. Add songs by long-pressing them in search, playlist pages or the player menu. Playlists live only on this device, support drag-to-reorder, and can be exported to a `.kiteplaylist` backup file and imported back after reinstalling the app (order and cover included).
 - Unified music account sign-in: the Library entry is now "Sign in to a music account" and opens a sign-in center with NetEase, QQ Music QR sign-in (scan with QQ), and 汽水音乐 sign-in via its web page (Douyin account). QQ cookie paste import is removed; login states stay in the device keychain. 汽水 sign-in currently preserves the login state only — scene playlists still come from the existing shelves. Search gains a Soda Music source (also included in aggregate results) with playback through the platform queue; when the Soda endpoint returns no data, the group shows an explicit error with retry instead of fake results. The plugin install button and plugin accents are now blue.
 
 ### Improved
@@ -23,6 +24,7 @@
 
 ### 新增
 
+- 本地聚合歌单（登录后「我喜欢的音乐」与「每日推荐」之间的「我的歌单」，编织结图标）：自建歌单可自命名、选相册封面、写简介，把网易云、QQ音乐、汽水音乐与插件平台歌曲聚合进同一歌单混排播放；在搜索、歌单页或播放页菜单长按/点菜单即可加歌。歌单仅保存在本机不上云，支持拖拽排序，可导出 `.kiteplaylist` 备份文件，删 App 后导入即可恢复（顺序与封面一并恢复）。
 - 统一音乐账号登录：资料库入口改为「登录音乐账号」，点开是登录中心，可选网易云、QQ音乐扫码登录（用 QQ 扫一扫）和汽水音乐网页登录（抖音账号）。删除 QQ Cookie 粘贴导入；登录态只保存在本机钥匙串。汽水登录目前仅保存登录态，场景歌单仍来自现有货架。搜索新增汽水音乐来源（聚合结果也包含汽水分组），可通过平台队列播放；汽水接口无数据时显示明确错误与重试，不展示假结果。「去插件页安装」按钮与插件强调色改为蓝色。
 
 ### 改进
