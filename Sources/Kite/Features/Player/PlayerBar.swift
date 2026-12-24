@@ -230,6 +230,15 @@ struct PlayerBar: View {
                 player.activePanel = player.activePanel == .queue ? nil : .queue
             }
             .help("播放队列")
+            #if os(iOS)
+            PlayerIconButton(
+                icon: "text.bubble", size: 13,
+                isActive: player.activePanel == .comments
+            ) {
+                player.activePanel = player.activePanel == .comments ? nil : .comments
+            }
+            .help("歌曲评论")
+            #endif
             #if os(macOS)
             RoutePickerButton(diameter: 26, glyphSize: 13,
                               tint: .secondary, background: .clear)

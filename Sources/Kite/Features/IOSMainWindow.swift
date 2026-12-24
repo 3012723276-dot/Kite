@@ -26,6 +26,7 @@ public struct IOSMainWindow: View {
 
     @State private var lastForegroundRefresh: Date?
     @State private var showLogin = false
+    @State private var showOnboarding = false
     @State private var homePath: [Destination] = []
     @State private var explorePath: [Destination] = []
     @State private var fmPath: [Destination] = []
@@ -54,9 +55,17 @@ public struct IOSMainWindow: View {
             .environment(\.openDestination, openDestination)
             .modifier(PlaybackLifecycle())
             .task {
+                RunLogStore.shared.log(
+                    String(localized: "应用启动（\(AboutView.testChannel) 测试版）"),
+                    category: "app"
+                )
+                if !settings.hasSeenOnboarding {
+                    showOnboarding = true
+                }
                 await DownloadManager.shared.start()
                 await account.bootstrap()
-                if settings.autoCheckUpdates {
+                // Don't stack the update sheet over first-launch onboarding.
+                if settings.autoCheckUpdates, !showOnboarding {
                     IOSUpdater.shared.check(interactive: false)
                 }
             }
@@ -79,6 +88,10 @@ public struct IOSMainWindow: View {
                 LoginSheet()
                     .environmentObject(account)
                     .environmentObject(toasts)
+            }
+            .fullScreenCover(isPresented: $showOnboarding) {
+                OnboardingView()
+                    .environmentObject(settings)
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
@@ -662,6 +675,9 @@ struct IOSLibraryView: View {
             }
 
             Section {
+                NavigationLink(value: Destination.library) {
+                    Label("资料库", systemImage: "square.stack.3d.up.fill")
+                }
                 NavigationLink(value: Destination.downloaded) {
                     Label {
                         Text("已下载")

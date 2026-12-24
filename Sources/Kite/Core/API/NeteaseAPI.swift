@@ -493,6 +493,15 @@ enum NeteaseAPI {
                             ["songId": id])
     }
 
+    /// Song comments (read-only). Classic weapi resource-comments endpoint
+    /// (`R_SO_4_<id>` is the song resource key), the same one the web player
+    /// uses; the first page carries `hotComments` alongside the latest list.
+    static func songComments(id: Int, limit: Int = 20, offset: Int = 0) async throws -> SongCommentsPage {
+        try await weapi(SongCommentsPage.self, "/v1/resource/comments/R_SO_4_\(id)",
+                        ["rid": "R_SO_4_\(id)", "offset": offset, "limit": limit,
+                         "beforeTime": 0])
+    }
+
     struct SimiSongResponse: Decodable {
         let songs: [Track]
     }
