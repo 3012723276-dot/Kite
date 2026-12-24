@@ -54,7 +54,7 @@ struct LocalPlaylistCoverView: View {
                     Theme.accentGradient
                     Image(systemName: "music.note.list")
                         .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onAccent)
                 }
             }
         }

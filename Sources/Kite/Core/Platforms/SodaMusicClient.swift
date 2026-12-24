@@ -84,6 +84,77 @@ enum SodaMusicClient {
         return url
     }
 
+    // MARK: - Comments (best-effort)
+
+    /// Track comments from the Luna PC candidates. Luna's comment
+    /// endpoints are undocumented and may demand request signing;
+    /// when every candidate answers with nothing parseable this
+    /// returns nil and the aggregated column simply omits 汽水
+    /// instead of inventing comments.
+    static func comments(trackID: String, page: Int = 0,
+                         pageSize: Int = 20) async -> PlatformCommentsResult? {
+        let candidates = [
+            "pc/track/comment", "pc/comment/list", "pc/track/comments",
+        ]
+        for path in candidates {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "track_id", value: trackID),
+                .init(name: "media_type", value: "track"),
+                .init(name: "cursor", value: String(page * pageSize)),
+                .init(name: "count", value: String(pageSize)),
+            ]
+            guard let data = try? await fetch(components.url!),
+                  let result = parseComments(data, pageSize: pageSize)
+            else { continue }
+            return result
+        }
+        return nil
+    }
+
+    /// Tolerant comment extraction: any dict carrying comment text
+    /// plus an author-ish field counts, wherever Luna nests it.
+    static func parseComments(_ data: Data,
+                              pageSize: Int) -> PlatformCommentsResult? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var comments: [PlatformComment] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                let content = string(dict, ["content", "text", "comment_content"])
+                let authorDict = (dict["user"] as? [String: Any])
+                    ?? (dict["author"] as? [String: Any]) ?? [:]
+                let author = string(authorDict, ["nickname", "name", "nick"])
+                    ?? string(dict, ["nickname", "author_name"])
+                if let content, !content.isEmpty, let author {
+                    let id = idString(dict, ["comment_id", "id", "cid"])
+                        ?? "\(author)-\(content.hashValue)"
+                    if seen.insert(id).inserted {
+                        let rawTime = intValue(dict, ["create_time", "time", "created_at"]) ?? 0
+                        comments.append(PlatformComment(
+                            commentID: id, author: author,
+                            avatarURL: string(authorDict, ["avatar_url", "avatar"])
+                                ?? coverURL(from: authorDict)?.absoluteString,
+                            content: content,
+                            likedCount: intValue(dict, ["digg_count", "like_count", "liked_count"]) ?? 0,
+                            timeMS: rawTime > 10_000_000_000
+                                ? Int64(rawTime) : Int64(rawTime) * 1000))
+                    }
+                }
+                dict.values.forEach(walk)
+            } else if let array = node as? [Any] {
+                array.forEach(walk)
+            }
+        }
+        walk(root)
+        guard !comments.isEmpty else { return nil }
+        return PlatformCommentsResult(
+            comments: comments, total: comments.count,
+            hasMore: comments.count >= pageSize)
+    }
+
     // MARK: - Signed-in user's playlists
 
     /// Best-effort pull of the signed-in account's playlists from the
@@ -310,7 +381,7 @@ enum SodaMusicClient {
 
     private static func fetch(_ request: URLRequest) async throws -> Data {
         var request = request
-        request.timeoutInterval = 15
+        request.timeoutInterval = 10 // Beta9: fail faster on a hung platform request
         request.setValue("https://qishui.douyin.com/",
                          forHTTPHeaderField: "Referer")
         request.setValue(

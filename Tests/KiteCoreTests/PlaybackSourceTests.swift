@@ -110,4 +110,18 @@ struct PlaybackSourceTests {
                           artist: "a", album: "", durationMS: 1000)
         #expect(PlaybackSourceID.of(local) == nil)
     }
+
+    @Test("matchFirst: empty chain and own source need no search")
+    @MainActor
+    func matchFirstTrivial() async {
+        let qq = Track(platformRef: PlatformTrackRef(
+            platformID: QQMusicClient.platformID, trackID: "m1",
+            title: "t", artist: "a"))
+        #expect(await PlaybackSourceMatcher.matchFirst(
+            qq, sources: []) == nil)
+        let hit = await PlaybackSourceMatcher.matchFirst(
+            qq, sources: [.qqmusic])
+        #expect(hit?.source == .qqmusic)
+        #expect(hit?.track.id == qq.id)
+    }
 }

@@ -119,7 +119,7 @@ struct FMView: View {
                     } label: {
                         Label("开始漫游", systemImage: "wave.3.right")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 28)
                             .padding(.vertical, 12)
                             .background(Theme.accentGradient, in: Capsule())
@@ -198,7 +198,7 @@ struct FMView: View {
                 .foregroundStyle(.secondary)
             Button("登录") { openLogin() }
                 .buttonStyle(.borderedProminent)
-                .tint(.blue)
+                .tint(Theme.updateBlue)
         }
     }
 }

@@ -1,15 +1,18 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
     #if os(iOS)
-    /// Blue accent on iPhone/iPad (0.1.7-Beta7): replaces the NetEase
-    /// red everywhere Theme.accent is used.
-    static let accent = Color.blue
-    static let accentDeep = Color(red: 0.0, green: 0.35, blue: 0.85)
+    /// Monochrome accent on iPhone/iPad (0.1.7-Beta9): black in light
+    /// mode, white in dark mode (`Color.primary` is trait-dynamic).
+    static let accent = Color.primary
+    static let accentDeep = Color.primary.opacity(0.72)
 
     static let accentGradient = LinearGradient(
-        colors: [Color(red: 0.35, green: 0.62, blue: 1.0), accentDeep],
+        colors: [Color.primary, accentDeep],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
     #else
@@ -23,13 +26,30 @@ enum Theme {
     )
     #endif
 
-    /// Blue used for the update sheet (beta3): the sheet's red accent
-    /// (icon, install button, download text, progress ring) is blue there.
+    /// Formerly the blue accent (beta3 update sheet, Beta7 global);
+    /// Beta9 makes it monochrome on iOS like `accent`. macOS keeps blue.
+    #if os(iOS)
+    static let updateBlue = Color.primary
+    static let updateBlueGradient = LinearGradient(
+        colors: [Color.primary, Color.primary.opacity(0.72)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    /// Foreground that stays readable on an accent-filled surface:
+    /// white on the light-mode black fill, black on the dark-mode
+    /// white fill.
+    static let onAccent = Color(UIColor.systemBackground)
+    #else
     static let updateBlue = Color.blue
     static let updateBlueGradient = LinearGradient(
         colors: [Color(red: 0.35, green: 0.62, blue: 1.0), Color.blue],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
+    static let onAccent = Color.white
+    #endif
+
+    /// Liked/favorite hearts stay red on every platform, independent
+    /// of the monochrome accent.
+    static let favoriteRed = Color.red
 
     enum Radius {
         static let badge: CGFloat = 4

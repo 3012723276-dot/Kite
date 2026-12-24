@@ -179,7 +179,7 @@ struct ArtistDetailView: View {
                         Text("播放热门")
                     }
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(Theme.accentGradient, in: Capsule())
@@ -237,7 +237,7 @@ struct ArtistDetailView: View {
                     } label: {
                         Label("播放热门", systemImage: "play.fill")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
                             .background(Theme.accentGradient, in: Capsule())

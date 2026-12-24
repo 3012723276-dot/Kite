@@ -30,7 +30,7 @@ struct RecentsView: View {
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(Theme.accentGradient, in: Capsule())
@@ -125,7 +125,7 @@ struct CloudView: View {
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(Theme.accentGradient, in: Capsule())

@@ -197,6 +197,22 @@ final class PlayerService: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
     private var itemStatusObservation: NSKeyValueObservation?
     private var resolveGeneration = 0
+    /// Beta9 切歌加速：the in-flight resolve / lyrics work for the
+    /// current track. Kept so a rapid skip cancels the superseded
+    /// track's network requests instead of leaving them competing
+    /// with the new track's for bandwidth (the generation guard
+    /// already kept their results from landing; it did not stop
+    /// the requests themselves).
+    private var resolveTask: Task<Void, Never>?
+    private var lyricsTask: Task<Void, Never>?
+    /// Next-track resolution prefetch (match + stream URL), and the
+    /// short-lived URL cache it fills. Stream URLs are signed and
+    /// expire, so entries are only trusted for ten minutes.
+    private var prefetchTask: Task<Void, Never>?
+    private var prefetchedURLs: [String: (url: URL,
+                                           servedQuality: String?,
+                                           durationMS: Int?,
+                                           at: Date)] = [:]
     private var consecutiveFailures = 0
     private var attemptedUnblockSources: Set<AudioSourceID> = []
     private var currentUnblockSourceID: AudioSourceID?
@@ -417,6 +433,7 @@ final class PlayerService: ObservableObject {
             advanceToNext(userInitiated: true)
         } else {
             ToastCenter.shared.show(String(localized: "已添加到下一首播放"))
+            prefetchNextTrack()
         }
     }
 
@@ -764,10 +781,13 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
         persistState()
 
-        Task {
+        resolveTask?.cancel()
+        lyricsTask?.cancel()
+        prefetchTask?.cancel()
+        resolveTask = Task {
             await resolveAndLoad(track, generation: generation, localLease: localLease, resumeAt: resumeAt)
         }
-        Task {
+        lyricsTask = Task {
             await loadLyrics(for: track, generation: generation)
         }
     }
@@ -811,21 +831,32 @@ final class PlayerService: ObservableObject {
                 manual: settings.preferredPlaybackSource,
                 order: settings.playbackSourceOrder)
             if chain.first != own {
+                // Sources ahead of the track's own, in priority
+                // order. Beta9: searched concurrently under a total
+                // budget (and cached) instead of one serial search
+                // per source — a hung 汽水/QQ search used to stall
+                // every track change for its full 15s timeout
+                // before the next source was even asked.
+                var earlier: [PlaybackSourceID] = []
                 for source in chain {
                     if source == own { break }
                     if source == .plugin,
                        !PlaybackSourceMatcher.pluginSourceAvailable {
                         continue
                     }
-                    guard let matched = await PlaybackSourceMatcher.match(
-                        track, on: source) else { continue }
+                    earlier.append(source)
+                }
+                if let hit = await PlaybackSourceMatcher.matchFirst(
+                    track, sources: earlier) {
                     guard generation == resolveGeneration else { return }
+                    let matched = hit.track
                     currentTrack = matched
-                    currentPlaybackSource = source
+                    currentPlaybackSource = hit.source
                     duration = matched.duration
                     NowPlayingManager.shared.updateMetadata(
                         for: matched, duration: matched.duration)
-                    Task {
+                    lyricsTask?.cancel()
+                    lyricsTask = Task {
                         await loadLyrics(for: matched,
                                          generation: generation)
                     }
@@ -834,6 +865,7 @@ final class PlayerService: ObservableObject {
                                          rerouted: true)
                     return
                 }
+                guard generation == resolveGeneration else { return }
             }
         }
 
@@ -897,6 +929,12 @@ final class PlayerService: ObservableObject {
         }
 
         var data: SongURLData?
+        // Beta9: a URL prefetched while the previous song played
+        // skips the songURL round trip entirely on a sequential
+        // next. Only full (non-trial) URLs are ever prefetched.
+        let prefetched = prefetchedURL(forKey: Self.prefetchKey(
+            trackID: track.id, quality: quality))
+        if prefetched == nil {
         do {
             data = try await NeteaseAPI.songURL(ids: [track.id], level: quality).first
             if data?.url == nil, quality != AudioQuality.standard.rawValue {
@@ -920,9 +958,10 @@ final class PlayerService: ObservableObject {
                 }
             }
         }
+        }
         guard generation == resolveGeneration else { return }
 
-        var resolvedURL: URL?
+        var resolvedURL: URL? = prefetched?.url
         if let urlString = data?.url {
             resolvedURL = URL(string: urlString.replacingOccurrences(of: "http://", with: "https://"))
         }
@@ -946,12 +985,14 @@ final class PlayerService: ObservableObject {
             return
         }
 
-        servedQuality = data?.level
+        servedQuality = data?.level ?? prefetched?.servedQuality
         if data?.freeTrialInfo != nil {
             isTrial = true
             ToastCenter.shared.show(String(localized: "VIP 歌曲，当前为试听片段"))
         }
-        _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
+        _ = await loadResolvedURL(track, url: url,
+                                  durationMS: data?.time ?? prefetched?.durationMS,
+                                  generation: generation, resumeAt: resumeAt)
     }
 
     /// Stage 5 platform resolution: QQ via vkey, plugin platforms via
@@ -962,7 +1003,15 @@ final class PlayerService: ObservableObject {
                                         resumeAt: TimeInterval) async {
         let quality = SettingsManager.shared.audioQuality
         let url: URL?
-        if ref.platformID == QQMusicClient.platformID {
+        // Beta9: prefetched QQ/汽水 stream URL (see prefetchNextTrack).
+        let prefetched = prefetchedURL(forKey: Self.prefetchKey(
+            ref: ref, quality: quality.rawValue))
+        if let prefetched {
+            url = prefetched.url
+            unblockSource = ref.platformID == QQMusicClient.platformID
+                ? QQMusicClient.displayName
+                : SodaMusicClient.displayName
+        } else if ref.platformID == QQMusicClient.platformID {
             url = try? await QQMusicClient.playbackURL(
                 ref: ref, quality: quality.rawValue)
             if url != nil { unblockSource = QQMusicClient.displayName }
@@ -1258,9 +1307,14 @@ final class PlayerService: ObservableObject {
         // Cached files already have a complete local media source. Keeping their
         // playback path free of a MediaToolbox processing tap avoids rebuilding
         // the custom render pipeline on every rapid cache-to-cache switch.
+        // Beta9: the spectrum tap is decorative; waiting up to 2s for
+        // the asset's track list before installing the item delayed
+        // audible playback on every switch to a slow CDN. 0.4s is
+        // enough for a healthy source to answer, and a miss simply
+        // plays untapped with the decorative fallback.
         let assetTrack = asset.url.isFileURL
             ? nil
-            : await loadAudioTrack(from: asset, timeout: 2)
+            : await loadAudioTrack(from: asset, timeout: 0.4)
         #else
         let assetTrack = await loadAudioTrack(from: asset, timeout: 2)
         #endif
@@ -1275,6 +1329,10 @@ final class PlayerService: ObservableObject {
         }
 
         let item = AVPlayerItem(asset: asset)
+        // Start audible playback after ~2s of buffer instead of the
+        // system's larger default pre-roll; the stream keeps filling
+        // behind playback either way.
+        item.preferredForwardBufferDuration = 2
         if let assetTrack,
            let mix = AudioSpectrum.shared.makeAudioMix(for: assetTrack) {
             item.audioMix = mix
@@ -1438,6 +1496,129 @@ final class PlayerService: ObservableObject {
     private func itemBecameReady(generation: Int) {
         guard generation == resolveGeneration else { return }
         consecutiveFailures = 0
+        prefetchNextTrack()
+    }
+
+    // MARK: - Next-track prefetch (Beta9 切歌加速）
+
+    private static func prefetchKey(trackID: Int, quality: String) -> String {
+        "netease|\(trackID)|\(quality)"
+    }
+
+    private static func prefetchKey(ref: PlatformTrackRef,
+                                    quality: String) -> String {
+        "\(ref.platformID)|\(ref.trackID)|\(quality)"
+    }
+
+    private func prefetchedURL(forKey key: String)
+        -> (url: URL, servedQuality: String?, durationMS: Int?)? {
+        guard let entry = prefetchedURLs[key] else { return nil }
+        guard Date().timeIntervalSince(entry.at) < 600 else {
+            prefetchedURLs[key] = nil
+            return nil
+        }
+        return (entry.url, entry.servedQuality, entry.durationMS)
+    }
+
+    private func storePrefetchedURL(_ url: URL, servedQuality: String?,
+                                    durationMS: Int?, forKey key: String) {
+        if prefetchedURLs.count > 50 { prefetchedURLs.removeAll() }
+        prefetchedURLs[key] = (url, servedQuality, durationMS, Date())
+    }
+
+    /// Resolves the next song's match + stream URL while the current
+    /// one plays, so a sequential 切歌 starts from a ready URL
+    /// instead of paying search + 取链 latency after the tap. This
+    /// is only the small API requests — the audio itself still
+    /// streams (or comes from QueuePrefetcher's cache on Wi-Fi).
+    /// Runs once the current item is ready, never competing with
+    /// the current track's own resolution.
+    private func prefetchNextTrack() {
+        guard isPlaying, !usesOfflineQueue,
+              let next = nextCandidates(limit: 1).first?.track,
+              !next.isLocal
+        else { return }
+        prefetchTask?.cancel()
+        let preserve = preserveTrackSources
+        prefetchTask = Task { [weak self] in
+            // Let the current stream's first seconds settle.
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            await self.prefetchResolution(for: next, preserve: preserve)
+        }
+    }
+
+    private func prefetchResolution(for track: Track,
+                                    preserve: Bool) async {
+        var target = track
+        // Mirror resolveAndLoad's reroute decision so the prefetched
+        // URL is for the copy that will actually play; the match
+        // itself lands in PlaybackSourceMatcher's cache either way.
+        if !preserve, let own = PlaybackSourceID.of(track) {
+            let settings = SettingsManager.shared
+            let chain = PlaybackSourceID.fallbackChain(
+                manual: settings.preferredPlaybackSource,
+                order: settings.playbackSourceOrder)
+            if chain.first != own {
+                var earlier: [PlaybackSourceID] = []
+                for source in chain {
+                    if source == own { break }
+                    if source == .plugin,
+                       !PlaybackSourceMatcher.pluginSourceAvailable {
+                        continue
+                    }
+                    earlier.append(source)
+                }
+                if let hit = await PlaybackSourceMatcher.matchFirst(
+                    track, sources: earlier) {
+                    target = hit.track
+                }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let quality = SettingsManager.shared.audioQuality.rawValue
+        if let ref = target.platformRef {
+            // Plugin platforms resolve through JS; leave those to
+            // playback rather than spending it speculatively.
+            guard ref.platformID == QQMusicClient.platformID
+                    || ref.platformID == SodaMusicClient.platformID
+            else { return }
+            let key = Self.prefetchKey(ref: ref, quality: quality)
+            guard prefetchedURL(forKey: key) == nil else { return }
+            let url: URL?
+            if ref.platformID == QQMusicClient.platformID {
+                url = try? await QQMusicClient.playbackURL(
+                    ref: ref, quality: quality)
+            } else {
+                url = try? await SodaMusicClient.playbackURL(ref: ref)
+            }
+            if let url, !Task.isCancelled {
+                storePrefetchedURL(url, servedQuality: nil,
+                                   durationMS: nil, forKey: key)
+            }
+            return
+        }
+        // Downloaded / audio-cached copies already start instantly.
+        guard !DownloadManager.shared.isDownloaded(trackID: target.id)
+        else { return }
+        let key = Self.prefetchKey(trackID: target.id, quality: quality)
+        guard prefetchedURL(forKey: key) == nil else { return }
+        var data = try? await NeteaseAPI.songURL(
+            ids: [target.id], level: quality).first
+        if data?.url == nil, quality != AudioQuality.standard.rawValue,
+           !Task.isCancelled {
+            data = try? await NeteaseAPI.songURL(
+                ids: [target.id],
+                level: AudioQuality.standard.rawValue).first
+        }
+        guard let data, data.freeTrialInfo == nil,
+              let urlString = data.url,
+              let url = URL(string: urlString.replacingOccurrences(
+                of: "http://", with: "https://")),
+              !Task.isCancelled
+        else { return }
+        storePrefetchedURL(url, servedQuality: data.level,
+                           durationMS: data.time, forKey: key)
     }
 
     /// A NetEase stream or a cached file failed. The song gets one reload,
@@ -1596,9 +1777,10 @@ final class PlayerService: ObservableObject {
     private var offlineAccountScope: String? { AccountStore.shared.offlineScope }
     private var usesOfflineQueue: Bool { networkState.isKnown && !networkState.connected }
 
-    private func nextCandidates() -> [PlaybackQueueCandidate] {
+    private func nextCandidates(limit: Int = .max) -> [PlaybackQueueCandidate] {
         PlaybackQueuePlan.next(queue: activeQueue, currentIndex: currentIndex, inserted: playNextList,
-                               fm: fmUpcoming, isFM: isFMMode, repeatAll: repeatMode == .all)
+                               fm: fmUpcoming, isFM: isFMMode, repeatAll: repeatMode == .all,
+                               limit: limit)
     }
 
     /// Everything the prefetch window depends on. `@Published` fires before

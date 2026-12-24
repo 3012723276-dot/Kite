@@ -15,6 +15,17 @@ enum QQMusicClient {
     static let platformID = "qqmusic"
     static let displayName = String(localized: "QQ音乐")
 
+    /// g_tk derived from the stored session key (p_skey/qm_keyst);
+    /// 5381 when signed out. Signed requests need the real value.
+    static var gTK: Int32 {
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQQCookie ?? "")
+        for key in ["p_skey", "qm_keyst", "qqmusic_key", "skey"] {
+            if let value = fields[key] { return QQQRLoginClient.gTK(value) }
+        }
+        return 5381
+    }
+
     enum ClientError: LocalizedError {
         case badResponse
         case noPlayableURL
@@ -77,7 +88,7 @@ enum QQMusicClient {
             .init(name: "new_format", value: "1"),
             .init(name: "disstid", value: id),
             .init(name: "format", value: "json"),
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "loginUin", value: "0"),
             .init(name: "hostUin", value: "0"),
             .init(name: "inCharset", value: "utf8"),
@@ -102,7 +113,7 @@ enum QQMusicClient {
             string: "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg")!
         components.queryItems = [
             .init(name: "format", value: "json"),
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "uin", value: "0"),
             .init(name: "inCharset", value: "utf-8"),
             .init(name: "outCharset", value: "utf-8"),
@@ -124,7 +135,7 @@ enum QQMusicClient {
             .init(name: "type", value: "top"),
             .init(name: "song_begin", value: "0"),
             .init(name: "song_num", value: "100"),
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "loginUin", value: "0"),
             .init(name: "hostUin", value: "0"),
             .init(name: "format", value: "json"),
@@ -159,10 +170,17 @@ enum QQMusicClient {
     static func playbackURL(ref: PlatformTrackRef, quality: String) async throws -> URL {
         let mediaMid = ref.extra?["mediaMid"] ?? ref.trackID
         let filenames = vkeyFilenames(mediaMid: mediaMid, quality: quality)
-        // Try the requested quality first, then walk down, then the
-        // filename-less default request.
-        for filename in filenames.map({ Optional($0) }) + [nil] {
-            if let url = try? await vkeyURL(songMid: ref.trackID, filename: filename) {
+        // Beta9 切歌加速：the quality ladder is requested
+        // concurrently and collected in quality order, instead of
+        // one serial vkey round trip per rung — when the requested
+        // quality is unavailable, the walk down used to cost a full
+        // request (up to the 15s timeout) per step before any audio.
+        let attempts = (filenames.map { Optional($0) } + [nil]).map { filename in
+            Task { try? await vkeyURL(songMid: ref.trackID, filename: filename) }
+        }
+        defer { attempts.forEach { $0.cancel() } }
+        for attempt in attempts {
+            if let url = await attempt.value {
                 return url
             }
         }
@@ -202,7 +220,7 @@ enum QQMusicClient {
             .init(name: "songmid", value: songMid),
             .init(name: "format", value: "json"),
             .init(name: "nobase64", value: "1"),
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "loginUin", value: "0"),
             .init(name: "hostUin", value: "0"),
             .init(name: "inCharset", value: "utf8"),
@@ -253,7 +271,7 @@ enum QQMusicClient {
         var components = URLComponents(
             string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
         components.queryItems = [
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "inCharset", value: "utf-8"),
             .init(name: "outCharset", value: "utf-8"),
             .init(name: "notice", value: "0"),
@@ -303,7 +321,7 @@ enum QQMusicClient {
         var components = URLComponents(
             string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
         components.queryItems = [
-            .init(name: "g_tk", value: "5381"),
+            .init(name: "g_tk", value: String(gTK)),
             .init(name: "inCharset", value: "utf-8"),
             .init(name: "outCharset", value: "utf-8"),
             .init(name: "notice", value: "0"),
@@ -396,7 +414,7 @@ enum QQMusicClient {
 
     private static func fetch(_ request: URLRequest) async throws -> Data {
         var request = request
-        request.timeoutInterval = 15
+        request.timeoutInterval = 10 // Beta9: fail faster on a hung platform request
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",

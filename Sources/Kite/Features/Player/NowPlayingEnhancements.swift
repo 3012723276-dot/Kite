@@ -212,11 +212,25 @@ struct NowPlayingSourceMenu: View {
         guard matchedTrackID != track.id else { return }
         matchedTrackID = track.id
         matches = [:]
-        for source in orderedSources where source != current {
-            let matched = await PlaybackSourceMatcher.match(
-                track, on: source)
-            guard matchedTrackID == track.id else { return }
-            matches[source] = matched
+        // Beta9: match every source concurrently (results are
+        // cached in the matcher) instead of one serial search per
+        // row, so the menu settles in the slowest source's time,
+        // not the sum of all of them.
+        let sources = orderedSources.filter { $0 != current }
+        await withTaskGroup(of: (PlaybackSourceID, Track?).self) { group in
+            for source in sources {
+                group.addTask {
+                    (source, await PlaybackSourceMatcher.match(
+                        track, on: source))
+                }
+            }
+            for await (source, matched) in group {
+                guard matchedTrackID == track.id else {
+                    group.cancelAll()
+                    return
+                }
+                matches[source] = matched
+            }
         }
     }
 }

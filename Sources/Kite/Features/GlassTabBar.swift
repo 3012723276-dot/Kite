@@ -82,7 +82,7 @@ struct GlassTabBar: View {
                 .font(.system(size: 10, weight: .semibold))
         }
         .foregroundStyle(isSelected
-                         ? AnyShapeStyle(Color.blue)
+                         ? AnyShapeStyle(Theme.accent)
                          : AnyShapeStyle(Color.primary.opacity(0.8)))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())

@@ -7,6 +7,31 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta9 - 2026-12-24
+
+### Fixed
+
+- QQ Music QR sign-in now completes: the login session keeps its cookies in an explicit jar (the ephemeral session silently dropped the check_sig uin/p_skey, so every scan ended in an incomplete-login error), then performs the QQ Connect authorize POST signed with g_tk and trades the returned code via musicu QQConnectLogin for the qm_keyst session key, falling back to the uin+p_skey cookie when the trade fails. Failures now name the stage that broke. QQ requests derive g_tk from the stored session key instead of the signed-out constant.
+- Soda Music sign-in no longer opens the download landing page: it loads the Douyin web front page with a desktop user agent, where the top-right sign-in offers Douyin QR / SMS login for the shared Soda account, blocks app-download jumps, and detects the session cookie automatically. QQ and Soda sign-in titles are centered.
+
+### Improved
+
+- Monochrome accent on iPhone/iPad: blue accents become black in light mode and white in dark mode everywhere (player menu icons, tab selection, chips, filled buttons with inverted labels, the woven-knot My Playlists icon), while liked/favorite hearts stay red.
+- Aggregated song comments: the same song is matched on NetEase, QQ Music and Soda Music and their comments merge into one list, each row tagged with its source platform at the bottom-right. A Hot / Latest switch at the top sorts by likes (default) or by time; pagination merges the next page from every platform, and a platform with no match or a failed request simply contributes nothing.
+- Faster track changes: playback-source matching now searches all earlier sources concurrently under a 3-second budget and caches results (30 min hits / 5 min misses) instead of one serial search per source; the next song's match and stream URL are prefetched while the current song plays, so a sequential next skips the search and URL round trips; rapid skips cancel the superseded track's requests; gray-track unblock sources and QQ's quality ladder are asked concurrently in priority order; the spectrum probe no longer delays audible playback by up to 2 seconds, and QQ/Soda requests time out sooner.
+
+---
+
+### 修复
+
+- QQ音乐扫码登录现在能走完：登录会话改用显式 cookie 存储（此前临时会话把 check_sig 下发的 uin/p_skey 静默丢掉，每次扫码都报未拿到完整登录态），随后带 g_tk 签名走 QQ 互联 authorize 授权，再用 musicu 的 QQConnectLogin 把 code 换成 qm_keyst 登录态；换证失败时回退到 uin+p_skey 登录态。失败提示会标明卡在哪一步。QQ 请求的 g_tk 改为由已存登录态推导，不再用未登录的常量。
+- 汽水音乐登录不再打开下载落地页：改用桌面 UA 打开抖音网页版，点右上角「登录」即可用抖音扫码或手机号验证码登录同一账号，并拦截下载跳转、自动检测登录态。QQ 与汽水登录页标题居中显示。
+
+### 改进
+
+- iPhone/iPad 强调色改黑白动态：蓝色元素在浅色模式变黑、深色模式变白（播放页菜单图标、底部选中态、标签、填充按钮及反色文字、「我的歌单」编织结图标），收藏爱心保持红色。
+- 歌曲评论三平台聚合：同一首歌在网易云、QQ音乐、汽水音乐逐个匹配，三家评论合并为一个列表，每条右下角小字标注来源平台；顶部新增「热门 / 最新」切换，默认按点赞数排序，最新按时间倒序；加载更多会合并各平台下一页，某平台没匹配到或请求失败不影响其他平台。
+
 ## iOS 0.1.7-Beta8 - 2026-12-24
 
 ### Added

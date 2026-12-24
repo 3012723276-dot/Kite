@@ -50,8 +50,20 @@ struct SongComment: Decodable, Identifiable, Hashable {
     let time: Int64
     let likedCount: Int
     let beReplied: [Replied]
+    /// Origin platform for the aggregated column (Beta9):
+    /// "netease" / "qqmusic" / "qishui" / plugin id.
+    var source: String = "netease"
 
-    var id: Int64 { commentId }
+    var id: String { "\(source)-\(commentId)" }
+
+    var sourceDisplayName: String {
+        switch source {
+        case "netease": return String(localized: "网易云音乐")
+        case "qqmusic": return String(localized: "QQ音乐")
+        case "qishui": return String(localized: "汽水音乐")
+        default: return source
+        }
+    }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(time) / 1000) }
 
     private enum CodingKeys: String, CodingKey {
@@ -61,13 +73,15 @@ struct SongComment: Decodable, Identifiable, Hashable {
     /// Memberwise init for mapping other platforms' comments (stage 5)
     /// onto the shared comment column.
     init(commentId: Int64, nickname: String, avatarUrl: String?,
-         content: String, time: Int64, likedCount: Int) {
+         content: String, time: Int64, likedCount: Int,
+         source: String = "netease") {
         self.commentId = commentId
         user = User(userId: 0, nickname: nickname, avatarUrl: avatarUrl)
         self.content = content
         self.time = time
         self.likedCount = likedCount
         beReplied = []
+        self.source = source
     }
 
     init(from decoder: Decoder) throws {
@@ -107,5 +121,38 @@ struct SongCommentsPage: Decodable {
         self.comments = comments
         self.total = total
         self.more = more
+    }
+}
+
+/// Aggregated-comment ordering (Beta9): 热门 = most liked first,
+/// 最新 = newest first. Ties break deterministically.
+enum CommentSortMode: String, CaseIterable {
+    case hot
+    case latest
+
+    static func sorted(_ comments: [SongComment],
+                       by mode: CommentSortMode) -> [SongComment] {
+        switch mode {
+        case .hot:
+            return comments.sorted {
+                if $0.likedCount != $1.likedCount {
+                    return $0.likedCount > $1.likedCount
+                }
+                return $0.time > $1.time
+            }
+        case .latest:
+            return comments.sorted {
+                if $0.time != $1.time { return $0.time > $1.time }
+                return $0.likedCount > $1.likedCount
+            }
+        }
+    }
+
+    /// Merges pages from several platforms, dropping duplicates
+    /// (same source + id, e.g. NetEase hot ∩ latest).
+    static func merged(_ existing: [SongComment],
+                       adding new: [SongComment]) -> [SongComment] {
+        var seen = Set(existing.map(\.id))
+        return existing + new.filter { seen.insert($0.id).inserted }
     }
 }

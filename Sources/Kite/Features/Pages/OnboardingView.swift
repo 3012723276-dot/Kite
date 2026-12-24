@@ -71,7 +71,7 @@ struct OnboardingView: View {
             } label: {
                 Text(page < pages.count - 1 ? "继续" : "开始使用")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(Theme.updateBlueGradient, in: Capsule())

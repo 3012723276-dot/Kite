@@ -67,7 +67,7 @@ struct PlatformTrackRow: View {
                 favorites.toggle(ref)
             } label: {
                 Image(systemName: favorites.contains(ref) ? "heart.fill" : "heart")
-                    .foregroundStyle(favorites.contains(ref) ? Theme.updateBlue : .secondary)
+                    .foregroundStyle(favorites.contains(ref) ? Theme.favoriteRed : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(favorites.contains(ref) ? "取消收藏" : "收藏")

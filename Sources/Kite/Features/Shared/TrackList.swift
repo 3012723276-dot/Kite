@@ -332,7 +332,7 @@ struct TrackRow: View {
             } label: {
                 Image(systemName: liked ? "heart.fill" : "heart")
                     .font(.system(size: 12))
-                    .foregroundStyle(liked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(liked ? AnyShapeStyle(Theme.favoriteRed) : AnyShapeStyle(.secondary))
             }
             .buttonStyle(.pressable)
             .opacity(liked || isHovering ? 1 : 0)

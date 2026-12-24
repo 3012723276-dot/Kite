@@ -274,7 +274,7 @@ public struct IOSMainWindow: View {
                 Label("搜索", systemImage: "magnifyingglass")
             }
         }
-        .tint(.blue)
+        .tint(Theme.accent)
     }
 
     private var customTabInterface: some View {
@@ -716,7 +716,7 @@ struct IOSLibraryView: View {
                         Text("已下载")
                     } icon: {
                         Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(Theme.accent)
                     }
                 }
             }
@@ -725,8 +725,12 @@ struct IOSLibraryView: View {
                 Section("我的音乐") {
                     if let liked = account.likedSongsPlaylist {
                         NavigationLink(value: Destination.playlist(liked.id)) {
-                            Label("我喜欢的音乐", systemImage: "heart.fill")
-                                .foregroundStyle(Theme.accent)
+                            Label {
+                                Text("我喜欢的音乐")
+                            } icon: {
+                                Image(systemName: "heart.fill")
+                                    .foregroundStyle(Theme.favoriteRed)
+                            }
                         }
                     }
                     NavigationLink(value: Destination.localPlaylists) {

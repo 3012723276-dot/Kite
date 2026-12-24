@@ -23,7 +23,10 @@ final class QQQRLoginClient {
     enum LoginError: LocalizedError {
         case badResponse
         case missingQRSig
-        case cookieIncomplete
+        /// Stage-tagged so a failure says where the chain broke:
+        /// check_sig (no p_skey), authorize (no code), exchange
+        /// (musicu refused the code), cookie (nothing usable).
+        case stageFailed(String)
 
         var errorDescription: String? {
             switch self {
@@ -31,8 +34,11 @@ final class QQQRLoginClient {
                 return String(localized: "QQ登录接口返回异常，请重试")
             case .missingQRSig:
                 return String(localized: "未能获取登录二维码，请重试")
-            case .cookieIncomplete:
-                return String(localized: "扫码成功但未拿到完整登录态，请重试")
+            case .stageFailed(let stage):
+                return String(
+                    format: String(localized:
+                        "扫码成功但登录未完成（卡在 %@），请重试"),
+                    stage)
             }
         }
     }
@@ -50,11 +56,16 @@ final class QQQRLoginClient {
     private var loginSig: String = ""
 
     init() {
+        // Explicit storage: an ephemeral configuration's implicit
+        // cookie jar is not reliably the one readable afterwards,
+        // which silently dropped the check_sig p_skey/uin cookies
+        // (Beta8: every scan ended in "未拿到完整登录态").
+        cookieStorage = HTTPCookieStorage()
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = cookieStorage
         configuration.httpShouldSetCookies = true
         configuration.httpCookieAcceptPolicy = .always
         configuration.timeoutIntervalForRequest = 15
-        cookieStorage = configuration.httpCookieStorage ?? .shared
         session = URLSession(configuration: configuration)
     }
 
@@ -136,42 +147,122 @@ final class QQQRLoginClient {
         return Self.parsePollResponse(text)
     }
 
-    /// After a successful scan, walks the `check_sig` jump and the QQ
-    /// Connect authorize redirect for the QQ Music app, then assembles
-    /// the resulting y.qq.com cookie header for the Keychain.
+    /// After a successful scan: check_sig plants `uin`/`p_skey`,
+    /// QQ Connect authorize (POST, signed with g_tk from p_skey)
+    /// redirects back with a one-time `code`, and musicu's
+    /// QQConnectLogin trades that code for the QQ Music session key
+    /// (`qm_keyst`). If the code trade fails but uin+p_skey are
+    /// present, that cookie alone still logs in (requests carry a
+    /// g_tk derived from p_skey), so it is kept as a fallback.
     func exchangeCookie(jumpURL: URL) async throws -> String {
         _ = try? await get(jumpURL)
+        var fields = currentCookieFields()
+        guard fields["uin"] != nil, let pSkey = fields["p_skey"] else {
+            await logFailure("QQ扫码登录：check_sig 后缺少 uin/p_skey")
+            throw LoginError.stageFailed("check_sig")
+        }
 
-        var authorize = URLComponents(
-            string: "https://graph.qq.com/oauth2.0/authorize")!
-        authorize.queryItems = [
-            .init(name: "response_type", value: "code"),
-            .init(name: "client_id", value: Self.thirdPartyAppID),
-            .init(name: "redirect_uri",
-                  value: "https://y.qq.com/portal/wx_redirect.html"
-                      + "?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F"),
-            .init(name: "scope", value: "get_user_info,get_app_friends"),
-            .init(name: "state", value: "state"),
-        ]
-        _ = try? await get(authorize.url!)
+        if let code = try? await authorizeCode(pSkey: pSkey),
+           let credential = try? await exchangeCode(code) {
+            for (key, value) in credential { fields[key] = value }
+            await logFailure("QQ扫码登录：已换取 qm_keyst")
+        } else {
+            await logFailure("QQ扫码登录：authorize/换证未成功，回退 p_skey 登录态")
+        }
         _ = try? await get(URL(string: "https://y.qq.com/")!)
+        for (key, value) in currentCookieFields()
+        where fields[key] == nil { fields[key] = value }
 
-        let fields = Self.qqCookieFields(
-            from: (cookieStorage.cookies ?? []).map {
-                (name: $0.name, value: $0.value, domain: $0.domain)
-            })
         let header = Self.cookieHeader(from: fields)
         guard PlatformAccountStore.isPlausibleQQCookie(header) else {
             await logFailure("QQ扫码登录：换取登录态不完整")
-            throw LoginError.cookieIncomplete
+            throw LoginError.stageFailed("cookie")
         }
         return header
+    }
+
+    private func currentCookieFields() -> [String: String] {
+        Self.qqCookieFields(
+            from: (cookieStorage.cookies ?? []).map {
+                (name: $0.name, value: $0.value, domain: $0.domain)
+            })
+    }
+
+    /// QQ Connect authorize as the y.qq.com page performs it: a form
+    /// POST signed with g_tk; success is a redirect chain ending on
+    /// wx_redirect.html carrying `code=...`.
+    private func authorizeCode(pSkey: String) async throws -> String {
+        var request = URLRequest(
+            url: URL(string: "https://graph.qq.com/oauth2.0/authorize")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded",
+                         forHTTPHeaderField: "Content-Type")
+        let form: [(String, String)] = [
+            ("response_type", "code"),
+            ("client_id", Self.thirdPartyAppID),
+            ("redirect_uri",
+             "https://y.qq.com/portal/wx_redirect.html"
+                + "?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F"),
+            ("scope", "get_user_info,get_app_friends"),
+            ("state", "state"),
+            ("switch", ""),
+            ("from_ptlogin", "1"),
+            ("src", "1"),
+            ("update_auth", "1"),
+            ("openapi", "1010_1030"),
+            ("g_tk", String(Self.gTK(pSkey))),
+            ("auth_time", String(Int64(Date().timeIntervalSince1970 * 1000))),
+            ("ui", UUID().uuidString),
+        ]
+        request.httpBody = form.map {
+            "\($0.0)=\(Self.formEncode($0.1))"
+        }.joined(separator: "&").data(using: .utf8)
+        let (data, response) = try await perform(request)
+        if let url = response.url,
+           let code = Self.queryValue("code", in: url) {
+            return code
+        }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        if let code = Self.codeInText(text) { return code }
+        throw LoginError.stageFailed("authorize")
+    }
+
+    /// Trades the authorize code for the QQ Music session credential
+    /// via musicu (the same call the web player makes after the
+    /// wx_redirect landing).
+    private func exchangeCode(_ code: String) async throws -> [String: String] {
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let uin = currentCookieFields()["uin"]
+            .map { $0.hasPrefix("o") ? String($0.dropFirst()) : $0 } ?? "0"
+        let body: [String: Any] = [
+            "comm": ["uin": Int(uin) ?? 0, "format": "json", "ct": 24,
+                     "cv": 0, "g_tk": Self.gTK(
+                        currentCookieFields()["p_skey"] ?? "")],
+            "req": ["module": "music.login.LoginServer",
+                    "method": "QQConnectLogin",
+                    "param": ["code": code]],
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await perform(request)
+        guard let fields = Self.parseCredential(data) else {
+            throw LoginError.stageFailed("exchange")
+        }
+        return fields
     }
 
     // MARK: - Transport
 
     private func get(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url)
+        try await perform(URLRequest(url: url)).0
+    }
+
+    private func perform(
+        _ base: URLRequest
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = base
         request.timeoutInterval = 15
         request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
         request.setValue(
@@ -181,11 +272,11 @@ final class QQQRLoginClient {
             forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse,
-               !(200..<400).contains(http.statusCode) {
+            guard let http = response as? HTTPURLResponse,
+                  (200..<400).contains(http.statusCode) else {
                 throw LoginError.badResponse
             }
-            return data
+            return (data, http)
         } catch {
             await logFailure(
                 "QQ扫码登录请求失败：\(error.localizedDescription)")
@@ -299,5 +390,79 @@ final class QQQRLoginClient {
         fields.keys.sorted()
             .map { "\($0)=\(fields[$0] ?? "")" }
             .joined(separator: "; ")
+    }
+
+    /// QQ's g_tk hash (5381 seed) over a session key.
+    nonisolated static func gTK(_ key: String) -> Int32 {
+        var hash: Int32 = 5381
+        for byte in key.utf8 {
+            hash = hash &+ (hash << 5) &+ Int32(byte)
+        }
+        return hash & 0x7fff_ffff
+    }
+
+    nonisolated static func formEncode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(
+            withAllowedCharacters: allowed) ?? value
+    }
+
+    nonisolated static func queryValue(_ name: String, in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == name }?.value
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Finds `code=...` inside an authorize HTML/JS landing page.
+    nonisolated static func codeInText(_ text: String) -> String? {
+        guard let range = text.range(of: "code=") else { return nil }
+        let tail = text[range.upperBound...]
+        let code = tail.prefix {
+            $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-"
+        }
+        return code.count >= 8 ? String(code) : nil
+    }
+
+    /// Extracts the QQ Music credential from a QQConnectLogin reply,
+    /// tolerantly: any nesting, musickey/qm_keyst + musicid/uin.
+    nonisolated static func parseCredential(_ data: Data) -> [String: String]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var found: [String: String] = [:]
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                for (key, value) in dict {
+                    let text = (value as? String)
+                        ?? (value as? NSNumber)?.stringValue
+                    if let text, !text.isEmpty {
+                        switch key.lowercased() {
+                        case "musickey", "qm_keyst", "qqmusic_key":
+                            if found["qm_keyst"] == nil {
+                                found["qm_keyst"] = text
+                            }
+                        case "musicid", "uin", "qqmusic_uin":
+                            if found["uin"] == nil {
+                                found["uin"] = text.hasPrefix("o")
+                                    ? text : "o\(text)"
+                            }
+                        case "refresh_key":
+                            found["psrf_qqrefresh_token"] = text
+                        case "access_token":
+                            found["psrf_qqaccess_token"] = text
+                        default: break
+                        }
+                    }
+                    walk(value)
+                }
+            } else if let array = node as? [Any] {
+                array.forEach(walk)
+            }
+        }
+        walk(root)
+        guard let key = found["qm_keyst"] else { return nil }
+        found["qqmusic_key"] = key
+        found["login_type"] = "1"
+        return found
     }
 }

@@ -100,7 +100,7 @@ struct SearchView: View {
         .searchable(text: $searchText, prompt: "搜索歌曲、歌手、专辑、歌单")
         // beta4: the blinking input caret follows tint; it was red (the app
         // accent) — make it blue like the other beta4 accents.
-        .tint(.blue)
+        .tint(Theme.accent)
         .onSubmit(of: .search) {
             model.setQuery(searchText)
             Task { await model.load(tab: model.tab) }

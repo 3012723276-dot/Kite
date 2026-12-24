@@ -54,8 +54,12 @@ struct LibraryView: View {
             if account.hasAuthCookie {
                 Section("我的音乐") {
                     NavigationLink(value: Destination.likedSongs) {
-                        Label("我喜欢的音乐", systemImage: "heart.fill")
-                            .foregroundStyle(Theme.updateBlue)
+                        Label {
+                            Text("我喜欢的音乐")
+                        } icon: {
+                            Image(systemName: "heart.fill")
+                                .foregroundStyle(Theme.favoriteRed)
+                        }
                     }
                     #if os(iOS)
                     NavigationLink(value: Destination.localPlaylists) {

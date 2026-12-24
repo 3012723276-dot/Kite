@@ -394,7 +394,7 @@ struct PlaylistDetailView: View {
                         Text("播放全部 (\(playable.count))")
                     }
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(Theme.accentGradient, in: Capsule())
@@ -504,7 +504,7 @@ struct PlaylistDetailView: View {
             } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(Theme.accentGradient, in: Capsule())

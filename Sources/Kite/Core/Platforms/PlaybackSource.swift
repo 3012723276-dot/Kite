@@ -206,6 +206,22 @@ enum PlaybackSourceMatcher {
         !AggregatePlatformService.enabledPlugins(capability: .search).isEmpty
     }
 
+    // MARK: - Match cache
+
+    /// Beta9 切歌加速：matching is a network search per source, and
+    /// the same song gets matched again on every replay, menu open
+    /// and comment load. Positive results keep for 30 minutes,
+    /// misses for 5 (a platform may add the song, or the search may
+    /// have failed transiently).
+    @MainActor
+    private static var matchCache: [String: (track: Track?, at: Date)] = [:]
+
+    private static func cacheKey(_ track: Track,
+                                 _ source: PlaybackSourceID) -> String {
+        "\(source.rawValue)|\(normalized(track.name))|"
+            + "\(normalized(track.artistNames))|\(track.durationMS / 1000)"
+    }
+
     /// The same song on `source`, or nil when that platform has no
     /// match (or the lookup failed — the menu greys the row either
     /// way, and the fallback chain moves on).
@@ -213,6 +229,91 @@ enum PlaybackSourceMatcher {
     static func match(_ track: Track,
                       on source: PlaybackSourceID) async -> Track? {
         if PlaybackSourceID.of(track) == source { return track }
+        let key = cacheKey(track, source)
+        if let cached = matchCache[key] {
+            let ttl: TimeInterval = cached.track == nil ? 300 : 1800
+            if Date().timeIntervalSince(cached.at) < ttl {
+                return cached.track
+            }
+            matchCache[key] = nil
+        }
+        let result = await matchUncached(track, on: source)
+        // A cancelled lookup says nothing about the platform; do not
+        // poison the cache with its nil.
+        if !Task.isCancelled {
+            if matchCache.count > 300 { matchCache.removeAll() }
+            matchCache[key] = (result, Date())
+        }
+        return result
+    }
+
+    /// First match walking `sources` in priority order, with all
+    /// searches running concurrently and a total time budget: a
+    /// slow or hung platform (汽水 search especially) can no longer
+    /// stall a track change for its full request timeout while the
+    /// next source sits unasked. Priority is preserved among the
+    /// sources that answer inside the budget; one that overruns is
+    /// treated as a miss for this switch, exactly like a failed
+    /// search, and playback falls through to the next source or the
+    /// track's own.
+    @MainActor
+    static func matchFirst(_ track: Track,
+                           sources: [PlaybackSourceID],
+                           budget: TimeInterval = 3)
+        async -> (source: PlaybackSourceID, track: Track)? {
+        guard !sources.isEmpty else { return nil }
+        let tasks = sources.map { source in
+            (source, Task { await match(track, on: source) })
+        }
+        defer { tasks.forEach { $0.1.cancel() } }
+        let deadline = Date().addingTimeInterval(budget)
+        for (source, task) in tasks {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return nil }
+            let matched = await race(task, timeout: remaining)
+            if let matched { return (source, matched) }
+            if Task.isCancelled { return nil }
+        }
+        return nil
+    }
+
+    /// `task`'s value, or nil when it overruns `timeout` (or itself
+    /// resolves to nil — both mean "no usable match right now").
+    /// A task group cannot express this: awaiting `task.value`
+    /// ignores cancellation of the waiter, so the group would still
+    /// block on a hung search. The continuation resumes on whichever
+    /// finisher reaches the main actor first and abandons the other.
+    @MainActor
+    private static func race(_ task: Task<Track?, Never>,
+                             timeout: TimeInterval) async -> Track? {
+        await withCheckedContinuation { continuation in
+            let box = RaceBox(continuation: continuation)
+            Task { @MainActor in box.finish(await task.value) }
+            Task { @MainActor in
+                try? await Task.sleep(
+                    nanoseconds: UInt64(timeout * 1_000_000_000))
+                task.cancel()
+                box.finish(nil)
+            }
+        }
+    }
+
+    @MainActor
+    private final class RaceBox {
+        private var continuation: CheckedContinuation<Track?, Never>?
+        init(continuation: CheckedContinuation<Track?, Never>) {
+            self.continuation = continuation
+        }
+        func finish(_ value: Track?) {
+            continuation?.resume(returning: value)
+            continuation = nil
+        }
+    }
+
+    @MainActor
+    private static func matchUncached(_ track: Track,
+                                      on source: PlaybackSourceID)
+        async -> Track? {
         let wanted = Candidate(title: track.name,
                                artist: track.artistNames,
                                durationMS: track.durationMS)

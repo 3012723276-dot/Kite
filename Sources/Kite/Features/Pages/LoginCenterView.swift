@@ -215,6 +215,9 @@ struct QQQRLoginView: View {
         }
         .padding(.top, 24)
         .navigationTitle("QQ音乐扫码登录")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .onAppear { start() }
         .onDisappear { pollTask?.cancel() }
     }
@@ -298,7 +301,7 @@ struct QishuiLoginView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("在下方网页用抖音账号扫码或验证码登录汽水音乐，登录后点右上角「保存登录态」。目前仅保存登录态，汽水场景歌单仍来自现有货架。")
+            Text(detectedLogin ? "已检测到抖音登录态，点右上角「保存登录态」完成汽水音乐登录。" : "在下方抖音网页版点右上角「登录」，用抖音扫码或手机号验证码登录，登录后点右上角「保存登录态」。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -317,6 +320,7 @@ struct QishuiLoginView: View {
             QishuiWebView(onNavigationFinished: checkCookies)
         }
         .navigationTitle("汽水音乐登录")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(saving ? "保存中…" : "保存登录态") {
@@ -327,6 +331,12 @@ struct QishuiLoginView: View {
             }
         }
         .onAppear { checkCookies() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                checkCookies()
+            }
+        }
     }
 
     private func checkCookies() {
@@ -376,11 +386,16 @@ private struct QishuiWebView: UIViewRepresentable {
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        // Desktop UA + the Douyin web front page: qishui.douyin.com
+        // serves a download landing page to mobile agents (Beta8:
+        // only a dead「点击下载」button, no way to sign in). The
+        // Douyin web login (QR / SMS) shares the 汽水 account, and
+        // its session cookies are what SodaMusicClient attaches.
         webView.customUserAgent =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-            + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
-            + "Version/17.0 Mobile/15E148 Safari/604.1"
-        if let url = URL(string: "https://qishui.douyin.com/") {
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/120.0 Safari/537.36"
+        if let url = URL(string: "https://www.douyin.com/") {
             webView.load(URLRequest(url: url))
         }
         return webView
@@ -400,6 +415,22 @@ private struct QishuiWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView,
                      didFinish navigation: WKNavigation!) {
             onNavigationFinished()
+        }
+
+        /// Keep the sign-in inside the web view: app-download and
+        /// App Store jumps are dead ends here.
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            let url = navigationAction.request.url?.absoluteString ?? ""
+            if url.contains("apps.apple.com")
+                || url.contains("/download") {
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
         }
     }
 }

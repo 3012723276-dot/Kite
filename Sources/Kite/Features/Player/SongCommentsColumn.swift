@@ -1,30 +1,37 @@
 import SwiftUI
 
-/// 歌曲评论 — read-only comment column for the current song (stage 2).
-/// Presented as a right-side panel on iPad (via `RightPanel.comments`)
-/// and as a sheet from the now-playing page on iPhone. Posting and
-/// liking need write endpoints and are deliberately out of scope here.
+/// 歌曲评论 — aggregated read-only comments (Beta9): the same song is
+/// matched on NetEase / QQ Music / 汽水音乐 and their comments are
+/// merged into one list, each row tagged with its source platform at
+/// the bottom-right. 「热门」sorts by likes, 「最新」by time. A
+/// platform that has no match or fails simply contributes nothing.
+/// Presented as a right-side panel on iPad and a sheet on iPhone.
 struct SongCommentsColumn: View {
-    /// Panel presentation gets the fixed column width and a close button;
-    /// sheet presentation fills the sheet and relies on swipe-to-dismiss.
     var isPanel: Bool = false
 
     @EnvironmentObject private var player: PlayerService
 
-    @State private var hotComments: [SongComment] = []
-    @State private var comments: [SongComment] = []
+    @State private var allComments: [SongComment] = []
+    @State private var sortMode: CommentSortMode = .hot
     @State private var total = 0
-    @State private var hasMore = false
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
-    /// Stage 5: platform track whose platform has no comment capability.
-    @State private var noCommentCapability = false
-    @State private var platformPage = 0
+    /// Matched same-song tracks per source, kept for pagination.
+    @State private var matched: [PlaybackSourceID: Track] = [:]
+    @State private var pages: [PlaybackSourceID: Int] = [:]
+    @State private var exhausted: Set<PlaybackSourceID> = []
 
     private static let pageSize = 20
+    private static let sources: [PlaybackSourceID] = [.netease, .qqmusic, .qishui]
 
     private var track: Track? { player.currentTrack }
+    private var displayed: [SongComment] {
+        CommentSortMode.sorted(allComments, by: sortMode)
+    }
+    private var hasMore: Bool {
+        matched.keys.contains { !exhausted.contains($0) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,6 +65,13 @@ struct SongCommentsColumn: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer()
+            Picker("排序", selection: $sortMode) {
+                Text("热门").tag(CommentSortMode.hot)
+                Text("最新").tag(CommentSortMode.latest)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 128)
+            .labelsHidden()
             if isPanel {
                 Button {
                     player.activePanel = nil
@@ -80,13 +94,10 @@ struct SongCommentsColumn: View {
     private var content: some View {
         if let track, track.isLocal {
             EmptyStateView(icon: "text.bubble", title: "本地歌曲没有评论",
-                           subtitle: "评论来自网易云音乐")
-        } else if noCommentCapability {
-            EmptyStateView(icon: "text.bubble", title: "该平台暂不支持评论",
-                           subtitle: "启用支持评论的插件平台后可在这里查看")
+                           subtitle: "评论来自网易云音乐、QQ音乐与汽水音乐")
         } else if track == nil {
             EmptyStateView(icon: "text.bubble", title: "暂无正在播放的歌曲")
-        } else if isLoading && comments.isEmpty && hotComments.isEmpty {
+        } else if isLoading && allComments.isEmpty {
             VStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 Text("评论加载中…")
@@ -94,7 +105,7 @@ struct SongCommentsColumn: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage, comments.isEmpty && hotComments.isEmpty {
+        } else if let errorMessage, allComments.isEmpty {
             VStack(spacing: 12) {
                 EmptyStateView(icon: "wifi.exclamationmark", title: "评论加载失败",
                                subtitle: LocalizedStringKey(errorMessage))
@@ -106,25 +117,15 @@ struct SongCommentsColumn: View {
                 .tint(Theme.accent)
             }
             .padding(.bottom, 24)
-        } else if comments.isEmpty && hotComments.isEmpty {
+        } else if allComments.isEmpty {
             EmptyStateView(icon: "text.bubble", title: "还没有评论",
                            subtitle: "来听这首歌的人还没有留下评论")
         } else {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if !hotComments.isEmpty {
-                        sectionLabel("热门评论")
-                        ForEach(hotComments) { comment in
-                            SongCommentRow(comment: comment)
-                            Divider().opacity(0.25).padding(.leading, 58)
-                        }
-                    }
-                    if !comments.isEmpty {
-                        sectionLabel("最新评论")
-                        ForEach(comments) { comment in
-                            SongCommentRow(comment: comment)
-                            Divider().opacity(0.25).padding(.leading, 58)
-                        }
+                    ForEach(displayed) { comment in
+                        SongCommentRow(comment: comment)
+                        Divider().opacity(0.25).padding(.leading, 58)
                     }
                     if hasMore {
                         Button {
@@ -155,119 +156,126 @@ struct SongCommentsColumn: View {
         }
     }
 
-    private func sectionLabel(_ text: LocalizedStringKey) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.top, 16)
-            .padding(.bottom, 6)
-    }
-
-    // MARK: - Loading
+    // MARK: - Loading (aggregated across platforms)
 
     private func loadFirstPage() async {
         guard let track, !track.isLocal else {
-            hotComments = []
-            comments = []
+            allComments = []
             total = 0
-            hasMore = false
             errorMessage = nil
-            noCommentCapability = false
+            matched = [:]
+            pages = [:]
+            exhausted = []
             return
         }
         isLoading = true
         errorMessage = nil
-        noCommentCapability = false
-        platformPage = 0
         defer { isLoading = false }
-        // Stage 5: route by the track's platform.
-        if let ref = track.platformRef {
-            await loadPlatformComments(ref: ref, track: track, firstPage: true)
-            return
+
+        // Match the same song on each platform concurrently; the
+        // track's own platform matches itself without a search.
+        var found: [PlaybackSourceID: Track] = [:]
+        await withTaskGroup(of: (PlaybackSourceID, Track?).self) { group in
+            for source in Self.sources {
+                group.addTask { @MainActor in
+                    (source, await PlaybackSourceMatcher.match(track, on: source))
+                }
+            }
+            for await (source, match) in group {
+                if let match { found[source] = match }
+            }
         }
-        do {
-            let page = try await NeteaseAPI.songComments(id: track.id,
-                                                         limit: Self.pageSize,
-                                                         offset: 0)
-            guard player.currentTrack?.id == track.id else { return }
-            hotComments = page.hotComments
-            comments = page.comments
-            total = page.total
-            hasMore = page.more
-        } catch {
-            guard player.currentTrack?.id == track.id else { return }
-            errorMessage = error.localizedDescription
-            RunLogStore.shared.log("歌曲评论加载失败（\(track.id)）：\(error.localizedDescription)",
-                                   level: .warning, category: "comments")
-        }
+        guard player.currentTrack?.id == track.id else { return }
+        matched = found
+        pages = [:]
+        exhausted = Set(Self.sources.filter { found[$0] == nil })
+        allComments = []
+        total = 0
+        await fetchPages(track: track, firstPage: true)
     }
 
     private func loadMore() async {
         guard let track, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
-        if let ref = track.platformRef {
-            platformPage += 1
-            await loadPlatformComments(ref: ref, track: track, firstPage: false)
-            return
+        await fetchPages(track: track, firstPage: false)
+    }
+
+    /// Fetches the next page from every not-yet-exhausted source and
+    /// merges. One platform failing never sinks the others; an error
+    /// surfaces only when nothing at all came back on the first page.
+    private func fetchPages(track: Track, firstPage: Bool) async {
+        var collected: [SongComment] = []
+        var failures: [String] = []
+        for source in Self.sources where !exhausted.contains(source) {
+            guard let matchedTrack = matched[source] else { continue }
+            let page = pages[source, default: 0]
+            do {
+                let (comments, sourceTotal, more) = try await fetch(
+                    source: source, matchedTrack: matchedTrack, page: page)
+                collected.append(contentsOf: comments)
+                if firstPage { total += sourceTotal }
+                pages[source] = page + 1
+                if !more || comments.isEmpty { exhausted.insert(source) }
+            } catch {
+                exhausted.insert(source)
+                failures.append(error.localizedDescription)
+                RunLogStore.shared.log(
+                    "评论聚合：\(source.rawValue) 加载失败：\(error.localizedDescription)",
+                    level: .warning, category: "comments")
+            }
         }
-        do {
-            let page = try await NeteaseAPI.songComments(id: track.id,
-                                                         limit: Self.pageSize,
-                                                         offset: comments.count)
-            guard player.currentTrack?.id == track.id else { return }
-            let known = Set(comments.map(\.commentId))
-            comments.append(contentsOf: page.comments.filter { !known.contains($0.commentId) })
-            total = page.total
-            hasMore = page.more && !page.comments.isEmpty
-        } catch {
-            RunLogStore.shared.log("歌曲评论分页加载失败（\(track.id)）：\(error.localizedDescription)",
-                                   level: .warning, category: "comments")
+        guard player.currentTrack?.id == track.id else { return }
+        allComments = CommentSortMode.merged(allComments, adding: collected)
+        if firstPage, allComments.isEmpty, let failure = failures.first {
+            errorMessage = failure
         }
     }
-    /// QQ / plugin comments mapped onto the shared column. A nil result
-    /// means the platform has no comment capability (empty state).
-    private func loadPlatformComments(ref: PlatformTrackRef, track: Track,
-                                      firstPage: Bool) async {
-        do {
-            let result = try await AggregatePlatformService.comments(
-                ref: ref, page: platformPage, pageSize: Self.pageSize)
-            guard player.currentTrack?.id == track.id else { return }
-            guard let result else {
-                noCommentCapability = true
-                hotComments = []
-                comments = []
-                total = 0
-                hasMore = false
-                return
+
+    private func fetch(source: PlaybackSourceID, matchedTrack: Track,
+                       page: Int) async throws -> ([SongComment], Int, Bool) {
+        switch source {
+        case .netease:
+            let result = try await NeteaseAPI.songComments(
+                id: matchedTrack.id, limit: Self.pageSize,
+                offset: page * Self.pageSize)
+            var comments = result.comments
+            if page == 0 { comments = result.hotComments + comments }
+            return (comments, result.total, result.more)
+        case .qqmusic:
+            guard let ref = matchedTrack.platformRef,
+                  let songID = ref.extra?["songID"] else {
+                return ([], 0, false)
             }
-            let mapped = result.comments.map { comment in
-                SongComment(
-                    commentId: Int64(comment.commentID) ?? Int64(truncatingIfNeeded: comment.commentID.hashValue),
-                    nickname: comment.author,
-                    avatarUrl: comment.avatarURL,
-                    content: comment.content,
-                    time: comment.timeMS ?? 0,
-                    likedCount: comment.likedCount)
+            let result = try await QQMusicClient.comments(
+                songID: songID, page: page, pageSize: Self.pageSize)
+            return (result.comments.map { map($0, source: "qqmusic") },
+                    result.total, result.hasMore)
+        case .qishui:
+            guard let ref = matchedTrack.platformRef,
+                  let result = await SodaMusicClient.comments(
+                    trackID: ref.trackID, page: page,
+                    pageSize: Self.pageSize) else {
+                return ([], 0, false)
             }
-            if firstPage {
-                hotComments = []
-                comments = mapped
-            } else {
-                let known = Set(comments.map(\.commentId))
-                comments.append(contentsOf: mapped.filter { !known.contains($0.commentId) })
-            }
-            total = result.total
-            hasMore = result.hasMore && !mapped.isEmpty
-        } catch {
-            guard player.currentTrack?.id == track.id else { return }
-            if firstPage {
-                errorMessage = error.localizedDescription
-            }
-            RunLogStore.shared.log(
-                "平台评论加载失败（\(ref.platformID)）：\(error.localizedDescription)",
-                level: .warning, category: "comments")
+            return (result.comments.map { map($0, source: "qishui") },
+                    result.total, result.hasMore)
+        case .plugin:
+            return ([], 0, false)
         }
+    }
+
+    private func map(_ comment: PlatformComment,
+                     source: String) -> SongComment {
+        SongComment(
+            commentId: Int64(comment.commentID)
+                ?? Int64(truncatingIfNeeded: comment.commentID.hashValue),
+            nickname: comment.author,
+            avatarUrl: comment.avatarURL,
+            content: comment.content,
+            time: comment.timeMS ?? 0,
+            likedCount: comment.likedCount,
+            source: source)
     }
 }
 
@@ -310,6 +318,12 @@ private struct SongCommentRow: View {
                     .font(.system(size: 13.5))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                HStack {
+                    Spacer()
+                    Text(comment.sourceDisplayName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
             }
         }
         .padding(.vertical, 10)

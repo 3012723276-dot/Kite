@@ -191,7 +191,7 @@ struct DownloadedMusicView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(Theme.accentGradient, in: Capsule())

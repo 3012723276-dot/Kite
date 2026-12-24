@@ -196,7 +196,7 @@ struct ErrorStateView: View {
                 .multilineTextAlignment(.center)
             Button("重试", action: retry)
                 .buttonStyle(.borderedProminent)
-                .tint(.blue)
+                .tint(Theme.updateBlue)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)

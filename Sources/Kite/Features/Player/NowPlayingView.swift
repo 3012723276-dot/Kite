@@ -857,7 +857,7 @@ struct NowPlayingView: View {
                 let liked = account.isLiked(track.id)
                 circleButton(
                     icon: liked ? "heart.fill" : "heart",
-                    size: 15, tint: liked ? Theme.accent : nil
+                    size: 15, tint: liked ? Theme.favoriteRed : nil
                 ) {
                     Task { await account.toggleLike(trackID: track.id) }
                 }
@@ -1392,7 +1392,7 @@ private struct CompactTrackHeader: View {
                     } label: {
                         Image(systemName: liked ? "heart.fill" : "heart")
                             .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
+                            .foregroundStyle(liked ? Theme.favoriteRed : .white.opacity(0.88))
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.pressable)
@@ -2236,7 +2236,7 @@ private struct MinimalTrackInfoRow: View {
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
+                .foregroundStyle(liked ? Theme.favoriteRed : .white.opacity(0.88))
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.pressable)

@@ -216,7 +216,7 @@ struct ListeningReportShareCard: View {
                     Spacer()
                     Text("\(top.plays) 次")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Theme.onAccent.opacity(0.85))
                 }
             }
         }
