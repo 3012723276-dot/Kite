@@ -163,8 +163,8 @@ final class LocalMusicStore: ObservableObject {
         var album: String?
         if let metadata = try? await asset.load(.commonMetadata) {
             for item in metadata {
-                guard let loaded = try? await item.load(.stringValue),
-                      let value = loaded, !value.isEmpty else { continue }
+                guard let value = try? await item.load(.stringValue),
+                      !value.isEmpty else { continue }
                 switch item.commonKey {
                 case .commonKeyTitle: title = value
                 case .commonKeyArtist: artist = value

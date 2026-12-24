@@ -64,7 +64,7 @@ struct RecentsView: View {
     @ViewBuilder
     private func recordList(layout: TrackListView.Layout) -> some View {
         switch layout {
-        case .stack:
+        case .stack, .twoColumns:
             LazyVStack(spacing: 1) {
                 ForEach(Array(records.enumerated()), id: \.element.song.id) { index, _ in recordRow(at: index) }
             }
