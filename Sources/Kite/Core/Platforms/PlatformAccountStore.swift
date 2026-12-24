@@ -22,8 +22,8 @@ final class PlatformAccountStore: ObservableObject {
         qqCookie.flatMap(Self.parseUin)
     }
 
-    private static let service = "im.missuo.Kite.platform-accounts"
-    private static let qqCookieAccount = "qqmusic-cookie"
+    private nonisolated static let service = "im.missuo.Kite.platform-accounts"
+    private nonisolated static let qqCookieAccount = "qqmusic-cookie"
 
     private init() {
         let cookie = Self.keychainRead(account: Self.qqCookieAccount)
@@ -79,21 +79,21 @@ final class PlatformAccountStore: ObservableObject {
     }
 
     /// A usable QQ web cookie carries the account id plus a session key.
-    static func isPlausibleQQCookie(_ cookie: String) -> Bool {
+    nonisolated static func isPlausibleQQCookie(_ cookie: String) -> Bool {
         let fields = cookieFields(cookie)
         guard fields["uin"] != nil else { return false }
         return fields["qm_keyst"] != nil || fields["qqmusic_key"] != nil
             || fields["p_skey"] != nil
     }
 
-    static func parseUin(_ cookie: String) -> String? {
+    nonisolated static func parseUin(_ cookie: String) -> String? {
         guard var uin = cookieFields(cookie)["uin"] else { return nil }
         if uin.hasPrefix("o") { uin.removeFirst() }
         let digits = uin.filter(\.isNumber)
         return digits.isEmpty ? nil : digits
     }
 
-    static func cookieFields(_ cookie: String) -> [String: String] {
+    nonisolated static func cookieFields(_ cookie: String) -> [String: String] {
         var fields: [String: String] = [:]
         for pair in cookie.split(separator: ";") {
             let parts = pair.split(separator: "=", maxSplits: 1)

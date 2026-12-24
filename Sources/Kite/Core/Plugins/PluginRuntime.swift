@@ -32,7 +32,7 @@ import JavaScriptCore
 /// lx-music scripts use the familiar `lx.on('request', …)` /
 /// `lx.send('inited', …)` / `lx.request(url, options, callback)` surface,
 /// reimplemented here from the public convention.
-final class PluginRuntime {
+final class PluginRuntime: @unchecked Sendable {
     static let shared = PluginRuntime()
 
     enum RuntimeError: LocalizedError {
@@ -59,7 +59,7 @@ final class PluginRuntime {
         var qualitys: [String] = []
     }
 
-    private final class Session {
+    private final class Session: @unchecked Sendable {
         let plugin: InstalledPlugin
         let queue = DispatchQueue(label: "kite.plugin.session")
         var context: JSContext?

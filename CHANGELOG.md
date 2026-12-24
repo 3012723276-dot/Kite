@@ -7,6 +7,38 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta6 - 2026-12-24
+
+### Added
+
+- Test build for iPhone/iPad only, adding a large set of new screens on top of Beta5 while keeping Kite's existing design.
+- About page, run log viewer (local only, no credentials recorded), first-launch onboarding, a standalone Library page and a Liked Songs page.
+- Song comments: hot and latest comments with paging and pull-to-refresh, shown beside the player on iPad and as a sheet on iPhone (read-only for now).
+- Listening report: weekly/monthly/yearly/all-time totals, most-played songs and artists, and a shareable card image; statistics are stored per account on device.
+- Local music: import audio files into a separate local library with tag reading, play-all and swipe-to-delete.
+- Cover Flow: rotating to landscape on iPhone turns My Music and Library into a reflective cover flow (can be turned off in Settings).
+- Now Playing enhancements: fluid artwork-tinted backdrop, swipe the artwork to skip tracks, in-player quality switching (applies from the next track), a full overflow menu in the wide layout, and comments beside the lyrics in landscape.
+- Playlist and album pages get an artwork-tinted backdrop; playlist tracks use two columns at regular width on iPad.
+- Plugin system: import `.js` plugins and lx-music style custom source scripts from Settings → General → Plugins, enable or disable each one, and choose whether built-in unblock sources or plugin sources are tried first. Plugin audio sources are off by default and only join playback after you turn on the master switch and enable a plugin; plugins run in a sandbox with no access to your accounts or cookies.
+- Multi-platform: aggregate search across NetEase, QQ Music and plugin platforms, a multi-platform shelf on Home and Explore, QQ Music browsing (charts and playlists), scene playlists, a platform accounts page, cross-platform favorites, and comments routed by the current track's platform.
+- QQ Music account via cookie import: the cookie is stored only in the Keychain on this device and is only sent with QQ Music requests; it never enters logs or the plugin sandbox.
+
+---
+
+### 新增
+
+- iPhone/iPad 专属测试版：在 Beta5 基础上新增大量界面，保留 Kite 原有设计元素。
+- 关于页、运行日志（仅存本机、不记录凭据）、首次启动新手引导、独立资料库页与「我喜欢的音乐」页。
+- 歌曲评论：热门与最新评论、分页与下拉刷新，iPad 在播放页旁并排显示，iPhone 以弹窗打开（暂时只读）。
+- 听歌报告：周/月/年/全部统计、常听歌曲与歌手、可分享的卡片图片；统计按账号隔离存本机。
+- 本地音乐：导入音频文件到独立本地库，读取标签，支持播放全部与左滑删除。
+- Cover Flow：iPhone 横屏时「我的」与资料库变为带倒影的封面流（可在设置中关闭）。
+- 播放页增强：封面取色流光背景、滑动封面切歌、播放页内音质切换（对下一首生效）、宽屏布局补齐更多菜单、横屏时评论与歌词并排。
+- 歌单与专辑详情页新增封面取色背景；iPad 宽屏下歌单曲目双列显示。
+- 插件系统：在 设置 → 通用 → 插件 导入 `.js` 插件与 lx-music 风格自定义音源脚本，逐个启停，并可选择内置解灰音源与插件音源的优先顺序。插件音源默认关闭，需手动打开总开关并启用插件后才参与播放；插件运行在沙箱中，无法访问你的账号与 Cookie。
+- 多平台：聚合搜索（网易云/QQ 音乐/插件平台）、首页与探索页多平台入口、QQ 音乐浏览（榜单与歌单）、汽水场景歌单、平台账号页、跨平台收藏，以及按当前曲目平台路由的评论。
+- QQ 音乐账号采用 Cookie 导入：Cookie 仅存于本机钥匙串，只随 QQ 音乐请求发送，不进日志、不进插件沙箱。
+
 ## iOS 0.1.7-Beta5 - 2026-10-28
 
 ### Fixed

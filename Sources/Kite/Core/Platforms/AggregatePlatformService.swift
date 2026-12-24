@@ -206,7 +206,7 @@ enum AggregatePlatformService {
             lrc: .init(lyric: result.lyric),
             tlyric: result.translation.map { .init(lyric: $0) },
             romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
-            lyricUser: nil, transUser: nil, nolyric: nil)
+            lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil)
         let parsed = LyricsParser.parse(response)
         return parsed.isEmpty ? nil : parsed
     }
