@@ -141,7 +141,8 @@ struct LocalPlaylistsView: View {
             LocalPlaylistEditorSheet(existing: nil)
         }
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: Self.backupContentTypes) { result in
+                      allowedContentTypes: Self.backupContentTypes,
+                      allowsMultipleSelection: true) { result in
             importBackup(result)
         }
         .alert("导入失败", isPresented: Binding(

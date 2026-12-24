@@ -69,7 +69,10 @@ struct PlatformAccountInfo: Codable, Identifiable, Equatable {
 
     var id: String { platformID }
 
-    /// Right-edge platform caption in the switcher list.
+    /// Right-edge platform caption in the switcher list. MainActor
+    /// because the plugin-name fallback reads `PluginManager.shared`
+    /// via `AggregatePlatformService.displayName(for:)`.
+    @MainActor
     var platformDisplayName: String {
         switch platformID {
         case "netease": return String(localized: "网易云音乐")

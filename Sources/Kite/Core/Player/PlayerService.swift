@@ -435,7 +435,11 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil) {
+              context: PlayContext? = nil,
+              preserveTrackSources: Bool = false) {
+        // Accepted for signature parity with the iOS player (shared UI
+        // passes it); macOS has no playback-source rerouting yet.
+        _ = preserveTrackSources
         guard !tracks.isEmpty else { return }
         if let context { recordRecent(context) }
         isFMMode = false

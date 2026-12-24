@@ -842,7 +842,7 @@
 "汽水会员" = "Soda Member";
 "QQ音乐账号" = "QQ Music Account";
 "汽水音乐账号" = "Soda Music Account";
-"删除%@账号「%@」？" = "Delete %@ account "%@"?";
+"删除%@账号「%@」？" = "Delete %@ account \"%@\"?";
 "删除后将退出该平台账号，需要重新登录才能恢复；本地歌单和下载不受影响。" = "This signs out of that platform account; you will need to sign in again to restore it. Local playlists and downloads are not affected.";
 "已删除%@账号" = "Deleted %@ account";
 "播放源" = "Playback Source";
