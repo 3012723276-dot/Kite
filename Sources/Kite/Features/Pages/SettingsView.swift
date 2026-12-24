@@ -259,6 +259,11 @@ struct SettingsView: View {
                 } label: {
                     Label("新手引导", systemImage: "hand.wave")
                 }
+                NavigationLink {
+                    PluginsView()
+                } label: {
+                    Label("插件", systemImage: "puzzlepiece.extension")
+                }
             }
             #endif
 

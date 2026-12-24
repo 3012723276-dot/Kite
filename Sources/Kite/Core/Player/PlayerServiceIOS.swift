@@ -191,6 +191,10 @@ final class PlayerService: ObservableObject {
     private var consecutiveFailures = 0
     private var attemptedUnblockSources: Set<AudioSourceID> = []
     private var currentUnblockSourceID: AudioSourceID?
+    /// Stage 4: plugin audio sources already tried for this track, and
+    /// the plugin serving the current item (for failure fall-through).
+    private var attemptedPluginSourceIDs: Set<String> = []
+    private var currentPluginSourceID: String?
     /// The resolve generation that already spent its one reload after a
     /// failed item, so a reload that fails too gives up instead of looping.
     private var itemRetryGeneration: Int?
@@ -709,7 +713,9 @@ final class PlayerService: ObservableObject {
         servedQuality = nil
         unblockSource = nil
         currentUnblockSourceID = nil
+        currentPluginSourceID = nil
         attemptedUnblockSources.removeAll()
+        attemptedPluginSourceIDs.removeAll()
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         isTrial = false
@@ -876,18 +882,63 @@ final class PlayerService: ObservableObject {
         _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
     }
 
+    /// Gray-track fallback chain after the official URL fails. Order is
+    /// user-configurable (stage 4): built-in unblock sources and enabled
+    /// plugin / custom-source scripts, defaulting to built-in first.
+    /// Plugin sources additionally require their own opt-in switch and
+    /// per-plugin enablement; every failure falls through to the next
+    /// step and is recorded in the run log by `PluginRuntime`.
     private func resolveAndLoadUnblocked(
         _ track: Track,
         generation: Int,
         requiresActivePlayback: Bool = false,
         resumeAt: TimeInterval = 0
     ) async -> Bool {
-        let enabledSources = SettingsManager.shared.enabledAudioSourceIDs
-        guard !enabledSources.isEmpty else { return false }
-
         guard generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
         else { return false }
+
+        let settings = SettingsManager.shared
+        let builtinAvailable = !settings.enabledAudioSourceIDs.isEmpty
+        let pluginAvailable = settings.enablePluginAudioSources
+            && !PluginManager.shared.enabledAudioSourcePlugins.isEmpty
+        let steps = PluginSourcePriority.attemptOrder(
+            priority: settings.pluginSourcePriority,
+            builtinAvailable: builtinAvailable,
+            pluginAvailable: pluginAvailable)
+
+        for step in steps {
+            guard generation == resolveGeneration,
+                  !requiresActivePlayback || isPlaying
+            else { return false }
+            switch step {
+            case .builtin:
+                if await loadFromBuiltinUnblock(
+                    track, generation: generation,
+                    requiresActivePlayback: requiresActivePlayback,
+                    resumeAt: resumeAt) {
+                    return true
+                }
+            case .plugin:
+                if await loadFromPluginSources(
+                    track, generation: generation,
+                    requiresActivePlayback: requiresActivePlayback,
+                    resumeAt: resumeAt) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func loadFromBuiltinUnblock(
+        _ track: Track,
+        generation: Int,
+        requiresActivePlayback: Bool,
+        resumeAt: TimeInterval
+    ) async -> Bool {
+        let enabledSources = SettingsManager.shared.enabledAudioSourceIDs
+        guard !enabledSources.isEmpty else { return false }
 
         let resolution = await UnblockService.resolve(
             track,
@@ -901,6 +952,7 @@ final class PlayerService: ObservableObject {
         else { return false }
 
         currentUnblockSourceID = unblocked.id
+        currentPluginSourceID = nil
         unblockSource = unblocked.displayName
         servedQuality = nil
         isTrial = false
@@ -916,6 +968,49 @@ final class PlayerService: ObservableObject {
 
         ToastCenter.shared.show(String(localized: "已使用第三方音源：\(unblocked.displayName)"))
         return true
+    }
+
+    private func loadFromPluginSources(
+        _ track: Track,
+        generation: Int,
+        requiresActivePlayback: Bool,
+        resumeAt: TimeInterval
+    ) async -> Bool {
+        let quality = SettingsManager.shared.audioQuality
+        for plugin in PluginManager.shared.enabledAudioSourcePlugins
+        where !attemptedPluginSourceIDs.contains(plugin.id) {
+            attemptedPluginSourceIDs.insert(plugin.id)
+            guard let resolved = await PluginRuntime.shared.resolveAudioSource(
+                plugin: plugin, track: track, quality: quality) else {
+                continue
+            }
+            guard generation == resolveGeneration,
+                  !requiresActivePlayback || isPlaying
+            else { return false }
+
+            currentUnblockSourceID = nil
+            currentPluginSourceID = resolved.pluginID
+            unblockSource = resolved.displayName
+            servedQuality = nil
+            isTrial = false
+
+            let loadResult = await loadResolvedURL(
+                track,
+                url: resolved.url,
+                durationMS: nil,
+                generation: generation,
+                resumeAt: resumeAt
+            )
+            guard case .loaded = loadResult else {
+                currentPluginSourceID = nil
+                unblockSource = nil
+                continue
+            }
+            ToastCenter.shared.show(
+                String(localized: "已使用第三方音源：\(resolved.displayName)"))
+            return true
+        }
+        return false
     }
 
     private func handleUnplayable(_ track: Track) {
@@ -1068,6 +1163,7 @@ final class PlayerService: ObservableObject {
 
         itemStatusObservation?.invalidate()
         let sourceID = currentUnblockSourceID
+        let pluginSourceID = currentPluginSourceID
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             switch item.status {
             case .readyToPlay:
@@ -1079,6 +1175,8 @@ final class PlayerService: ObservableObject {
                 Task { @MainActor in
                     if let sourceID {
                         self?.handleUnblockItemFailure(track: track, generation: generation, sourceID: sourceID)
+                    } else if let pluginSourceID {
+                        self?.handlePluginItemFailure(track: track, generation: generation, pluginID: pluginSourceID)
                     } else {
                         self?.handleItemFailure(
                             track: track,
@@ -1161,6 +1259,45 @@ final class PlayerService: ObservableObject {
             return
         }
 
+        Task {
+            let loaded = await resolveAndLoadUnblocked(
+                track,
+                generation: generation,
+                requiresActivePlayback: true
+            )
+            guard isPlaying else { return }
+            guard loaded else {
+                guard generation == resolveGeneration else { return }
+                handleUnplayable(track)
+                return
+            }
+        }
+    }
+
+    /// A plugin-served stream failed: drop that plugin for this track
+    /// (already in `attemptedPluginSourceIDs`) and walk the rest of the
+    /// fallback chain, mirroring `handleUnblockItemFailure`.
+    private func handlePluginItemFailure(
+        track: Track,
+        generation: Int,
+        pluginID: String
+    ) {
+        guard generation == resolveGeneration,
+              currentTrack?.id == track.id,
+              currentPluginSourceID == pluginID
+        else { return }
+
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        currentPluginSourceID = nil
+        unblockSource = nil
+        engine.replaceCurrentItem(with: nil)
+        releaseCurrentPlaybackResources()
+        AudioSpectrum.shared.beginPreparing()
+        RunLogStore.shared.log(
+            "插件音源播放失败，尝试下一音源", level: .warning, category: "plugin")
+
+        guard isPlaying else { return }
         Task {
             let loaded = await resolveAndLoadUnblocked(
                 track,

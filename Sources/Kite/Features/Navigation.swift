@@ -106,6 +106,8 @@ enum Destination: Hashable {
     // imported local-music library.
     case listeningReport
     case localMusic
+    // Stage 4 (Coda parity, iOS entry): plugins and custom sources.
+    case plugins
 }
 
 extension Array where Element == Destination {
@@ -157,6 +159,8 @@ struct DestinationsModifier: ViewModifier {
                     ListeningReportView()
                 case .localMusic:
                     LocalMusicView()
+                case .plugins:
+                    PluginsView()
                 }
             }
             .playerContentInset()

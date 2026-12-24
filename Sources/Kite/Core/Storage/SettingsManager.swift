@@ -161,6 +161,8 @@ final class SettingsManager: ObservableObject {
         static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
         static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let enableAudioCache = "settings.enableAudioCache"
+        static let enablePluginAudioSources = "settings.enablePluginAudioSources"
+        static let pluginSourcePriority = "settings.pluginSourcePriority"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
     }
@@ -292,7 +294,28 @@ final class SettingsManager: ObservableObject {
     }
 
     var canResolveUnblockedTracks: Bool {
-        enableUnblock && !enabledAudioSourceIDs.isEmpty
+        enableUnblock && (!enabledAudioSourceIDs.isEmpty
+            || (enablePluginAudioSources
+                && !PluginManager.shared.enabledAudioSourcePlugins.isEmpty))
+    }
+
+    /// Stage 4 (iOS): allow enabled plugins / custom-source scripts to
+    /// join gray-track resolution. Default off — third-party code only
+    /// runs when the user opts in here and enables a plugin.
+    @Published var enablePluginAudioSources: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                enablePluginAudioSources, forKey: Keys.enablePluginAudioSources)
+        }
+    }
+
+    /// Where plugin sources sit after the official URL: after the
+    /// built-in unblock sources (default) or before them.
+    @Published var pluginSourcePriority: PluginSourcePriority {
+        didSet {
+            UserDefaults.standard.set(
+                pluginSourcePriority.rawValue, forKey: Keys.pluginSourcePriority)
+        }
     }
 
     /// Floating desktop lyrics window (LyricsX-style).
@@ -444,6 +467,10 @@ final class SettingsManager: ObservableObject {
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
+        enablePluginAudioSources = defaults.object(
+            forKey: Keys.enablePluginAudioSources) as? Bool ?? false
+        pluginSourcePriority = defaults.string(forKey: Keys.pluginSourcePriority)
+            .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init))
         } else {

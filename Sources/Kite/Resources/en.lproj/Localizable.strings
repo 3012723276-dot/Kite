@@ -651,3 +651,31 @@
 "横屏封面流" = "Landscape Cover Flow";
 "iPhone 横屏时在资料库以封面流浏览歌单" = "Browse library playlists as a Cover Flow in iPhone landscape";
 "切换音质后对下一首与预取生效，当前歌曲不中断" = "Quality changes apply to the next track and prefetch; the current song keeps playing";
+
+/* Stage 4: plugins and custom sources */
+"插件" = "Plugins";
+"启用插件音源" = "Enable Plugin Sources";
+"音源优先级" = "Source Priority";
+"内置音源优先" = "Built-in Sources First";
+"插件音源优先" = "Plugin Sources First";
+"插件音源" = "Plugin Sources";
+"官方音源始终优先；灰色歌曲再按此顺序尝试内置音源与已启用的插件音源。插件脚本在沙箱中运行，只能通过受限的 HTTPS 请求联网，无法访问账号凭据与本地文件。" = "The official source always comes first; for unavailable songs, built-in and enabled plugin sources are then tried in this order. Plugin scripts run in a sandbox with restricted HTTPS access only and cannot reach account credentials or local files.";
+"已安装插件" = "Installed Plugins";
+"还没有插件" = "No Plugins Yet";
+"导入 .js 插件或自定义音源脚本后，在这里启用" = "Import a .js plugin or custom-source script, then enable it here";
+"导入插件" = "Import Plugin";
+"导入插件脚本（.js）" = "Import Plugin Script (.js)";
+"删除插件？" = "Delete Plugin?";
+"将删除「%@」及其脚本文件" = "This deletes “%@” and its script file";
+"自定义音源" = "Custom Sources";
+"兼容 lx-music 风格的自定义音源脚本（.js）：导入后在此查看其声明的音源与音质，启用后参与灰色歌曲解析。脚本声明的音质会按当前播放音质向下匹配。" = "lx-music style custom-source scripts (.js): after importing, see the sources and qualities a script declares here; once enabled it joins unavailable-song resolution, with declared qualities matched down to your playback quality.";
+"未启用" = "Not Enabled";
+"正在读取脚本声明…" = "Reading script declaration…";
+"Kite 插件" = "Kite Plugin";
+"自定义音源脚本" = "Custom Source Script";
+"评论" = "Comments";
+"删除" = "Delete";
+"脚本文件过大，无法导入" = "Script file is too large to import";
+"无法读取脚本文件" = "Could not read the script file";
+"脚本缺少插件声明（kite-plugin 清单或 @name 头）" = "Script has no plugin declaration (kite-plugin manifest or @name header)";
+"插件不存在" = "Plugin not found";
