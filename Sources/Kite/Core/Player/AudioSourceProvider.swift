@@ -1,16 +1,23 @@
 import Foundation
 
 enum AudioSourceID: String, CaseIterable, Hashable {
+    case qqmusic
+    case qishui
     case pyncmd
     case kugou
     case kuwo
-    case qqmusic
-    case qishui
+
+    /// Fixed fallback priority (Beta14): QQ音乐, then 汽水音乐,
+    /// then pyncmd, then 酷狗/酷我. Settings lists the switches
+    /// in this order and UnblockService collects results in it.
+    static let priorityOrder: [AudioSourceID] = [
+        .qqmusic, .qishui, .pyncmd, .kugou, .kuwo,
+    ]
 
     /// QQ音乐/汽水音乐 are locked on (Beta13): their switches in
     /// Settings are greyed out and the set always contains them,
-    /// so a failed native resolve always tries them (in
-    /// playback-source order) as fallback.
+    /// so a failed native resolve always tries them first
+    /// (see `priorityOrder`) as fallback.
     static let locked: Set<AudioSourceID> = [.qqmusic, .qishui]
     var isLocked: Bool { Self.locked.contains(self) }
 

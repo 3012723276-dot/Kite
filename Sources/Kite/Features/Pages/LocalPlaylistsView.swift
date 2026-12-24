@@ -879,10 +879,15 @@ struct AddSongsToLocalPlaylistSheet: View {
 
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
     @ObservedObject private var account = AccountStore.shared
+    @EnvironmentObject private var player: PlayerService
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var tracks: [Track] = []
     @State private var sourceTitle: LocalizedStringKey?
+    /// Beta14: when the tracks below come from a liked/playlist
+    /// source (not the global search), offer an in-playlist filter.
+    @State private var isPlaylistSource = false
+    @State private var playlistFilter = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
     /// Beta14: QQ音乐/汽水音乐 playlists for 已有歌单, loaded on
@@ -892,6 +897,17 @@ struct AddSongsToLocalPlaylistSheet: View {
 
     private var existingKeys: Set<String> {
         Set(store.playlist(id: playlistID)?.entries.map(\.identityKey) ?? [])
+    }
+
+    private var filteredTracks: [Track] {
+        let keyword = playlistFilter
+            .trimmingCharacters(in: .whitespaces)
+        guard isPlaylistSource, !keyword.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.name.localizedCaseInsensitiveContains(keyword)
+                || $0.artistNames
+                    .localizedCaseInsensitiveContains(keyword)
+        }
     }
 
     var body: some View {
@@ -949,7 +965,33 @@ struct AddSongsToLocalPlaylistSheet: View {
                 }
                 if !tracks.isEmpty {
                     Section {
-                        ForEach(tracks, id: \.identityKeyForAddSongs) { track in
+                        if isPlaylistSource {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(.secondary)
+                                TextField("搜索歌单内歌曲",
+                                          text: $playlistFilter)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                if !playlistFilter.isEmpty {
+                                    Button {
+                                        playlistFilter = ""
+                                    } label: {
+                                        Image(systemName:
+                                                "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        if filteredTracks.isEmpty {
+                            Text("没有找到相关结果")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(filteredTracks,
+                                id: \.identityKeyForAddSongs) { track in
                             trackRow(track)
                         }
                     } header: {
@@ -1006,24 +1048,41 @@ struct AddSongsToLocalPlaylistSheet: View {
 
     private func trackRow(_ track: Track) -> some View {
         HStack(spacing: 10) {
-            CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96),
-                             animated: false)
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small,
-                                            style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.name).font(.system(size: 14)).lineLimit(1)
-                HStack(spacing: 6) {
-                    if let ref = track.platformRef {
-                        PlatformBadge(platformID: ref.platformID)
+            // Tapping the row plays it (keeping its own platform);
+            // the plus on the right still adds to the target playlist.
+            Button {
+                player.play(tracks: filteredTracks, source: .none,
+                            startAt: track,
+                            preserveTrackSources: true)
+            } label: {
+                HStack(spacing: 10) {
+                    CachedAsyncImage(
+                        url: track.album.picUrl?.resizedImageURL(96),
+                        animated: false)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: Theme.Radius.small,
+                            style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.name)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            if let ref = track.platformRef {
+                                PlatformBadge(platformID: ref.platformID)
+                            }
+                            Text(track.artistNames)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                    Text(track.artistNames)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
             if existingKeys.contains(
                 LocalPlaylistEntry.identityKey(for: track)) {
                 Text("已添加")
@@ -1044,12 +1103,15 @@ struct AddSongsToLocalPlaylistSheet: View {
         .padding(.vertical, 4)
     }
 
-    private func show(_ newTracks: [Track], title: LocalizedStringKey) {
+    private func show(_ newTracks: [Track], title: LocalizedStringKey,
+                      isPlaylist: Bool = true) {
         var seen = Set<String>()
         tracks = newTracks.filter {
             seen.insert(LocalPlaylistEntry.identityKey(for: $0)).inserted
         }
         sourceTitle = title
+        isPlaylistSource = isPlaylist
+        playlistFilter = ""
         errorMessage = tracks.isEmpty
             ? String(localized: "这里还没有歌曲") : nil
     }
@@ -1076,7 +1138,7 @@ struct AddSongsToLocalPlaylistSheet: View {
             results += group.tracks.map { Track(platformRef: $0) }
         }
         guard !Task.isCancelled else { return }
-        show(results, title: "搜索结果")
+        show(results, title: "搜索结果", isPlaylist: false)
     }
 
     private func loadNeteaseLiked() async {

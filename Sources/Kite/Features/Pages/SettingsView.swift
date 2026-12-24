@@ -97,6 +97,14 @@ struct SettingsView: View {
 
             if settings.enableUnblock {
                 Section {
+                    // Order matches fallback priority: QQ音乐,
+                    // 汽水音乐, pyncmd, 酷狗/酷我音乐.
+                    // Fixed on: cannot be switched off, no lock icon.
+                    ForEach([AudioSourceID.qqmusic, .qishui], id: \.self) { source in
+                        Toggle(source.displayName, isOn: .constant(true))
+                            .tint(.green)
+                            .disabled(true)
+                    }
                     Toggle(AudioSourceID.pyncmd.displayName, isOn: Binding(
                         get: { settings.enabledAudioSourceIDs.contains(.pyncmd) },
                         set: { isEnabled in
@@ -126,13 +134,7 @@ struct SettingsView: View {
                         }
                     ))
                     .tint(.green)
-                    // Fixed on: cannot be switched off, no lock icon.
-                    ForEach([AudioSourceID.qqmusic, .qishui], id: \.self) { source in
-                        Toggle(source.displayName, isOn: .constant(true))
-                            .tint(.green)
-                            .disabled(true)
-                    }
-                    Text("QQ音乐与汽水音乐音源固定开启：取链失败时按播放源顺序用这两家找替代链接")
+                    Text("QQ音乐与汽水音乐音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")

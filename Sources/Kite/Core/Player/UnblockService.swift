@@ -30,19 +30,10 @@ enum UnblockService {
         // the lower-priority sources remain available for the
         // failure fall-through exactly as before.
         var attempts: [(AudioSourceID, Task<ResolvedAudioSource?, Never>)] = []
-        // Locked QQ音乐/汽水音乐 fallback first, in the user's
-        // playback-source order (Beta13).
-        let order = PlaybackSourceID.normalizedOrder(
-            UserDefaults.standard.stringArray(
-                forKey: SettingsManager.Keys.playbackSourceOrder) ?? [])
-        for source in order {
-            let id: AudioSourceID?
-            switch source {
-            case .qqmusic: id = .qqmusic
-            case .qishui: id = .qishui
-            default: id = nil
-            }
-            guard let id, enabledSources.contains(id),
+        // Fixed priority (Beta14): QQ音乐, 汽水音乐, pyncmd,
+        // then 酷狗/酷我 — same order as the Settings switches.
+        for id in AudioSourceID.priorityOrder.prefix(2) {
+            guard enabledSources.contains(id),
                   !attemptedSources.contains(id) else { continue }
             attempts.append((id, Task {
                 do {

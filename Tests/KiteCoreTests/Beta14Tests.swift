@@ -71,4 +71,9 @@ struct Beta14Tests {
         #expect(rows.last?.plays == 4)
         #expect(rows.last?.playedAt != nil)
     }
+
+    @Test func audioSourcePriorityOrder() {
+        #expect(AudioSourceID.priorityOrder
+            == [.qqmusic, .qishui, .pyncmd, .kugou, .kuwo])
+    }
 }

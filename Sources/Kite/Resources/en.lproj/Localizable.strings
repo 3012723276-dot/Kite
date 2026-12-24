@@ -912,7 +912,7 @@
 "QQ音乐接口返回异常（code %lld）" = "QQ Music returned an unexpected response (code %lld)";
 "使用汽水音乐 App 扫码登录" = "Scan with the Soda Music app";
 "请自备两台设备，点页面里的登录，用另一台设备的汽水音乐 App 扫码（不是抖音扫）。登录后点右上角「保存登录态」。" = "Use two devices: tap Sign In on the page and scan with the Soda Music app on the other device (not Douyin). Then tap Save Session at the top right.";
-"QQ音乐与汽水音乐音源固定开启：取链失败时按播放源顺序用这两家找替代链接" = "QQ Music and Soda Music sources are locked on: when a stream URL fails, they are tried as fallbacks in playback source order";
+"QQ音乐与汽水音乐音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接" = "QQ Music and Soda Music sources are locked on: when a stream URL fails, fallbacks are tried in order — QQ Music, Soda Music, pyncmd, then Kugou/Kuwo";
 "二维码已失效，正在刷新…" = "QR code expired, refreshing…";
 "二维码获取失败，点刷新重试或改用网页端登录" = "Could not get a QR code. Refresh to retry or use web sign-in";
 "刷新二维码" = "Refresh QR code";

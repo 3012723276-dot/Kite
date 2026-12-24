@@ -16,12 +16,17 @@
 - Library「创建的歌单」now aggregates local playlists plus created playlists from NetEase, QQ Music and Soda Music, each row badged with its source and opening its detail page; collected playlists stay out of the section, and a platform that cannot sync simply shows no rows.
 - Recent plays merge NetEase, QQ Music (PlayRecentlyRead / weekly ListenReport rank) and Soda Music (me/recently-played) with platform labels and counts where the platform gives them — Soda rows without counts show none; play-all keeps each track on its own platform.
 - Add-songs「已有歌单」now lists local, NetEase, QQ Music and Soda Music playlists with source badges — tap one to pick songs from it; the playlist being added to is never shown as a source.
+- Inside an add-songs liked/playlist source (NetEase, QQ Music or Soda Music), a search-in-playlist field filters that playlist's songs by title or artist; tapping a row plays it on its own platform, and the plus still adds it to the target playlist.
 
 ### Fixed
 
 - QQ Music play reporting wrote to a musicu module/method that does not exist on the wire, so counts never moved; it now writes ReportPlayRecentlyInfo with listenCnt read back and incremented. QQ listening duration is a separate statistics gateway bound to the stream vkey and is not yet reported.
 - Soda Music playlist/liked sync tries the published account paths (non-pc me/playlist candidates, pc/me/collection/playlist, then pc/me → pc/user/playlist), logs each answer status_code and cookie names for diagnosis, and the web JS channel re-injects the current session instead of a stale cached one. Soda recent plays read the real non-pc me/recently-played table.
 - Settings audio-source switches for QQ Music and Soda Music no longer show a lock icon; they stay fixed on and cannot be tapped off.
+
+### Improved
+
+- Audio sources are ordered QQ Music, Soda Music, pyncmd, then Kugou/Kuwo — both the Settings switch list and the stream-URL fallback priority follow this fixed order.
 
 ---
 
@@ -32,12 +37,17 @@
 - 资料库「创建的歌单」聚合本地歌单与网易云、QQ音乐、汽水音乐创建的歌单，每行带来源标签、点进详情；收藏歌单不混入创建区，同步不到的平台不显示、不造假。
 - 最近播放合并网易云、QQ音乐（PlayRecentlyRead／本周听歌报告排行）与汽水音乐（me/recently-played），带平台标签与平台给出的次数，汽水无次数不编；播放全部保源。
 - 添加歌曲「已有歌单」加入本地、网易云、QQ音乐、汽水音乐歌单并带来源标签，点进选歌添加；当前正在添加到的目标歌单本身不显示。
+- 添加歌曲点进网易云、QQ音乐或汽水音乐的我喜欢/某个歌单后，可在歌单内按歌名或歌手搜索过滤；点歌曲行保源播放，右侧加号仍是添加到目标歌单。
 
 ### 修复
 
 - QQ音乐播放上报此前写的是线上不存在的 musicu module/method，次数一直不涨；现改走 ReportPlayRecentlyInfo，先回读 listenCnt 再 +1 写入。QQ听歌时长是另一条绑播放 vkey 的统计通道，尚未上报。
 - 汽水音乐歌单/我喜欢同步改试公开资料的账号路径（非 pc 的 me/playlist 候选、pc/me/collection/playlist，再 pc/me → pc/user/playlist），日志记录每条回包 status_code 与 cookie 名便于定位；网页 JS 通道每次重新注入当前登录态，不再用缓存的旧会话。汽水最近播放改读非 pc 的 me/recently-played 真表。
 - 设置音源里 QQ音乐、汽水音乐开关去掉锁图标，仍固定开启、点不动。
+
+### 改进
+
+- 音源顺序改为 QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐：设置开关排列与取链兜底优先级都按这个固定顺序。
 
 ## iOS 0.1.7-Beta13 - 2026-12-24
 
