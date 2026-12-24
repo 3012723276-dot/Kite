@@ -13,6 +13,8 @@
 
 - QQ Music QR sign-in shows the QR code again: Beta9's hand-made cookie jar never surfaced the ptqrshow qrsig, so the fetch failed before the code appeared. The login session is back on the ephemeral configuration's own jar, qrsig is read straight from the ptqrshow Set-Cookie header, and every redirect hop's cookies (check_sig's uin/p_skey) are harvested manually for the exchange chain. QR fetch failures now say which stage broke (network / HTTP status / missing qrsig / non-image response). The Soda sign-in web view pairs its desktop user agent with desktop content mode and no longer cancels subframe or redirect navigations, so the Douyin web page renders instead of a blank page; load failures are shown instead of silence. Soda sign-in now opens Douyin's main-site passport login page (sso.douyin.com) instead of the www front page, which client-side redirects to the Jingxuan feed whose login demanded an unscannable QR second verification after SMS sign-in. On the main-site page the step after the SMS code is password verification, so one phone can finish; the page best-effort opens the SMS-code tab automatically and a native switch can flip to the password tab.
 
+- Track changes stop the previous song immediately: switching songs used to leave the old item in the player while the new song's source was still resolving (playback-source matching can take seconds), so the previous song kept playing under the new song's UI, and its end-of-item event could even skip past the song just picked. The outgoing item is now paused, removed and released the moment a switch starts — including roaming next/trash and source/mode switches, whose batch fetch could also leave the old song playing — and concurrent roaming advances settle on the last tap instead of whichever fetch finishes last.
+
 ### Added
 
 - Two-source roaming: the Roaming page gains a source switch at the far right of the title bar (NetEase Cloud Music ⇄ Soda Music, roaming's only two sources) and a mode switch beside it. Each platform keeps its own native modes — NetEase 默认模式 / 熟悉模式 / 探索模式 (sent as the `mode` parameter of the personal-FM request) and Soda 默认模式 / 熟悉模式 / 新鲜模式 (sent as the `mode` parameter of the Luna feed request) — remembered separately per platform, so switching source shows that source's mode. Switching source or mode while roaming drops the upcoming batch and the next song comes from the new source/mode; Soda roaming tracks keep their Soda playback link, and the trash button simply skips on Soda (no trash endpoint). When Soda's feed returns nothing usable, roaming says so plainly instead of inventing songs.
@@ -26,6 +28,8 @@
 ### 修复
 
 - QQ音乐扫码登录二维码恢复显示：Beta9 手工创建的 cookie 存储读不回 ptqrshow 的 qrsig，二维码还没出现就获取失败。登录会话改回临时配置自带的 cookie 存储，qrsig 直接从 ptqrshow 的 Set-Cookie 响应头读取，每一跳重定向的 cookie（check_sig 的 uin/p_skey）手动收割供换证链使用。获取二维码失败会标明卡在哪一步（网络 / HTTP 状态 / 无 qrsig / 非图片响应）。汽水登录网页的桌面 UA 配上桌面内容模式，且不再拦截子框架与重定向导航，抖音网页版不再一片空白；加载失败会显示原因不再静默。汽水登录改打开抖音主站登录页（sso.douyin.com），不再打开会跳转抖音精选的 www 首页——精选的登录在验证码后要求扫二维码二次验证，一台手机扫不了。主站登录页验证码后是输密码验证，一台手机能走完；页面会尽力自动切到验证码登录页，也可用原生开关切到密码登录。
+
+- 切歌立即停掉上一首：此前切歌后要等新歌的播放源解析完才换掉播放器里的旧歌曲（播放源匹配可能要几秒），这期间上一首还在响、界面已经是新歌，旧歌播完的事件甚至可能把刚选的歌跳过去。现在一切换就立刻暂停、移除并释放旧歌曲——漫游的下一首/垃圾桶、切换漫游源或模式同样如此（此前等漫游批次拉取时旧歌也会继续响）——并发的漫游推进以最后一次点击为准，不再看哪个请求先回来。
 
 ### 新增
 

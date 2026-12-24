@@ -196,7 +196,14 @@ final class PlayerService: ObservableObject {
     private var audioCacheLease: UUID?
     private var statusObservation: NSKeyValueObservation?
     private var itemStatusObservation: NSKeyValueObservation?
-    private var resolveGeneration = 0
+    /// Ticket for the current track switch; see TrackSwitchGate.
+    /// Async resolve/lyrics work for an older ticket must not land.
+    private var switchGate = TrackSwitchGate()
+    private var resolveGeneration: Int { switchGate.generation }
+    /// Same idea for roaming advances: concurrent fmAdvance calls
+    /// (rapid 下一首 taps, auto-advance racing a manual skip) settle
+    /// on the last one instead of whichever fetch finishes last.
+    private var fmAdvanceGate = TrackSwitchGate()
     /// Beta9 切歌加速：the in-flight resolve / lyrics work for the
     /// current track. Kept so a rapid skip cancels the superseded
     /// track's network requests instead of leaving them competing
@@ -635,17 +642,20 @@ final class PlayerService: ObservableObject {
         playNextList = []
         currentIndex = -1
         source = .none
+        stopCurrentItemImmediately()
         Task { await fmAdvance() }
     }
 
     func fmNext() {
         guard isFMMode else { return }
+        stopCurrentItemImmediately()
         Task { await fmAdvance() }
     }
 
     func fmTrash() {
         guard isFMMode, let track = currentTrack else { return }
         let isNetease = fmPreferences.source == .netease
+        stopCurrentItemImmediately()
         Task {
             await fmAdvance()
             // Only NetEase has a trash endpoint; Soda roaming just
@@ -665,6 +675,7 @@ final class PlayerService: ObservableObject {
         preserveTrackSources = fmPreferences.source == .soda
         guard isFMMode else { return }
         fmUpcoming = []
+        stopCurrentItemImmediately()
         Task { await fmAdvance() }
     }
 
@@ -681,6 +692,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func fmAdvance() async {
+        let ticket = fmAdvanceGate.begin()
         if usesOfflineQueue {
             advanceOffline()
             return
@@ -688,6 +700,10 @@ final class PlayerService: ObservableObject {
         if fmUpcoming.isEmpty {
             for attempt in 0..<3 {
                 if let tracks = try? await fetchFMBatch(), !tracks.isEmpty {
+                    // A newer advance (or source switch) superseded
+                    // this fetch; its batch may be from the old
+                    // source/mode and must not be queued or played.
+                    guard fmAdvanceGate.isCurrent(ticket) else { return }
                     fmUpcoming = tracks
                     break
                 }
@@ -698,12 +714,13 @@ final class PlayerService: ObservableObject {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        guard !fmUpcoming.isEmpty else { return }
+        guard fmAdvanceGate.isCurrent(ticket), !fmUpcoming.isEmpty else { return }
         let track = fmUpcoming.removeFirst()
         pendingAutoAdvance = true
         startPlaying(track)
         if fmUpcoming.count < 1 {
-            if let more = try? await fetchFMBatch() {
+            if let more = try? await fetchFMBatch(),
+               fmAdvanceGate.isCurrent(ticket) {
                 fmUpcoming.append(contentsOf: more)
             }
         }
@@ -772,6 +789,25 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Source resolution
 
+    /// Silence the outgoing song *now*, before the incoming song's
+    /// source is resolved. Resolution is async (playback-source
+    /// matching alone can take seconds), and leaving the old item
+    /// in the player meant the previous song kept audibly playing
+    /// under the new song's UI until the new item was installed —
+    /// and its end-of-item notification could even fire meanwhile
+    /// and advance past the song the user just picked.
+    private func stopCurrentItemImmediately() {
+        engine.pause()
+        if let old = endObserver {
+            NotificationCenter.default.removeObserver(old)
+            endObserver = nil
+        }
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        engine.replaceCurrentItem(with: nil)
+        releaseCurrentPlaybackResources()
+    }
+
     private func startPlaying(_ track: Track,
                               localLease: OfflinePlaybackLease? = nil, resumeAt: TimeInterval = 0) {
         offlineScan?.cancel()
@@ -783,6 +819,7 @@ final class PlayerService: ObservableObject {
         pendingAudioResourceLoader?.cancel()
         pendingAudioResourceLoader = nil
         scrobbleIfNeeded(completed: false)
+        stopCurrentItemImmediately()
         currentTrack = track
         currentPlaybackSource = PlaybackSourceID.of(track)
         playbackAccountID = AccountStore.shared.profile?.userId
@@ -806,8 +843,7 @@ final class PlayerService: ObservableObject {
         // letting them fall back to the decorative animation for the moment it
         // takes to find out whether this source can be tapped.
         AudioSpectrum.shared.beginPreparing()
-        resolveGeneration += 1
-        let generation = resolveGeneration
+        let generation = switchGate.begin()
         if advancingAfterFailure {
             advancingAfterFailure = false
         } else {
@@ -1900,8 +1936,7 @@ final class PlayerService: ObservableObject {
     private func handleConnectivityItemFailure(track: Track, generation: Int) {
         guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
         let position = max(progress, livePlaybackTime)
-        resolveGeneration += 1
-        let recovery = resolveGeneration
+        let recovery = switchGate.begin()
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         engine.replaceCurrentItem(with: nil)
@@ -1946,8 +1981,7 @@ final class PlayerService: ObservableObject {
         offlineScan?.cancel()
         let requestID = UUID()
         offlineScanID = requestID
-        resolveGeneration += 1
-        let generation = resolveGeneration
+        let generation = switchGate.begin()
         let scope = offlineAccountScope
         var candidates = nextCandidates()
         if excludingFailedCurrent { candidates.removeAll { $0.origin == .queue(currentIndex) } }
@@ -2018,7 +2052,7 @@ final class PlayerService: ObservableObject {
         offlineIssue = nil
         scheduleUpdatePrefetch()
         guard offlinePlaybackLease != nil else { return }
-        resolveGeneration += 1
+        switchGate.begin()
         engine.replaceCurrentItem(with: nil)
         releaseCurrentPlaybackResources()
         isPlaying = false
@@ -2165,7 +2199,7 @@ final class PlayerService: ObservableObject {
     func checkpointPlayback() { persistState() }
 
     func suspendForAccountChange() {
-        resolveGeneration += 1
+        switchGate.begin()
         scrobbled = true
         pause()
         pendingAudioResourceLoader?.cancel()
