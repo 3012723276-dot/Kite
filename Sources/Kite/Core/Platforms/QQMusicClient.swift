@@ -341,13 +341,23 @@ enum QQMusicClient {
             "platform": "20",
         ]
         if let filename { param["filename"] = [filename] }
+        // VIP tracks need the membership credential in the param
+        // itself (authst = musickey), not only the Cookie header,
+        // and comm must carry the real uin/g_tk — with uin 0 QQ
+        // treats the request as anonymous and returns an empty
+        // purl for VIP songs even when the account has membership.
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQQCookie ?? "")
+        if let authst = fields["qm_keyst"] ?? fields["qqmusic_key"] {
+            param["authst"] = authst
+        }
         let body: [String: Any] = [
             "req_1": [
                 "module": "vkey.GetVkeyServer",
                 "method": "CgiGetVkey",
                 "param": param,
             ],
-            "comm": ["uin": 0, "format": "json", "ct": 24, "cv": 0],
+            "comm": musicuComm(),
         ]
         var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
         request.httpMethod = "POST"

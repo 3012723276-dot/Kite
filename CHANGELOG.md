@@ -20,6 +20,9 @@
 
 ### Fixed
 
+- Lyrics no longer overlap/flicker when switching tracks: each lyrics column is keyed by track so the old scroll layout is discarded, track-change state resets without animation, and mini-lyrics line identity includes the track.
+- QQ Music VIP tracks could not play despite membership: the vkey request sent comm uin 0 and no authst, so QQ treated it as anonymous; it now sends the real uin/g_tk and the musickey credential, and the QQ-first audio-source order keeps Kugou/Kuwo from pre-empting it.
+
 - QQ Music play reporting wrote to a musicu module/method that does not exist on the wire, so counts never moved; it now writes ReportPlayRecentlyInfo with listenCnt read back and incremented. QQ listening duration is a separate statistics gateway bound to the stream vkey and is not yet reported.
 - Soda Music playlist/liked sync tries the published account paths (non-pc me/playlist candidates, pc/me/collection/playlist, then pc/me → pc/user/playlist), logs each answer status_code and cookie names for diagnosis, and the web JS channel re-injects the current session instead of a stale cached one. Soda recent plays read the real non-pc me/recently-played table.
 - Settings audio-source switches for QQ Music and Soda Music no longer show a lock icon; they stay fixed on and cannot be tapped off.
@@ -40,6 +43,9 @@
 - 添加歌曲点进网易云、QQ音乐或汽水音乐的我喜欢/某个歌单后，可在歌单内按歌名或歌手搜索过滤；点歌曲行保源播放，右侧加号仍是添加到目标歌单。
 
 ### 修复
+
+- 切歌时歌词不再重叠闪烁：歌词列按歌曲换身份丢弃旧滚动布局，切歌状态无动画清零，迷你歌词行身份带歌曲。
+- QQ音乐有会员却放不了 VIP 歌：取链请求 comm 里 uin 写死 0 且没带 authst，QQ 按匿名处理；现带真实 uin/g_tk 与 musickey 凭证，音源 QQ 优先不被酷狗/酷我抢。
 
 - QQ音乐播放上报此前写的是线上不存在的 musicu module/method，次数一直不涨；现改走 ReportPlayRecentlyInfo，先回读 listenCnt 再 +1 写入。QQ听歌时长是另一条绑播放 vkey 的统计通道，尚未上报。
 - 汽水音乐歌单/我喜欢同步改试公开资料的账号路径（非 pc 的 me/playlist 候选、pc/me/collection/playlist，再 pc/me → pc/user/playlist），日志记录每条回包 status_code 与 cookie 名便于定位；网页 JS 通道每次重新注入当前登录态，不再用缓存的旧会话。汽水最近播放改读非 pc 的 me/recently-played 真表。

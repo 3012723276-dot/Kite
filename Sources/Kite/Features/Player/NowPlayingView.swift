@@ -1004,6 +1004,7 @@ struct NowPlayingView: View {
                         startPoint: .top, endPoint: .bottom
                     )
                 )
+                .id(player.currentTrack?.id)
                 .onChange(of: lyricsCursor.activeIndex) { index in
                     guard index != activeIndex else { return }
                     activeIndex = index
@@ -1019,7 +1020,13 @@ struct NowPlayingView: View {
                     adoptCursor(proxy: proxy)
                 }
                 .onChange(of: player.currentTrack?.id) { _ in
-                    activeIndex = nil
+                    // 切歌立即清状态，不让旧歌词的滚动/高亮动画串到新歌
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        activeIndex = nil
+                        isUserScrolling = false
+                    }
                 }
                 .lyricsScrollTracking(isUserScrolling: $isUserScrolling)
             }
@@ -1185,6 +1192,7 @@ private struct IOSImmersiveLyricsColumn: View {
                         .padding(.horizontal, 4)
                     }
                     .mask(edgeMask)
+                    .id(player.currentTrack?.id)
                     .accessibilityIdentifier("syncedLyricsScroll")
                     .onChange(of: lyricsCursor.activeIndex) { index in
                         guard index != activeIndex else { return }
@@ -1198,7 +1206,12 @@ private struct IOSImmersiveLyricsColumn: View {
                         adoptCursor(proxy: proxy)
                     }
                     .onChange(of: player.currentTrack?.id) { _ in
-                        activeIndex = nil
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            activeIndex = nil
+                            isUserScrolling = false
+                        }
                     }
                     .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
                         guard let activeIndex else { return }
@@ -1892,6 +1905,7 @@ private struct IOSMinimalLyricsColumn: View {
                         }
                         .coordinateSpace(name: "immersiveLyrics")
                         .mask(edgeMask)
+                        .id(player.currentTrack?.id)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: closeLyrics)
                         .accessibilityIdentifier("syncedLyricsScroll")
@@ -1929,10 +1943,16 @@ private struct IOSMinimalLyricsColumn: View {
                             }
                         }
                         .onChange(of: player.currentTrack?.id) { _ in
-                            activeIndex = nil
-                            selectedIndex = nil
-                            nearestIndex = nil
-                            suppressesAutoScroll = false
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) {
+                                activeIndex = nil
+                                selectedIndex = nil
+                                nearestIndex = nil
+                                lineCenters = [:]
+                                isDragging = false
+                                suppressesAutoScroll = false
+                            }
                             scrollSettleTask?.cancel()
                             scrollSettleTask = nil
                             selectionTimeoutTask?.cancel()
@@ -2535,7 +2555,7 @@ struct MiniLyricsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
-                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: current?.id)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: "\(player.currentTrack?.id ?? 0)-\(current?.id ?? -1)")
             } else {
                 Color.clear
             }
@@ -2550,7 +2570,7 @@ struct MiniLyricsView: View {
             .lineLimit(1)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 28)
-            .id(line?.id)
+            .id("\(player.currentTrack?.id ?? 0)-\(line?.id ?? -1)")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 }
