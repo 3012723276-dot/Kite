@@ -3,19 +3,52 @@ import SwiftUI
 import AppKit
 #endif
 
-/// 听歌报告 (stage 2): listening time, play count and most-played
-/// tracks/artists for the week / month / year / all time, from the local
-/// `ListeningStatsStore`, with a shareable summary card.
+/// 听歌报告: listening time, play count and most-played tracks/artists
+/// for the week / month / year / all time, with a shareable summary
+/// card. On iPhone/iPad (Beta9) the report aggregates NetEase, QQ
+/// Music and Soda Music: the headline card is the three-platform
+/// total, each platform row shows its own listening time and play
+/// count, and tapping a platform opens its most-played tracks.
+/// Synced account data is used when a platform provides it; otherwise
+/// the row falls back to Kite's local statistics and is labelled
+/// 本机统计. macOS keeps the original single-source report.
 struct ListeningReportView: View {
     @ObservedObject private var stats = ListeningStatsStore.shared
     @EnvironmentObject private var account: AccountStore
+    #if os(iOS)
+    @ObservedObject private var platformAccounts = PlatformAccountStore.shared
+    @State private var synced: [String: ListeningStatsStore.Report] = [:]
+    @State private var isSyncing = false
+    @State private var showLogin = false
+    #endif
 
     @State private var period: ListeningStatsStore.Period = .week
     @State private var shareImageURL: URL?
 
     private var report: ListeningStatsStore.Report {
+        #if os(iOS)
+        ListeningReportSync.total(platforms)
+        #else
         stats.report(period: period)
+        #endif
     }
+
+    #if os(iOS)
+    private var signedInPlatforms: Set<String> {
+        var result: Set<String> = []
+        if account.isLoggedIn { result.insert("netease") }
+        if platformAccounts.hasQQCookie { result.insert("qqmusic") }
+        if platformAccounts.hasQishuiCookie { result.insert("qishui") }
+        return result
+    }
+
+    private var platforms: [PlatformListening] {
+        ListeningReportSync.combine(
+            local: stats.platformReports(period: period),
+            synced: synced,
+            signedIn: signedInPlatforms)
+    }
+    #endif
 
     var body: some View {
         List {
@@ -30,71 +63,11 @@ struct ListeningReportView: View {
                 .listRowInsets(EdgeInsets())
             }
 
-            if report.playCount == 0 {
-                Section {
-                    EmptyStateView(icon: "chart.bar", title: "这段时间还没有听歌记录",
-                                   subtitle: "播放一些音乐，报告会从这里开始统计")
-                        .frame(minHeight: 220)
-                        .listRowBackground(Color.clear)
-                }
-            } else {
-                Section {
-                    ListeningReportShareCard(period: period, report: report)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-
-                if !report.topTracks.isEmpty {
-                    Section("常听歌曲") {
-                        ForEach(Array(report.topTracks.enumerated()), id: \.element.id) { index, track in
-                            HStack(spacing: 10) {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(index < 3 ? Theme.accent : .secondary)
-                                    .frame(width: 20)
-                                CachedAsyncImage(url: track.artworkURL?.resizedImageURL(80),
-                                                 animated: false)
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6,
-                                                                style: .continuous))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(track.name)
-                                        .font(.system(size: 14))
-                                        .lineLimit(1)
-                                    Text(track.artistNames)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Text("\(track.plays) 次")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                    }
-                }
-
-                if !report.topArtists.isEmpty {
-                    Section("常听歌手") {
-                        ForEach(Array(report.topArtists.enumerated()), id: \.element.id) { index, artist in
-                            HStack(spacing: 10) {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(index < 3 ? Theme.accent : .secondary)
-                                    .frame(width: 20)
-                                Text(artist.name)
-                                    .font(.system(size: 14))
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(artist.plays) 次 · \(Self.durationText(artist.seconds))")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                    }
-                }
-            }
+            #if os(iOS)
+            aggregatedSections
+            #else
+            legacySections
+            #endif
 
             Section {
                 PlayerClearanceSpacer()
@@ -105,7 +78,9 @@ struct ListeningReportView: View {
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if let shareImageURL {
+                if isSyncing {
+                    ProgressView()
+                } else if let shareImageURL {
                     ShareLink(item: shareImageURL) {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -113,14 +88,191 @@ struct ListeningReportView: View {
                 }
             }
         }
+        .sheet(isPresented: $showLogin) {
+            LoginCenterView()
+        }
         #endif
         .task(id: period) {
             stats.activate(scope: account.offlineScope)
-            shareImageURL = Self.renderShareCard(period: period, report: report)
+            #if os(iOS)
+            await syncPlatforms()
+            #endif
+            refreshShareCard()
         }
         .onChange(of: stats.events.count) { _ in
-            shareImageURL = Self.renderShareCard(period: period, report: report)
+            refreshShareCard()
         }
+        #if os(iOS)
+        .onChange(of: signedInPlatforms) { _ in
+            Task { await syncPlatforms() }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var aggregatedSections: some View {
+        if report.playCount == 0 && signedInPlatforms.isEmpty {
+            Section {
+                EmptyStateView(icon: "chart.bar", title: "这段时间还没有听歌记录",
+                               subtitle: "播放一些音乐，报告会从这里开始统计")
+                    .frame(minHeight: 220)
+                    .listRowBackground(Color.clear)
+            }
+        } else {
+            Section {
+                ListeningReportShareCard(period: period, report: report,
+                                         platforms: platforms)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+
+            Section {
+                ForEach(platforms) { platform in
+                    platformRow(platform)
+                }
+            } header: {
+                Text("各平台听歌时长")
+            } footer: {
+                Text("平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Kite 本机统计。")
+            }
+
+            if !report.topTracks.isEmpty {
+                Section("常听歌曲") {
+                    ForEach(Array(report.topTracks.enumerated()),
+                            id: \.element.id) { index, track in
+                        RankedTrackRow(index: index, track: track,
+                                       queue: report.topTracks)
+                    }
+                }
+            }
+
+            if !report.topArtists.isEmpty {
+                Section("常听歌手") {
+                    ForEach(Array(report.topArtists.enumerated()),
+                            id: \.element.id) { index, artist in
+                        RankedArtistRow(index: index, artist: artist)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func platformRow(_ platform: PlatformListening) -> some View {
+        if !platform.isSignedIn && platform.report.playCount == 0
+            && ["netease", "qqmusic", "qishui"].contains(platform.platform) {
+            Button {
+                showLogin = true
+            } label: {
+                platformRowLabel(platform, trailing: "未登录 · 去登录")
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                PlatformListeningDetailView(platform: platform,
+                                            period: period)
+            } label: {
+                platformRowLabel(
+                    platform,
+                    trailing: platform.source == .synced
+                        ? "平台同步" : "本机统计")
+            }
+        }
+    }
+
+    private func platformRowLabel(_ platform: PlatformListening,
+                                  trailing: LocalizedStringKey) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: Self.platformIcon(platform.platform))
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(platform.displayName)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(trailing)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(Self.durationText(platform.report.totalSeconds))
+                    .font(.system(size: 15, weight: .semibold)
+                        .monospacedDigit())
+                Text("\(platform.report.playCount) 次")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func platformIcon(_ platform: String) -> String {
+        switch platform {
+        case "netease": return "music.note"
+        case "qqmusic": return "q.circle.fill"
+        case "qishui": return "drop.fill"
+        case "plugin": return "puzzlepiece.extension.fill"
+        default: return "folder.fill"
+        }
+    }
+
+    private func syncPlatforms() async {
+        isSyncing = true
+        synced = await ListeningReportSync.fetchSynced(
+            period: period,
+            neteaseUID: account.isLoggedIn ? account.profile?.userId : nil,
+            qqSignedIn: platformAccounts.hasQQCookie,
+            qishuiSignedIn: platformAccounts.hasQishuiCookie)
+        isSyncing = false
+        refreshShareCard()
+    }
+    #endif
+
+    @ViewBuilder
+    private var legacySections: some View {
+        if report.playCount == 0 {
+            Section {
+                EmptyStateView(icon: "chart.bar", title: "这段时间还没有听歌记录",
+                               subtitle: "播放一些音乐，报告会从这里开始统计")
+                    .frame(minHeight: 220)
+                    .listRowBackground(Color.clear)
+            }
+        } else {
+            Section {
+                ListeningReportShareCard(period: period, report: report)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+
+            if !report.topTracks.isEmpty {
+                Section("常听歌曲") {
+                    ForEach(Array(report.topTracks.enumerated()),
+                            id: \.element.id) { index, track in
+                        RankedTrackRow(index: index, track: track,
+                                       queue: report.topTracks)
+                    }
+                }
+            }
+
+            if !report.topArtists.isEmpty {
+                Section("常听歌手") {
+                    ForEach(Array(report.topArtists.enumerated()),
+                            id: \.element.id) { index, artist in
+                        RankedArtistRow(index: index, artist: artist)
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshShareCard() {
+        #if os(iOS)
+        shareImageURL = Self.renderShareCard(period: period, report: report,
+                                            platforms: platforms)
+        #else
+        shareImageURL = Self.renderShareCard(period: period, report: report)
+        #endif
     }
 
     static func durationText(_ seconds: Int) -> String {
@@ -138,11 +290,15 @@ struct ListeningReportView: View {
     /// Renders the share card to a PNG in the temporary directory so it
     /// can go through the system share sheet as a file.
     @MainActor
-    private static func renderShareCard(period: ListeningStatsStore.Period,
-                                        report: ListeningStatsStore.Report) -> URL? {
+    private static func renderShareCard(
+        period: ListeningStatsStore.Period,
+        report: ListeningStatsStore.Report,
+        platforms: [PlatformListening] = []
+    ) -> URL? {
         guard report.playCount > 0 else { return nil }
         let renderer = ImageRenderer(
-            content: ListeningReportShareCard(period: period, report: report)
+            content: ListeningReportShareCard(period: period, report: report,
+                                              platforms: platforms)
                 .frame(width: 360)
         )
         renderer.scale = 3
@@ -166,35 +322,201 @@ struct ListeningReportView: View {
     }
 }
 
+/// One ranked track row; tapping replays it within its ranked queue
+/// when the stored metadata can rebuild the track.
+struct RankedTrackRow: View {
+    let index: Int
+    let track: ListeningStatsStore.RankedTrack
+    let queue: [ListeningStatsStore.RankedTrack]
+
+    var body: some View {
+        Button {
+            play()
+        } label: {
+            HStack(spacing: 10) {
+                Text("\(index + 1)")
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(index < 3 ? Theme.accent : .secondary)
+                    .frame(width: 20)
+                CachedAsyncImage(url: track.artworkURL?.resizedImageURL(80),
+                                 animated: false)
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.name)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(track.artistNames)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("\(track.plays) 次")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(track.track == nil)
+    }
+
+    private func play() {
+        guard let start = track.track else { return }
+        let tracks = queue.compactMap(\.track)
+        PlayerService.shared.play(tracks: tracks, source: .none,
+                                  startAt: start,
+                                  preserveTrackSources: true)
+    }
+}
+
+struct RankedArtistRow: View {
+    let index: Int
+    let artist: ListeningStatsStore.RankedArtist
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("\(index + 1)")
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(index < 3 ? Theme.accent : .secondary)
+                .frame(width: 20)
+            Text(artist.name)
+                .font(.system(size: 14))
+                .lineLimit(1)
+            Spacer()
+            Text("\(artist.plays) 次 · \(ListeningReportView.durationText(artist.seconds))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+#if os(iOS)
+/// One platform's slice of the report: its listening time, play
+/// count, most-played tracks (tap to play) and artists.
+struct PlatformListeningDetailView: View {
+    let platform: PlatformListening
+    let period: ListeningStatsStore.Period
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: ListeningReportView
+                            .platformIcon(platform.platform))
+                        Text("\(platform.displayName) · \(period.displayName)")
+                            .font(.headline)
+                        Spacer()
+                        Text(platform.source == .synced
+                             ? "平台同步" : "本机统计")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(ListeningReportView.durationText(
+                        platform.report.totalSeconds))
+                        .font(.system(size: 30, weight: .bold)
+                            .monospacedDigit())
+                    Text("\(platform.report.playCount) 次播放 · \(platform.report.distinctTracks) 首歌曲")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if platform.source == .synced {
+                        Text("时长按播放次数 × 歌曲长度估算")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if platform.report.topTracks.isEmpty {
+                Section {
+                    EmptyStateView(
+                        icon: "chart.bar",
+                        title: "这段时间还没有听歌记录",
+                        subtitle: platform.isSignedIn
+                            ? "在这个平台播放一些音乐，报告会从这里开始统计"
+                            : "登录后可同步这个平台的听歌数据")
+                        .frame(minHeight: 180)
+                        .listRowBackground(Color.clear)
+                }
+            } else {
+                Section("常听歌曲") {
+                    ForEach(Array(platform.report.topTracks.enumerated()),
+                            id: \.element.id) { index, track in
+                        RankedTrackRow(index: index, track: track,
+                                       queue: platform.report.topTracks)
+                    }
+                }
+            }
+
+            if !platform.report.topArtists.isEmpty {
+                Section("常听歌手") {
+                    ForEach(Array(platform.report.topArtists.enumerated()),
+                            id: \.element.id) { index, artist in
+                        RankedArtistRow(index: index, artist: artist)
+                    }
+                }
+            }
+
+            Section {
+                PlayerClearanceSpacer()
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .navigationTitle(platform.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif
+
 /// The summary card shown at the top of the report and rendered for
-/// sharing. Uses only Kite theme tokens.
+/// sharing. Uses only Kite theme tokens; foreground is `Theme.onAccent`
+/// so it stays readable on the monochrome Beta9 accent in both modes.
 struct ListeningReportShareCard: View {
     let period: ListeningStatsStore.Period
     let report: ListeningStatsStore.Report
+    var platforms: [PlatformListening] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "chart.bar.fill")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                 Text("听歌报告 · \(period.displayName)")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                 Spacer()
                 Text("Kite")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Theme.onAccent.opacity(0.85))
             }
 
             Text(ListeningReportView.durationText(report.totalSeconds))
                 .font(.system(size: 34, weight: .bold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
 
             HStack(spacing: 24) {
-                stat(value: "\(report.playCount)", label: "播放次数")
-                stat(value: "\(report.distinctTracks)", label: "听过的歌曲")
+                stat(value: "\(report.playCount)", label: String(localized: "播放次数"))
+                stat(value: "\(report.distinctTracks)", label: String(localized: "听过的歌曲"))
                 if let top = report.topArtists.first {
-                    stat(value: top.name, label: "最常听的歌手")
+                    stat(value: top.name, label: String(localized: "最常听的歌手"))
+                }
+            }
+
+            let playedPlatforms = platforms.filter {
+                $0.report.playCount > 0
+            }
+            if playedPlatforms.count > 1 {
+                HStack(spacing: 16) {
+                    ForEach(playedPlatforms) { platform in
+                        stat(
+                            value: ListeningReportView.durationText(
+                                platform.report.totalSeconds),
+                            label: platform.displayName)
+                    }
                 }
             }
 
@@ -207,10 +529,10 @@ struct ListeningReportShareCard: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("最常听")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(Theme.onAccent.opacity(0.75))
                         Text("\(top.name) · \(top.artistNames)")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -226,15 +548,15 @@ struct ListeningReportShareCard: View {
                                          style: .continuous))
     }
 
-    private func stat(value: String, label: LocalizedStringKey) -> some View {
+    private func stat(value: String, label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .lineLimit(1)
             Text(label)
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(Theme.onAccent.opacity(0.75))
         }
     }
 }

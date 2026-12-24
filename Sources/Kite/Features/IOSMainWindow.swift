@@ -709,14 +709,19 @@ struct IOSLibraryView: View {
 
             Section {
                 NavigationLink(value: Destination.library) {
-                    Label("资料库", systemImage: "square.stack.3d.up.fill")
+                    Label {
+                        Text("资料库")
+                    } icon: {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .foregroundStyle(.primary)
+                    }
                 }
                 NavigationLink(value: Destination.downloaded) {
                     Label {
                         Text("已下载")
                     } icon: {
                         Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -727,6 +732,7 @@ struct IOSLibraryView: View {
                         NavigationLink(value: Destination.playlist(liked.id)) {
                             Label {
                                 Text("我喜欢的音乐")
+                                    .foregroundStyle(Theme.favoriteRed)
                             } icon: {
                                 Image(systemName: "heart.fill")
                                     .foregroundStyle(Theme.favoriteRed)
@@ -738,7 +744,7 @@ struct IOSLibraryView: View {
                             Text("我的歌单")
                         } icon: {
                             WovenKnotIcon(size: 20)
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(.primary)
                         }
                     }
                     NavigationLink(value: Destination.daily) {

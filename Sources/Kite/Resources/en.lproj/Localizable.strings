@@ -857,3 +857,12 @@
 "最新" = "Latest";
 "排序" = "Sort";
 "评论来自网易云音乐、QQ音乐与汽水音乐" = "Comments come from NetEase, QQ Music and Soda Music";
+"各平台听歌时长" = "Listening time by platform";
+"平台同步" = "Synced from platform";
+"本机统计" = "On-device stats";
+"未登录 · 去登录" = "Not signed in · Sign in";
+"平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Kite 本机统计。" = "Synced listening time is estimated as plays × track length; platforms that cannot sync show Kite's on-device stats.";
+"时长按播放次数 × 歌曲长度估算" = "Listening time estimated as plays × track length";
+"%lld 次播放 · %lld 首歌曲" = "%lld plays · %lld songs";
+"在这个平台播放一些音乐，报告会从这里开始统计" = "Play some music on this platform and the report will start counting here";
+"登录后可同步这个平台的听歌数据" = "Sign in to sync listening data from this platform";

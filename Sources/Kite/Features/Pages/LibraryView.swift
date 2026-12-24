@@ -49,6 +49,18 @@ struct LibraryView: View {
         }
     }
 
+
+    /// Row-icon color: monochrome black/white following the color
+    /// scheme on iPhone/iPad (Beta9), NetEase red on Mac. The
+    /// 我喜欢的音乐 heart + title are the one red exception.
+    private var rowIconColor: Color {
+        #if os(iOS)
+        .primary
+        #else
+        Theme.accent
+        #endif
+    }
+
     private var list: some View {
         List {
             if account.hasAuthCookie {
@@ -56,6 +68,7 @@ struct LibraryView: View {
                     NavigationLink(value: Destination.likedSongs) {
                         Label {
                             Text("我喜欢的音乐")
+                                .foregroundStyle(Theme.favoriteRed)
                         } icon: {
                             Image(systemName: "heart.fill")
                                 .foregroundStyle(Theme.favoriteRed)
@@ -67,21 +80,41 @@ struct LibraryView: View {
                             Text("我的歌单")
                         } icon: {
                             WovenKnotIcon(size: 20)
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(rowIconColor)
                         }
                     }
                     #endif
                     NavigationLink(value: Destination.daily) {
-                        Label("每日推荐", systemImage: "calendar")
+                        Label {
+                            Text("每日推荐")
+                        } icon: {
+                            Image(systemName: "calendar")
+                                .foregroundStyle(rowIconColor)
+                        }
                     }
                     NavigationLink(value: Destination.recents) {
-                        Label("最近播放", systemImage: "clock.fill")
+                        Label {
+                            Text("最近播放")
+                        } icon: {
+                            Image(systemName: "clock.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                     }
                     NavigationLink(value: Destination.collections) {
-                        Label("我的收藏", systemImage: "star.fill")
+                        Label {
+                            Text("我的收藏")
+                        } icon: {
+                            Image(systemName: "star.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                     }
                     NavigationLink(value: Destination.cloud) {
-                        Label("音乐云盘", systemImage: "icloud.fill")
+                        Label {
+                            Text("音乐云盘")
+                        } icon: {
+                            Image(systemName: "icloud.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                     }
                 }
 
@@ -108,7 +141,7 @@ struct LibraryView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.badge.plus")
                                 .font(.system(size: 32))
-                                .foregroundStyle(Theme.updateBlue)
+                                .foregroundStyle(rowIconColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("登录音乐账号")
                                     .font(.headline)
@@ -126,13 +159,28 @@ struct LibraryView: View {
             #if os(iOS)
             Section {
                 NavigationLink(value: Destination.listeningReport) {
-                    Label("听歌报告", systemImage: "chart.bar.fill")
+                    Label {
+                            Text("听歌报告")
+                        } icon: {
+                            Image(systemName: "chart.bar.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
                 NavigationLink(value: Destination.localMusic) {
-                    Label("本地音乐", systemImage: "folder.fill")
+                    Label {
+                            Text("本地音乐")
+                        } icon: {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
                 NavigationLink(value: Destination.crossPlatformFavorites) {
-                    Label("跨平台收藏", systemImage: "heart.circle.fill")
+                    Label {
+                            Text("跨平台收藏")
+                        } icon: {
+                            Image(systemName: "heart.circle.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
                 // Logged-out users still reach their device-only
                 // playlists here; logged-in users get the「我的歌单」
@@ -143,22 +191,37 @@ struct LibraryView: View {
                             Text("我的歌单")
                         } icon: {
                             WovenKnotIcon(size: 20)
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(rowIconColor)
                         }
                     }
                 }
                 NavigationLink(value: Destination.platformAccounts) {
-                    Label("平台账号", systemImage: "person.2.fill")
+                    Label {
+                            Text("平台账号")
+                        } icon: {
+                            Image(systemName: "person.2.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
             }
             #endif
 
             Section {
                 NavigationLink(value: Destination.downloaded) {
-                    Label("已下载", systemImage: "arrow.down.circle.fill")
+                    Label {
+                            Text("已下载")
+                        } icon: {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
                 NavigationLink(value: Destination.downloadTasks) {
-                    Label("下载任务", systemImage: "arrow.down.to.line")
+                    Label {
+                            Text("下载任务")
+                        } icon: {
+                            Image(systemName: "arrow.down.to.line")
+                                .foregroundStyle(rowIconColor)
+                        }
                 }
             }
 

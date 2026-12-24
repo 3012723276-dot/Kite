@@ -19,6 +19,7 @@
 - Monochrome accent on iPhone/iPad: blue accents become black in light mode and white in dark mode everywhere (player menu icons, tab selection, chips, filled buttons with inverted labels, the woven-knot My Playlists icon), while liked/favorite hearts stay red.
 - Aggregated song comments: the same song is matched on NetEase, QQ Music and Soda Music and their comments merge into one list, each row tagged with its source platform at the bottom-right. A Hot / Latest switch at the top sorts by likes (default) or by time; pagination merges the next page from every platform, and a platform with no match or a failed request simply contributes nothing.
 - Faster track changes: playback-source matching now searches all earlier sources concurrently under a 3-second budget and caches results (30 min hits / 5 min misses) instead of one serial search per source; the next song's match and stream URL are prefetched while the current song plays, so a sequential next skips the search and URL round trips; rapid skips cancel the superseded track's requests; gray-track unblock sources and QQ's quality ladder are asked concurrently in priority order; the spectrum probe no longer delays audible playback by up to 2 seconds, and QQ/Soda requests time out sooner.
+- Three-platform listening report: the report now aggregates NetEase, QQ Music and Soda Music — the headline card is the combined total, each platform row shows its own listening time and play count, and tapping a platform opens its most-played tracks (with counts, tap to play) and artists. Signed-in platforms sync their account listening data when available (NetEase play ranking; QQ/Soda recent plays with counts), with duration estimated as plays × track length and labelled as such; platforms that cannot sync fall back to Kite's on-device statistics, now recorded per platform, and are labelled accordingly. Signed-out platforms offer sign-in from the report. The share card includes the per-platform breakdown. In My and Library, the Liked Songs heart and title are red while every other row icon (Library, Downloaded, My Playlists knot, Daily, Recents, Collections, Cloud, Listening Report, Local Music, Cross-Platform Favorites) is monochrome black/white following the color scheme.
 
 ---
 
@@ -31,6 +32,7 @@
 
 - iPhone/iPad 强调色改黑白动态：蓝色元素在浅色模式变黑、深色模式变白（播放页菜单图标、底部选中态、标签、填充按钮及反色文字、「我的歌单」编织结图标），收藏爱心保持红色。
 - 歌曲评论三平台聚合：同一首歌在网易云、QQ音乐、汽水音乐逐个匹配，三家评论合并为一个列表，每条右下角小字标注来源平台；顶部新增「热门 / 最新」切换，默认按点赞数排序，最新按时间倒序；加载更多会合并各平台下一页，某平台没匹配到或请求失败不影响其他平台。
+- 听歌报告三平台聚合：报告直接同步聚合网易云、QQ音乐、汽水音乐，顶部卡片为三平台合计，下面分别显示每个平台听了多久、播放多少次，点进平台可查看该平台常听歌曲（带次数、可点播）与常听歌手。已登录平台优先同步账号听歌数据（网易云听歌排行；QQ/汽水带次数的最近播放），时长按播放次数 × 歌曲长度估算并标注；同步不到的平台显示 Kite 本机统计（现已按平台拆分记录）并标注来源，未登录平台可从报告里去登录。分享卡同步带上各平台时长。「我的」页与资料库页里「我喜欢的音乐」爱心和文字都为红色，其他行前图标（资料库、已下载、我的歌单编织结、每日推荐、最近播放、我的收藏、音乐云盘、听歌报告、本地音乐、跨平台收藏）全部黑白随深浅模式变换。
 
 ## iOS 0.1.7-Beta8 - 2026-12-24
 

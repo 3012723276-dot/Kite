@@ -20,10 +20,21 @@ final class ListeningStatsStore: ObservableObject {
         let artworkURL: String?
         /// Seconds actually listened (progress at skip, duration at end).
         let seconds: Int
+        /// Beta9: which platform served the play — `netease`, `qqmusic`,
+        /// `qishui`, `plugin` or `local`. Optional so pre-Beta9 JSON
+        /// still decodes; `platformKey` infers those from the track id.
+        let platform: String?
+        /// Platform track reference, kept so report rows can replay
+        /// QQ/汽水/plugin tracks. Nil for NetEase and local files.
+        let platformRef: PlatformTrackRef?
+        let localFileName: String?
+        let durationMS: Int?
 
         init(id: UUID = UUID(), date: Date = Date(), trackID: Int,
              trackName: String, artistNames: String, albumName: String,
-             artworkURL: String?, seconds: Int) {
+             artworkURL: String?, seconds: Int,
+             platform: String? = nil, platformRef: PlatformTrackRef? = nil,
+             localFileName: String? = nil, durationMS: Int? = nil) {
             self.id = id
             self.date = date
             self.trackID = trackID
@@ -32,6 +43,37 @@ final class ListeningStatsStore: ObservableObject {
             self.albumName = albumName
             self.artworkURL = artworkURL
             self.seconds = seconds
+            self.platform = platform
+            self.platformRef = platformRef
+            self.localFileName = localFileName
+            self.durationMS = durationMS
+        }
+
+        /// Canonical platform bucket. Legacy events (no platform field)
+        /// infer from the id space: positive = NetEase, the local-file
+        /// range = local, below `-2^62` = some platform whose identity
+        /// was not recorded, bucketed as `plugin` (other).
+        var platformKey: String {
+            if let platform { return platform }
+            if trackID > 0 { return "netease" }
+            if trackID >= -(1 << 62) { return "local" }
+            return "plugin"
+        }
+
+        /// The track rebuilt for tap-to-play in the report, when the
+        /// stored metadata is enough to replay it.
+        var restoredTrack: Track? {
+            if let platformRef { return Track(platformRef: platformRef) }
+            if let localFileName {
+                return Track(localFileName: localFileName, name: trackName,
+                             artist: artistNames, album: albumName,
+                             durationMS: durationMS ?? 0)
+            }
+            guard trackID > 0 else { return nil }
+            return Track(restoredID: trackID, name: trackName,
+                         artistNames: artistNames, albumName: albumName,
+                         artworkURL: artworkURL,
+                         durationMS: durationMS ?? 0)
         }
     }
 
@@ -71,8 +113,26 @@ final class ListeningStatsStore: ObservableObject {
         let artworkURL: String?
         let plays: Int
         let seconds: Int
+        /// Platform bucket (`netease` / `qqmusic` / `qishui` / …).
+        var platform: String = "netease"
+        /// Rebuilt track for tap-to-play, when replayable.
+        var track: Track? = nil
         var id: Int { trackID }
     }
+
+    /// One platform's slice of the report (Beta9 three-platform
+    /// aggregation): the same `Report` shape, filtered to one bucket.
+    struct PlatformReport: Identifiable, Equatable {
+        let platform: String
+        let report: Report
+        var id: String { platform }
+    }
+
+    /// Display order for platform buckets: the three music platforms
+    /// first, then plugin/other and local files.
+    nonisolated static let platformOrder = [
+        "netease", "qqmusic", "qishui", "plugin", "local",
+    ]
 
     struct RankedArtist: Identifiable, Equatable {
         let name: String
@@ -133,7 +193,11 @@ final class ListeningStatsStore: ObservableObject {
             artistNames: track.artistNames,
             albumName: track.album.name,
             artworkURL: track.album.picUrl,
-            seconds: seconds
+            seconds: seconds,
+            platform: Self.platformKey(for: track),
+            platformRef: track.platformRef,
+            localFileName: track.localFileName,
+            durationMS: track.durationMS
         ))
         events = Self.trimmed(events, capacity: capacity)
         persist()
@@ -143,6 +207,24 @@ final class ListeningStatsStore: ObservableObject {
                 calendar: Calendar = .current, limit: Int = 10) -> Report {
         Self.aggregate(events: events, period: period, now: now,
                        calendar: calendar, limit: limit)
+    }
+
+    func platformReports(period: Period, now: Date = Date(),
+                         calendar: Calendar = .current,
+                         limit: Int = 50) -> [PlatformReport] {
+        Self.aggregateByPlatform(events: events, period: period, now: now,
+                                 calendar: calendar, limit: limit)
+    }
+
+    /// Platform bucket for a track about to be recorded.
+    nonisolated static func platformKey(for track: Track) -> String {
+        if track.isLocal { return "local" }
+        guard let ref = track.platformRef else { return "netease" }
+        switch ref.platformID {
+        case "qqmusic": return "qqmusic"
+        case "qishui": return "qishui"
+        default: return "plugin"
+        }
     }
 
     // MARK: - Pure aggregation (unit-tested)
@@ -184,7 +266,9 @@ final class ListeningStatsStore: ObservableObject {
                             artistNames: event.artistNames,
                             artworkURL: event.artworkURL,
                             plays: trackPlays[event.trackID] ?? 0,
-                            seconds: trackSeconds[event.trackID] ?? 0)
+                            seconds: trackSeconds[event.trackID] ?? 0,
+                            platform: event.platformKey,
+                            track: event.restoredTrack)
             }
             .sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
             .prefix(max(0, limit))
@@ -203,6 +287,26 @@ final class ListeningStatsStore: ObservableObject {
             topTracks: Array(topTracks),
             topArtists: Array(topArtists)
         )
+    }
+
+    /// Per-platform reports in canonical order. Buckets with no plays
+    /// in the period are omitted; the caller decides how to present
+    /// signed-out / empty platforms.
+    nonisolated static func aggregateByPlatform(
+        events: [Event], period: Period, now: Date = Date(),
+        calendar: Calendar = .current, limit: Int = 50
+    ) -> [PlatformReport] {
+        let grouped = Dictionary(grouping: events, by: \.platformKey)
+        return platformOrder.compactMap { platform in
+            guard let bucket = grouped[platform], !bucket.isEmpty else {
+                return nil
+            }
+            let report = aggregate(events: bucket, period: period,
+                                   now: now, calendar: calendar,
+                                   limit: limit)
+            guard report.playCount > 0 else { return nil }
+            return PlatformReport(platform: platform, report: report)
+        }
     }
 
     nonisolated static func trimmed(_ events: [Event], capacity: Int) -> [Event] {

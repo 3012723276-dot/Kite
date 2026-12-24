@@ -301,6 +301,62 @@ enum SodaMusicClient {
     /// demand request signing (a_bogus/BDMS) we cannot produce, so
     /// every failure is swallowed silently — one start + one finish
     /// per play session (player scrobble flags), no retries, never
+    /// Best-effort pull of the signed-in account's recent plays with
+    /// play counts, for the aggregated listening report. Luna has no
+    /// documented endpoint and may demand signing; candidate paths
+    /// are tried in order and anything unusable throws, so the
+    /// report falls back to local stats instead of fake numbers.
+    static func recentPlayCounts() async throws
+        -> [(ref: PlatformTrackRef, plays: Int)] {
+        guard PlatformAccountStore.storedQishuiCookie != nil else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        for path in ["me/recently-played", "pc/me/recently-played",
+                     "me/recent-play", "pc/recently-played/list"] {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "cursor", value: ""),
+                .init(name: "count", value: "100"),
+            ]
+            guard let url = components.url,
+                  let data = try? await fetch(url) else { continue }
+            let rows = parseRecentPlayCounts(data)
+            if !rows.isEmpty { return rows }
+        }
+        await logFailure("汽水听歌同步不可用：接口未返回带次数的最近播放")
+        throw ClientError.playlistSyncUnavailable
+    }
+
+    /// Tolerant recent-play parser: track-shaped dicts carrying an
+    /// explicit play-count field. Tracks without a count are
+    /// skipped — a bare recent list is not play counts.
+    static func parseRecentPlayCounts(
+        _ data: Data
+    ) -> [(ref: PlatformTrackRef, plays: Int)] {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+        var rows: [(ref: PlatformTrackRef, plays: Int)] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let ref = trackRef(from: dict),
+                   let plays = intValue(dict, ["play_count", "playCount",
+                                               "listen_count",
+                                               "listenCount", "count"]),
+                   plays > 0, seen.insert(ref.trackID).inserted {
+                    rows.append((ref, plays))
+                    return
+                }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value) }
+            }
+        }
+        walk(root)
+        return rows.sorted { $0.plays > $1.plays }
+    }
+
     /// an error in the UI. Signed out is a no-op.
     static func reportPlayStart(ref: PlatformTrackRef) async {
         guard PlatformAccountStore.storedQishuiCookie != nil,

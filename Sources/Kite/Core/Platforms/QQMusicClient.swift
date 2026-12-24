@@ -344,6 +344,68 @@ enum QQMusicClient {
                 signature: nil)
     }
 
+    /// Best-effort pull of the signed-in account's recent plays with
+    /// play counts, for the aggregated listening report. QQ has no
+    /// documented endpoint; this tries the musicu recent-play module
+    /// the web player reports into, with a tolerant parser. Throws
+    /// when signed out or when the payload carries no usable
+    /// song+count rows — the report then falls back to local stats
+    /// and says so, never fabricating counts.
+    static func recentPlayCounts() async throws
+        -> [(ref: PlatformTrackRef, plays: Int)] {
+        guard let uin = PlatformAccountStore.storedQQUin else {
+            throw ClientError.badResponse
+        }
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "req_1": [
+                "module": "music.recentplay.RecentPlay",
+                "method": "GetRecentPlay",
+                "param": ["uin": Int(uin) ?? 0, "type": 1,
+                          "page": 1, "pageSize": 100],
+            ],
+            "comm": ["uin": Int(uin) ?? 0, "format": "json",
+                     "ct": 24, "cv": 0],
+        ])
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        let data = try await fetch(request)
+        let rows = parseRecentPlayCounts(data)
+        guard !rows.isEmpty else { throw ClientError.badResponse }
+        return rows
+    }
+
+    /// Tolerant recent-play parser: any song-shaped dict carrying an
+    /// explicit play-count field, anywhere in the payload. Songs
+    /// without a count are skipped — a bare recent list must not be
+    /// presented as play counts.
+    static func parseRecentPlayCounts(
+        _ data: Data
+    ) -> [(ref: PlatformTrackRef, plays: Int)] {
+        guard let root = try? jsonObject(data) else { return [] }
+        var rows: [(ref: PlatformTrackRef, plays: Int)] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let ref = trackRef(from: dict),
+                   let plays = int(dict, ["playCount", "play_count",
+                                          "listenCount", "listen_count",
+                                          "count"]),
+                   plays > 0, seen.insert(ref.trackID).inserted {
+                    rows.append((ref, plays))
+                    return
+                }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value) }
+            }
+        }
+        walk(root)
+        return rows.sorted { $0.plays > $1.plays }
+    }
+
     // MARK: - Play reporting
 
     /// Best-effort play report so listening in Kite counts on the
