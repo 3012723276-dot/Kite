@@ -885,6 +885,10 @@ struct AddSongsToLocalPlaylistSheet: View {
     @State private var sourceTitle: LocalizedStringKey?
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// Beta14: QQ音乐/汽水音乐 playlists for 已有歌单, loaded on
+    /// appear; empty when signed out or sync fails.
+    @State private var qqPlaylists: [PlatformPlaylistRef] = []
+    @State private var sodaPlaylists: [PlatformPlaylistRef] = []
 
     private var existingKeys: Set<String> {
         Set(store.playlist(id: playlistID)?.entries.map(\.identityKey) ?? [])
@@ -906,9 +910,12 @@ struct AddSongsToLocalPlaylistSheet: View {
                         }
                     }
                     Section("已有歌单") {
+                        // The target playlist itself is never offered
+                        // as a source (Beta14 request).
                         ForEach(store.playlists.filter { $0.id != playlistID }) { playlist in
                             sourceRow(LocalizedStringKey(playlist.name),
-                                      icon: "music.note.list") {
+                                      icon: "music.note.list",
+                                      badge: "本地歌单") {
                                 show(playlist.entries.map(\.track),
                                      title: LocalizedStringKey(playlist.name))
                             }
@@ -916,8 +923,16 @@ struct AddSongsToLocalPlaylistSheet: View {
                         ForEach(account.createdPlaylists
                                 + account.subscribedPlaylists) { playlist in
                             sourceRow(LocalizedStringKey(playlist.name),
-                                      icon: "music.note.list") {
+                                      icon: "music.note.list",
+                                      badge: "网易云") {
                                 await loadNeteasePlaylist(playlist)
+                            }
+                        }
+                        ForEach(qqPlaylists + sodaPlaylists) { ref in
+                            sourceRow(LocalizedStringKey(ref.title),
+                                      icon: "music.note.list",
+                                      platformID: ref.platformID) {
+                                await loadPlatformPlaylist(ref)
                             }
                         }
                     }
@@ -952,10 +967,13 @@ struct AddSongsToLocalPlaylistSheet: View {
                 }
             }
             .task(id: query) { await search() }
+            .task { await loadPlatformPlaylists() }
         }
     }
 
     private func sourceRow(_ title: LocalizedStringKey, icon: String,
+                           badge: LocalizedStringKey? = nil,
+                           platformID: String? = nil,
                            action: @escaping () async -> Void) -> some View {
         Button {
             Task { await action() }
@@ -965,6 +983,17 @@ struct AddSongsToLocalPlaylistSheet: View {
                     .foregroundStyle(Theme.accent)
                     .frame(width: 28)
                 Text(title).foregroundStyle(.primary).lineLimit(1)
+                if let platformID {
+                    PlatformBadge(platformID: platformID)
+                } else if let badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.updateBlue.opacity(0.12),
+                                    in: Capsule())
+                        .foregroundStyle(Theme.updateBlue)
+                }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -1066,6 +1095,43 @@ struct AddSongsToLocalPlaylistSheet: View {
         await content.load(summary: playlist)
         show(content.tracks,
              title: title ?? LocalizedStringKey(playlist.name))
+    }
+
+    /// QQ created + subscribed and Soda account playlists for
+    /// 已有歌单; failures just leave those rows out.
+    private func loadPlatformPlaylists() async {
+        async let qq: [PlatformPlaylistRef] = {
+            guard PlatformAccountStore.storedQQUin != nil,
+                  let playlists = try? await QQMusicClient.userPlaylists()
+            else { return [] }
+            var seen = Set<String>()
+            return (playlists.created + playlists.subscribed)
+                .filter { seen.insert($0.id).inserted }
+        }()
+        async let soda: [PlatformPlaylistRef] = {
+            guard PlatformAccountStore.storedQishuiCookie != nil,
+                  let playlists = try? await SodaMusicClient.userPlaylists()
+            else { return [] }
+            return playlists
+        }()
+        qqPlaylists = await qq
+        sodaPlaylists = await soda
+    }
+
+    private func loadPlatformPlaylist(_ ref: PlatformPlaylistRef) async {
+        beginLoading()
+        defer { isLoading = false }
+        do {
+            let result = try await AggregatePlatformService
+                .playlistDetail(ref: ref)
+            show(result.tracks.map { Track(platformRef: $0) },
+                 title: LocalizedStringKey(ref.title))
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+            tracks = []
+        }
     }
 
     private func loadPlatformLiked(qq: Bool) async {
