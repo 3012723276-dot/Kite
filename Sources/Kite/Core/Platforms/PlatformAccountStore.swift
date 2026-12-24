@@ -152,7 +152,7 @@ final class PlatformAccountStore: ObservableObject {
     nonisolated static func qishuiCookieHeader(
         from cookies: [(name: String, value: String, domain: String)]
     ) -> String {
-        let domains = ["douyin.com", "iesdouyin.com", "snssdk.com"]
+        let domains = ["douyin.com", "iesdouyin.com", "snssdk.com", "qishui.com"]
         var fields: [String: String] = [:]
         for cookie in cookies.sorted(by: { $0.domain.count < $1.domain.count })
         where !cookie.value.isEmpty

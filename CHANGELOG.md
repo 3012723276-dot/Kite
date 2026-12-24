@@ -7,11 +7,41 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta11 - 2026-12-24
+
+### Added
+
+- Soda playlist share-link import: paste a Soda Music playlist share link in My Playlists (Soda section) to import it into a local playlist without signing in. Soda playback resolution and playlist sync also retry through a hidden web-view JS channel (same-origin on api.qishui.com with the saved login cookies) when the native request answers empty; the official Soda page loads no signing component and the API grants no CORS to it, so if the empty body is pure signature gating this channel degrades to the native request and an explicit error instead of fake data.
+
+### Fixed
+
+- QQ Music QR sign-in no longer stalls at check_sig after a successful scan: the check_sig request now stops at its 302 and reads uin/p_skey off that first response instead of following into the landing page that can overwrite them, Set-Cookie headers are parsed manually (URLSession comma-joins them and the system parser drops expiring cookies such as p_skey), ptlogin requests carry the xlogin referer, and uin falls back to p_uin/pt2gguin or the check_sig URL. Failures now name the exact stage (check_sig: no p_skey / no uin / HTTP status / network).
+- Soda Music search works again and returns playlists too: search/track answers with an empty body without request signing, so search now uses the unsigned search/all and search/playlist endpoints (verified live), and playlist results are parsed from the result groups. Soda playlist sync uses the real pc/me + pc/user/playlist endpoints instead of guessed paths that all 404. Soda sign-in now opens the official passport page with Luna's aid and api.qishui.com as service — the Soda desktop login QR, scanned with the Soda Music app on a second device (not Douyin) — and qishui.com cookies are kept with the saved session.
+
+### Improved
+
+- The QQ QR sign-in Retry label is monochrome black/white following the color scheme instead of blue.
+
+---
+
+### 新增
+
+- 汽水歌单分享链接导入：在「我的歌单」汽水区粘贴汽水音乐歌单分享链接，不用登录即可导入到本地歌单。汽水播放取链与歌单同步在原生请求返回空响应时，还会通过隐藏网页 JS 通道重试（api.qishui.com 同源页面+已存登录 cookie）；官方汽水页不加载签名组件、接口也不给它 CORS 放行，若空响应纯属签名拦截，该通道会降级回原生请求并明确报错，不造假数据。
+
+### 修复
+
+- QQ音乐扫码成功后不再卡在 check_sig：check_sig 请求停在它的 302 上、直接从第一跳响应读取 uin/p_skey，不再跟进可能覆盖这些 cookie 的落地页；Set-Cookie 改为手动解析（URLSession 会把多个 Set-Cookie 逗号拼接，系统解析器会丢掉带过期时间的 p_skey 等 cookie）；ptlogin 请求改带 xlogin 来源页；uin 可从 p_uin/pt2gguin 或 check_sig 链接兜底。失败会标明具体阶段（check_sig 无 p_skey / 无 uin / HTTP 状态 / 网络）。
+- 汽水音乐搜索恢复并能搜到歌单：search/track 无签名时返回空响应，搜索改走无需签名的 search/all 与 search/playlist 接口（已实测），歌单结果从结果分组中解析。汽水歌单同步改用真实的 pc/me + pc/user/playlist 接口，不再猜测全部 404 的路径。汽水登录改打开带 Luna aid 与 api.qishui.com 回调的官方 passport 页——即汽水桌面端登录二维码，用另一台设备的汽水音乐 App 扫码（不是抖音扫）；保存登录态时一并保留 qishui.com 的 cookie。
+
+### 改进
+
+- QQ扫码登录页「重试」文字改为黑白随深浅模式变换，不再是蓝色。
+
 ## iOS 0.1.7-Beta10 - 2026-12-24
 
 ### Fixed
 
-- QQ Music QR sign-in shows the QR code again: Beta9's hand-made cookie jar never surfaced the ptqrshow qrsig, so the fetch failed before the code appeared. The login session is back on the ephemeral configuration's own jar, qrsig is read straight from the ptqrshow Set-Cookie header, and every redirect hop's cookies (check_sig's uin/p_skey) are harvested manually for the exchange chain. QR fetch failures now say which stage broke (network / HTTP status / missing qrsig / non-image response). The Soda sign-in web view pairs its desktop user agent with desktop content mode and no longer cancels subframe or redirect navigations, so the Douyin web page renders instead of a blank page; load failures are shown instead of silence. Soda sign-in now opens Douyin's main-site passport login page (sso.douyin.com) instead of the www front page, which client-side redirects to the Jingxuan feed whose login demanded an unscannable QR second verification after SMS sign-in. On the main-site page the step after the SMS code is password verification, so one phone can finish; the page best-effort opens the SMS-code tab automatically and a native switch can flip to the password tab.
+- QQ Music QR sign-in shows the QR code again: Beta9's hand-made cookie jar never surfaced the ptqrshow qrsig, so the fetch failed before the code appeared. The login session is back on the ephemeral configuration's own jar, qrsig is read straight from the ptqrshow Set-Cookie header, and every redirect hop's cookies (check_sig's uin/p_skey) are harvested manually for the exchange chain. QR fetch failures now say which stage broke (network / HTTP status / missing qrsig / non-image response). The Soda sign-in web view pairs its desktop user agent with desktop content mode and no longer cancels subframe or redirect navigations, so the Douyin web page renders instead of a blank page; load failures are shown instead of silence. Soda sign-in now opens Douyin's main-site passport login page (sso.douyin.com) instead of the www front page, which client-side redirects to the Jingxuan feed whose login demanded an unscannable QR second verification after SMS sign-in. The sign-in page now simply asks the user to prepare two devices and scan the QR code with Douyin on the other device (the login QR cannot be recognised from a screenshot), then tap Save Login State; there is no native password/SMS switch.
 
 - Track changes stop the previous song immediately: switching songs used to leave the old item in the player while the new song's source was still resolving (playback-source matching can take seconds), so the previous song kept playing under the new song's UI, and its end-of-item event could even skip past the song just picked. The outgoing item is now paused, removed and released the moment a switch starts — including roaming next/trash and source/mode switches, whose batch fetch could also leave the old song playing — and concurrent roaming advances settle on the last tap instead of whichever fetch finishes last.
 
@@ -27,7 +57,7 @@
 
 ### 修复
 
-- QQ音乐扫码登录二维码恢复显示：Beta9 手工创建的 cookie 存储读不回 ptqrshow 的 qrsig，二维码还没出现就获取失败。登录会话改回临时配置自带的 cookie 存储，qrsig 直接从 ptqrshow 的 Set-Cookie 响应头读取，每一跳重定向的 cookie（check_sig 的 uin/p_skey）手动收割供换证链使用。获取二维码失败会标明卡在哪一步（网络 / HTTP 状态 / 无 qrsig / 非图片响应）。汽水登录网页的桌面 UA 配上桌面内容模式，且不再拦截子框架与重定向导航，抖音网页版不再一片空白；加载失败会显示原因不再静默。汽水登录改打开抖音主站登录页（sso.douyin.com），不再打开会跳转抖音精选的 www 首页——精选的登录在验证码后要求扫二维码二次验证，一台手机扫不了。主站登录页验证码后是输密码验证，一台手机能走完；页面会尽力自动切到验证码登录页，也可用原生开关切到密码登录。
+- QQ音乐扫码登录二维码恢复显示：Beta9 手工创建的 cookie 存储读不回 ptqrshow 的 qrsig，二维码还没出现就获取失败。登录会话改回临时配置自带的 cookie 存储，qrsig 直接从 ptqrshow 的 Set-Cookie 响应头读取，每一跳重定向的 cookie（check_sig 的 uin/p_skey）手动收割供换证链使用。获取二维码失败会标明卡在哪一步（网络 / HTTP 状态 / 无 qrsig / 非图片响应）。汽水登录网页的桌面 UA 配上桌面内容模式，且不再拦截子框架与重定向导航，抖音网页版不再一片空白；加载失败会显示原因不再静默。汽水登录改打开抖音主站登录页（sso.douyin.com），不再打开会跳转抖音精选的 www 首页——精选的登录在验证码后要求扫二维码二次验证，一台手机扫不了。登录页顶部改为精炼提示：请自备两台设备，用另一台设备的抖音扫码登录（登录二维码不能截图用相册识别），登录后点右上角「保存登录态」；不再提供原生密码/验证码切换。
 
 - 切歌立即停掉上一首：此前切歌后要等新歌的播放源解析完才换掉播放器里的旧歌曲（播放源匹配可能要几秒），这期间上一首还在响、界面已经是新歌，旧歌播完的事件甚至可能把刚选的歌跳过去。现在一切换就立刻暂停、移除并释放旧歌曲——漫游的下一首/垃圾桶、切换漫游源或模式同样如此（此前等漫游批次拉取时旧歌也会继续响）——并发的漫游推进以最后一次点击为准，不再看哪个请求先回来。
 

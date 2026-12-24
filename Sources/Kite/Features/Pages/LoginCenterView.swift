@@ -191,8 +191,11 @@ struct QQQRLoginView: View {
                 case .failed(let message):
                     VStack(spacing: 10) {
                         Text(message).foregroundStyle(.red)
-                        Button("重试") { start() }
-                            .buttonStyle(.borderedProminent)
+                        Button { start() } label: {
+                            Text("重试")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.borderedProminent)
                             .tint(Theme.specifiedBlue)
                             .controlSize(.small)
                     }
@@ -287,8 +290,13 @@ struct QQQRLoginView: View {
 // MARK: - 汽水音乐 web sign-in (iOS)
 
 #if os(iOS)
-/// 汽水 has no public QR API, so sign-in happens on its web page
-/// (Douyin account QR / SMS). On save, the session cookie is read
+/// Soda desktop QR sign-in: the official passport page opened
+/// with Luna's aid and api.qishui.com as service, so the QR it
+/// renders is the Soda desktop login code — scanned with the
+/// Soda Music app (not Douyin) on a second device. The page's
+/// own security SDK signs the get_qrcode/check requests; a
+/// hand-rolled native call is refused (4031) without it.
+/// On save, the session cookie is read
 /// from the web view's data store into the Keychain. This preserves
 /// the login state only — scene playlists still come from the
 /// existing NetEase/QQ shelves, not a 汽水 catalog API.
@@ -298,11 +306,10 @@ struct QishuiLoginView: View {
     @State private var detectedLogin = false
     @State private var saveError: String?
     @State private var saving = false
-    @State private var loginTab: QishuiLoginTab = .sms
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(detectedLogin ? "已检测到抖音登录态，点右上角「保存登录态」完成汽水音乐登录。" : "已改用抖音主站登录页（不是抖音精选）。用手机号验证码登录，验证码后按提示输入密码验证即可，不用扫码，一台手机能走完。登录后点右上角「保存登录态」。")
+            Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（不是抖音扫）。登录后点右上角「保存登录态」。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -318,16 +325,7 @@ struct QishuiLoginView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Picker("登录方式", selection: $loginTab) {
-                Text("密码登录").tag(QishuiLoginTab.password)
-                Text("验证码登录").tag(QishuiLoginTab.sms)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-
-            QishuiWebView(tab: loginTab,
-                          onNavigationFinished: checkCookies,
+            QishuiWebView(onNavigationFinished: checkCookies,
                           onLoadFailed: { saveError = $0 })
         }
         .navigationTitle("汽水音乐登录")
@@ -385,31 +383,12 @@ struct QishuiLoginView: View {
     }
 }
 
-/// Which tab of the Douyin passport login page to open. SMS
-/// first: on the main-site login page the step after the SMS
-/// code is password verification, not a QR scan, so a single
-/// device can finish (user-confirmed; the 精选 feed's login
-/// demanded an unscannable QR second verification instead).
-private enum QishuiLoginTab: Equatable {
-    case password
-    case sms
-
-    var label: String {
-        switch self {
-        case .password: return "密码登录"
-        case .sms: return "验证码登录"
-        }
-    }
-}
-
 private struct QishuiWebView: UIViewRepresentable {
-    var tab: QishuiLoginTab
     var onNavigationFinished: () -> Void
     var onLoadFailed: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(tab: tab,
-                    onNavigationFinished: onNavigationFinished,
+        Coordinator(onNavigationFinished: onNavigationFinished,
                     onLoadFailed: onLoadFailed)
     }
 
@@ -425,20 +404,16 @@ private struct QishuiWebView: UIViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        // Douyin's own passport login page (sso.douyin.com), not
-        // the www front page: www client-side redirects to the
-        // 精选 (jingxuan) feed, whose login risk control then
-        // demands a QR second verification after SMS sign-in —
-        // unscannable on a single device. The passport page is
-        // the main-site login entry (扫码 / 验证码 / 密码 tabs)
-        // and sets the same session cookies SodaMusicClient
-        // attaches. qishui.douyin.com only serves a download
-        // landing page, so it is not an entry either.
+        // Official passport page with Luna's aid (386088) and
+        // api.qishui.com as the callback service — the Soda
+        // desktop login QR, scanned with the Soda Music app on
+        // a second device. qishui.douyin.com only serves a
+        // download landing page, so it is not an entry.
         webView.customUserAgent =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0 Safari/537.36"
-        if let url = URL(string: "https://sso.douyin.com/") {
+        if let url = URL(string: "https://sso.douyin.com/?aid=386088&service=https%3A%2F%2Fapi.qishui.com") {
             webView.load(URLRequest(url: url))
         }
         return webView
@@ -447,21 +422,14 @@ private struct QishuiWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onNavigationFinished = onNavigationFinished
         context.coordinator.onLoadFailed = onLoadFailed
-        if context.coordinator.tab != tab {
-            context.coordinator.tab = tab
-            context.coordinator.openLoginTab(in: webView)
-        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        var tab: QishuiLoginTab
         var onNavigationFinished: () -> Void
         var onLoadFailed: (String) -> Void
 
-        init(tab: QishuiLoginTab,
-             onNavigationFinished: @escaping () -> Void,
+        init(onNavigationFinished: @escaping () -> Void,
              onLoadFailed: @escaping (String) -> Void) {
-            self.tab = tab
             self.onNavigationFinished = onNavigationFinished
             self.onLoadFailed = onLoadFailed
         }
@@ -469,56 +437,6 @@ private struct QishuiWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView,
                      didFinish navigation: WKNavigation!) {
             onNavigationFinished()
-            openLoginTab(in: webView)
-        }
-
-        /// Best effort: switch the passport login page to the
-        /// chosen tab (SMS by default — on the main-site page
-        /// the follow-up verification is a password prompt, so
-        /// one device can finish; the login QR cannot be
-        /// recognised from a screenshot either). There is no documented URL
-        /// parameter for the tab, so poll the DOM briefly and
-        /// click by visible label; if the page shape changes
-        /// this silently does nothing and the user can tap the
-        /// tab on the page itself.
-        func openLoginTab(in webView: WKWebView) {
-            guard webView.url?.host?.hasSuffix("douyin.com") == true
-            else { return }
-            let script = """
-            (function () {
-              window.__kiteLoginTab = '\(tab.label)';
-              var tries = 0;
-              var timer = setInterval(function () {
-                tries += 1;
-                if (tries > 30) { clearInterval(timer); return; }
-                var els = Array.prototype.slice.call(
-                  document.querySelectorAll('button, a, div, span, li'));
-                function visible(el) {
-                  var r = el.getBoundingClientRect();
-                  return r.width > 0 && r.height > 0;
-                }
-                function exact(text) {
-                  return els.filter(function (el) {
-                    return visible(el) &&
-                      (el.textContent || '').trim() === text;
-                  });
-                }
-                var target = exact(window.__kiteLoginTab);
-                if (target.length) { target[0].click(); }
-                var phone = document.querySelector(
-                  'input[placeholder*="手机号"], input[type="tel"], input[type="password"]');
-                if (phone && visible(phone) && target.length) {
-                  clearInterval(timer); return;
-                }
-                var login = exact('登录').filter(function (el) {
-                  var r = el.getBoundingClientRect();
-                  return r.top < 160 && r.left > window.innerWidth / 2;
-                });
-                if (login.length) login[0].click();
-              }, 500);
-            })();
-            """
-            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         func webView(_ webView: WKWebView,

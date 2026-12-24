@@ -83,6 +83,9 @@ struct LocalPlaylistsView: View {
     @State private var sodaError: String?
     @State private var sodaLoading = false
     @State private var importingID: String?
+    @State private var showSodaShareImport = false
+    @State private var sodaShareText = ""
+    @State private var sodaShareImporting = false
 
     var body: some View {
         List {
@@ -139,6 +142,9 @@ struct LocalPlaylistsView: View {
         }
         .sheet(isPresented: $showEditor) {
             LocalPlaylistEditorSheet(existing: nil)
+        }
+        .sheet(isPresented: $showSodaShareImport) {
+            sodaShareImportSheet
         }
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: Self.backupContentTypes,
@@ -265,9 +271,64 @@ struct LocalPlaylistsView: View {
                     platformRow(ref, kind: nil)
                 }
             }
+            Button {
+                showSodaShareImport = true
+            } label: {
+                Label("粘贴汽水歌单分享链接导入",
+                      systemImage: "link.badge.plus")
+                    .foregroundStyle(Theme.accent)
+            }
         } header: {
             platformHeader(platformID: SodaMusicClient.platformID,
                            name: "汽水音乐")
+        }
+    }
+
+
+    private var sodaShareImportSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("粘贴汽水歌单分享链接", text: $sodaShareText,
+                              axis: .vertical)
+                        .lineLimit(3...6)
+                        .autocorrectionDisabled()
+                } footer: {
+                    Text("在汽水音乐里分享歌单、复制链接粘贴到这里，不用登录就能导入到本地歌单。")
+                }
+            }
+            .navigationTitle("导入汽水歌单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showSodaShareImport = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("导入") { Task { await importSodaShare() } }
+                        .disabled(sodaShareText.isEmpty || sodaShareImporting)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func importSodaShare() async {
+        sodaShareImporting = true
+        defer { sodaShareImporting = false }
+        do {
+            let result = try await SodaMusicClient
+                .sharedPlaylist(shareText: sodaShareText)
+            let title = result.playlist?.title.isEmpty == false
+                ? result.playlist!.title
+                : String(localized: "汽水音乐歌单")
+            showSodaShareImport = false
+            sodaShareText = ""
+            finishImport(name: title,
+                         platformID: SodaMusicClient.platformID,
+                         tracks: result.tracks.map { Track(platformRef: $0) })
+        } catch {
+            ToastCenter.shared.show(String(localized:
+                "导入失败：链接里没找到歌单，或汽水接口未返回数据"))
         }
     }
 

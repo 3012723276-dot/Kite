@@ -49,6 +49,56 @@ struct Beta9Tests {
         #expect(!QQQRLoginClient.isImageData(Data("<html>".utf8)))
     }
 
+    @Test func combinedSetCookieHeaderParsesAllCookies() {
+        // URLSession comma-joins Set-Cookie headers; Expires dates
+        // contain commas and must not split or drop cookies.
+        let header = "uin=o123; Domain=.qq.com; Path=/; "
+            + "Expires=Thu, 24 Dec 2026 13:00:00 GMT, "
+            + "p_skey=abc=def; Domain=.qq.com; Path=/; "
+            + "Expires=Fri, 25 Dec 2026 13:00:00 GMT, "
+            + "pt_oauth_token=tok; Domain=graph.qq.com; Path=/"
+        let fields = QQQRLoginClient.setCookieFields(
+            from: ["Set-Cookie": header],
+            url: URL(string: "https://ssl.ptlogin2.qq.com/check_sig")!)
+        #expect(fields.map(\.name) == ["uin", "p_skey", "pt_oauth_token"])
+        #expect(fields.first { $0.name == "p_skey" }?.value == "abc=def")
+        #expect(fields.first { $0.name == "p_skey" }?.domain == ".qq.com")
+    }
+
+    @Test func resolvedUinFallbacks() {
+        let jump = URL(string:
+            "https://ssl.ptlogin2.qq.com/check_sig?uin=123456&ptsigx=x")!
+        #expect(QQQRLoginClient.resolvedUin(fields: [:], jumpURL: jump)
+                == "o123456")
+        #expect(QQQRLoginClient.resolvedUin(
+            fields: ["p_uin": "o789"], jumpURL: jump) == "o789")
+        #expect(QQQRLoginClient.resolvedUin(
+            fields: [:],
+            jumpURL: URL(string: "https://ssl.ptlogin2.qq.com/check_sig")!)
+                == nil)
+    }
+
+    @Test func sodaSearchAllPlaylistsAndUserID() throws {
+        let json = """
+        {"result_groups":[
+          {"id":"tracks","data":[{"entity":{"track":{"id":"t1",
+            "name":"歌","artists":[{"name":"歌手"}]}}}]},
+          {"id":"playlists","data":[{"entity":{"playlist":{
+            "id":"p1","title":"汽水歌单","count_tracks":12,
+            "url_cover":{"urls":["https://example.com/s.jpg"]}}}}]},
+          {"id":"artists","data":[{"entity":{"artist":{
+            "id":"a1","name":"歌手","count_tracks":99}}}]}
+        ]}
+        """
+        let result = try SodaMusicClient.parseSearch(Data(json.utf8))
+        #expect(result.tracks.map(\.trackID) == ["t1"])
+        #expect(result.playlists.map(\.playlistID) == ["p1"])
+        #expect(result.playlists.first?.trackCount == 12)
+        let me = Data(#"{"user":{"id":"4001","nickname":"我"}}"#.utf8)
+        #expect(SodaMusicClient.parseUserID(me) == "4001")
+        #expect(SodaMusicClient.parseUserID(Data("{}".utf8)) == nil)
+    }
+
     // MARK: - Aggregated comments
 
     private func comment(_ id: Int64, source: String,

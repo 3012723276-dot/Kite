@@ -110,7 +110,7 @@ final class QQQRLoginClient {
                   value: "https://graph.qq.com/oauth2.0/login_jump"),
             .init(name: "pt_3rd_aid", value: Self.thirdPartyAppID),
         ]
-        _ = try? await get(page.url!)
+        _ = try? await get(page.url!, referer: Self.ptloginReferer)
         loginSig = cookieValue(named: "pt_login_sig") ?? ""
 
         var components = URLComponents(
@@ -129,7 +129,8 @@ final class QQQRLoginClient {
                   value: "https://graph.qq.com/oauth2.0/login_jump"),
         ]
         let (data, response) = try await perform(
-            URLRequest(url: components.url!))
+            URLRequest(url: components.url!),
+            referer: Self.ptloginReferer)
         // qrsig straight from this response's Set-Cookie first;
         // jar/harvested copies are only fallbacks.
         let headerQRSig = Self.setCookieFields(
@@ -172,7 +173,7 @@ final class QQQRLoginClient {
             .init(name: "daid", value: Self.daid),
             .init(name: "pt_3rd_aid", value: Self.thirdPartyAppID),
         ]
-        let data = try await get(components.url!)
+        let data = try await get(components.url!, referer: Self.ptloginReferer)
         let text = String(data: data, encoding: .utf8) ?? ""
         return Self.parsePollResponse(text)
     }
@@ -185,11 +186,50 @@ final class QQQRLoginClient {
     /// present, that cookie alone still logs in (requests carry a
     /// g_tk derived from p_skey), so it is kept as a fallback.
     func exchangeCookie(jumpURL: URL) async throws -> String {
-        _ = try? await get(jumpURL)
+        // Stop at check_sig's 302 instead of following it into
+        // login_jump: known-good ptlogin flows read uin/p_skey off
+        // that first response (allow_redirects=False), and the
+        // landing page can overwrite/delete the very cookies the
+        // exchange needs. Only if p_skey is still missing do we
+        // follow the Location once, as a fallback.
+        var checkStatus: Int?
+        var checkLocation: URL?
+        do {
+            let (_, response) = try await perform(
+                URLRequest(url: jumpURL),
+                referer: Self.ptloginReferer, stopRedirects: true)
+            checkStatus = response.statusCode
+            if let location = response.value(
+                forHTTPHeaderField: "Location") {
+                checkLocation = URL(string: location,
+                                    relativeTo: jumpURL)?.absoluteURL
+            }
+        } catch LoginError.httpStatus(let code) {
+            checkStatus = code
+        } catch {
+            await logFailure("QQ扫码登录：check_sig 网络请求未完成")
+            throw LoginError.stageFailed("check_sig: network")
+        }
         var fields = currentCookieFields()
-        guard fields["uin"] != nil, let pSkey = fields["p_skey"] else {
-            await logFailure("QQ扫码登录：check_sig 后缺少 uin/p_skey")
-            throw LoginError.stageFailed("check_sig")
+        if fields["p_skey"] == nil, let checkLocation,
+           checkLocation != jumpURL {
+            _ = try? await get(checkLocation,
+                               referer: Self.ptloginReferer)
+            fields = currentCookieFields()
+        }
+        if fields["uin"] == nil,
+           let uin = Self.resolvedUin(fields: fields, jumpURL: jumpURL) {
+            fields["uin"] = uin
+        }
+        guard let pSkey = fields["p_skey"] else {
+            let detail = checkStatus.map { "check_sig: no p_skey (HTTP \($0))" }
+                ?? "check_sig: no p_skey"
+            await logFailure("QQ扫码登录：\(detail)")
+            throw LoginError.stageFailed(detail)
+        }
+        guard fields["uin"] != nil else {
+            await logFailure("QQ扫码登录：check_sig 后无 uin")
+            throw LoginError.stageFailed("check_sig: no uin")
         }
 
         if let code = try? await authorizeCode(pSkey: pSkey),
@@ -209,6 +249,23 @@ final class QQQRLoginClient {
             throw LoginError.stageFailed("cookie")
         }
         return header
+    }
+
+    /// uin sometimes only appears as p_uin/pt2gguin cookies or as
+    /// the check_sig URL's uin/from_uin parameter.
+    nonisolated static func resolvedUin(
+        fields: [String: String], jumpURL: URL
+    ) -> String? {
+        let candidates = [fields["p_uin"], fields["pt2gguin"],
+                          queryValue("uin", in: jumpURL),
+                          queryValue("from_uin", in: jumpURL)]
+        for candidate in candidates {
+            guard var value = candidate, !value.isEmpty else { continue }
+            if value.hasPrefix("o") { value.removeFirst() }
+            let digits = value.filter(\.isNumber)
+            if !digits.isEmpty { return "o\(digits)" }
+        }
+        return nil
     }
 
     private func currentCookieFields() -> [String: String] {
@@ -254,7 +311,15 @@ final class QQQRLoginClient {
         request.httpBody = form.map {
             "\($0.0)=\(Self.formEncode($0.1))"
         }.joined(separator: "&").data(using: .utf8)
-        let (data, response) = try await perform(request)
+        let (data, response) = try await perform(
+            request, referer: "https://graph.qq.com/",
+            stopRedirects: true)
+        if let location = response.value(
+            forHTTPHeaderField: "Location"),
+           let url = URL(string: location),
+           let code = Self.queryValue("code", in: url) {
+            return code
+        }
         if let url = response.url,
            let code = Self.queryValue("code", in: url) {
             return code
@@ -292,16 +357,25 @@ final class QQQRLoginClient {
 
     // MARK: - Transport
 
-    private func get(_ url: URL) async throws -> Data {
-        try await perform(URLRequest(url: url)).0
+    private func get(
+        _ url: URL, referer: String = "https://y.qq.com/"
+    ) async throws -> Data {
+        try await perform(URLRequest(url: url), referer: referer).0
     }
 
+    /// ptlogin endpoints expect the xlogin page as referer; the
+    /// y.qq.com referer used before is not what the web flow sends
+    /// and check_sig may refuse to plant cookies for it.
+    static let ptloginReferer = "https://xui.ptlogin2.qq.com/"
+
     private func perform(
-        _ base: URLRequest
+        _ base: URLRequest,
+        referer: String = "https://y.qq.com/",
+        stopRedirects: Bool = false
     ) async throws -> (Data, HTTPURLResponse) {
         var request = base
         request.timeoutInterval = 15
-        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue(referer, forHTTPHeaderField: "Referer")
         request.setValue(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                 + "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -309,6 +383,8 @@ final class QQQRLoginClient {
             forHTTPHeaderField: "User-Agent")
         let data: Data
         let response: URLResponse
+        harvester.stopRedirects = stopRedirects
+        defer { harvester.stopRedirects = false }
         do {
             (data, response) = try await session.data(for: request)
         } catch {
@@ -412,7 +488,7 @@ final class QQQRLoginClient {
     nonisolated static let wantedCookieNames: Set<String> = [
         "uin", "p_uin", "skey", "p_skey", "p_lskey", "pt2gguin",
         "qm_keyst", "qqmusic_key", "qqmusic_uin", "login_type",
-        "tmeLoginType", "psrf_qqopenid", "psrf_qqunionid",
+        "tmeLoginType", "pt_oauth_token", "psrf_qqopenid", "psrf_qqunionid",
         "psrf_qqaccess_token", "psrf_qqrefresh_token",
         "wxopenid", "wxunionid", "wxskey",
     ]
@@ -514,21 +590,78 @@ final class QQQRLoginClient {
     }
 
     /// Parses the Set-Cookie header(s) of one response into fields,
-    /// independent of any cookie jar.
+    /// independent of any cookie jar. URLSession merges multiple
+    /// Set-Cookie headers into one comma-joined string, and
+    /// HTTPCookie's parser drops cookies whose Expires date contains
+    /// a comma — check_sig sets a batch of expiring cookies at
+    /// once, so p_skey can silently vanish. Parse manually instead:
+    /// a new cookie starts at ", " followed by `token=`.
     nonisolated static func setCookieFields(
         from headerFields: [AnyHashable: Any], url: URL
-    ) -> [(name: String, value: String)] {
-        var fields: [String: String] = [:]
+    ) -> [(name: String, value: String, domain: String, path: String)] {
+        var combined: String?
         for (key, value) in headerFields {
             guard let key = key as? String,
                   key.lowercased() == "set-cookie",
                   let value = value as? String else { continue }
-            fields["Set-Cookie"] = value
+            combined = value
         }
-        guard !fields.isEmpty else { return [] }
-        return HTTPCookie.cookies(
-            withResponseHeaderFields: fields, for: url)
-            .map { (name: $0.name, value: $0.value) }
+        guard let combined else { return [] }
+        return splitSetCookieHeader(combined).compactMap { cookie in
+            let segments = cookie.split(separator: ";")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let first = segments.first,
+                  let equals = first.firstIndex(of: "=") else { return nil }
+            let name = String(first[..<equals])
+            let value = String(first[first.index(after: equals)...])
+            guard !name.isEmpty else { return nil }
+            var domain = url.host ?? ""
+            var path = "/"
+            for segment in segments.dropFirst() {
+                let pair = segment.split(separator: "=", maxSplits: 1)
+                guard pair.count == 2 else { continue }
+                switch pair[0].lowercased() {
+                case "domain": domain = String(pair[1])
+                case "path": path = String(pair[1])
+                default: break
+                }
+            }
+            return (name: name, value: value, domain: domain, path: path)
+        }
+    }
+
+    nonisolated static func splitSetCookieHeader(
+        _ header: String
+    ) -> [String] {
+        var cookies: [String] = []
+        var start = header.startIndex
+        var index = header.startIndex
+        while index < header.endIndex {
+            if header[index] == ",",
+               header.index(after: index) < header.endIndex,
+               header[header.index(after: index)] == " " {
+                // Look ahead for `token=`; an Expires date
+                // ("Thu, 24 Dec ...") has no '=' before ';'/','.
+                var cursor = header.index(index, offsetBy: 2)
+                var token = ""
+                while cursor < header.endIndex,
+                      header[cursor].isLetter || header[cursor].isNumber
+                        || header[cursor] == "_" || header[cursor] == "-" {
+                    token.append(header[cursor])
+                    cursor = header.index(after: cursor)
+                }
+                if !token.isEmpty, cursor < header.endIndex,
+                   header[cursor] == "=" {
+                    cookies.append(String(header[start..<index]))
+                    start = header.index(index, offsetBy: 2)
+                    index = start
+                    continue
+                }
+            }
+            index = header.index(after: index)
+        }
+        cookies.append(String(header[start...]))
+        return cookies.filter { !$0.isEmpty }
     }
 
     nonisolated static func isImageData(_ data: Data) -> Bool {
@@ -546,6 +679,13 @@ private final class CookieHarvester: NSObject, URLSessionTaskDelegate,
     weak var storage: HTTPCookieStorage?
     private let lock = NSLock()
     private var harvested: [String: String] = [:]
+    private var stopRedirectsFlag = false
+
+    var stopRedirects: Bool {
+        get { lock.lock(); defer { lock.unlock() }
+              return stopRedirectsFlag }
+        set { lock.lock(); stopRedirectsFlag = newValue; lock.unlock() }
+    }
 
     var fields: [String: String] {
         lock.lock()
@@ -555,30 +695,25 @@ private final class CookieHarvester: NSObject, URLSessionTaskDelegate,
 
     func harvest(_ response: HTTPURLResponse) {
         guard let url = response.url else { return }
-        let cookies = HTTPCookie.cookies(
-            withResponseHeaderFields: Self.setCookieHeader(
-                from: response.allHeaderFields),
-            for: url)
-        guard !cookies.isEmpty else { return }
+        let fields = QQQRLoginClient.setCookieFields(
+            from: response.allHeaderFields, url: url)
+        guard !fields.isEmpty else { return }
         lock.lock()
-        for cookie in cookies where !cookie.value.isEmpty {
-            harvested[cookie.name] = cookie.value
+        for field in fields where !field.value.isEmpty {
+            harvested[field.name] = field.value
         }
         lock.unlock()
-        for cookie in cookies { storage?.setCookie(cookie) }
-    }
-
-    private static func setCookieHeader(
-        from headerFields: [AnyHashable: Any]
-    ) -> [String: String] {
-        for (key, value) in headerFields {
-            if let key = key as? String,
-               key.lowercased() == "set-cookie",
-               let value = value as? String {
-                return ["Set-Cookie": value]
+        // Mirror into the jar so later requests carry them; skip
+        // deletion cookies (empty value) so a landing page cannot
+        // wipe the credential check_sig just planted.
+        for field in fields where !field.value.isEmpty {
+            if let cookie = HTTPCookie(properties: [
+                .name: field.name, .value: field.value,
+                .domain: field.domain, .path: field.path,
+            ]) {
+                storage?.setCookie(cookie)
             }
         }
-        return [:]
     }
 
     func urlSession(
@@ -588,6 +723,6 @@ private final class CookieHarvester: NSObject, URLSessionTaskDelegate,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         harvest(response)
-        completionHandler(request)
+        completionHandler(stopRedirects ? nil : request)
     }
 }

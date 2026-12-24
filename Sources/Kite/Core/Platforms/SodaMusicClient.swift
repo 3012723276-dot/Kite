@@ -48,18 +48,36 @@ enum SodaMusicClient {
 
     static func searchSongs(keyword: String) async throws
         -> PlatformSearchResult {
-        var components = URLComponents(
-            string: "https://api.qishui.com/luna/pc/search/track")!
-        components.queryItems = baseQueryItems() + [
-            .init(name: "q", value: keyword),
-            .init(name: "cursor", value: ""),
-            .init(name: "search_id", value: ""),
-            .init(name: "search_method", value: "input"),
-            .init(name: "from_search_id", value: ""),
-            .init(name: "search_scene", value: ""),
-        ]
-        let data = try await fetch(components.url!)
-        return try parseSearch(data)
+        // Verified 2026-12-24 unauthenticated: `search/track`
+        // answers 200 with an empty body (it wants a_bogus
+        // signing), while `search/all` and `search/playlist`
+        // return full result_groups without signing or login.
+        // So search goes through those two; the stored cookie is
+        // still attached when signed in.
+        func search(_ path: String) async throws -> Data {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/pc/search/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "q", value: keyword),
+                .init(name: "cursor", value: ""),
+                .init(name: "search_id", value: ""),
+                .init(name: "search_method", value: "input"),
+                .init(name: "from_search_id", value: ""),
+                .init(name: "search_scene", value: ""),
+            ]
+            return try await fetch(components.url!)
+        }
+        let all = try parseSearch(try await search("all"))
+        var playlists = all.playlists
+        if let data = try? await search("playlist"),
+           let more = try? parseSearch(data) {
+            let known = Set(playlists.map(\.playlistID))
+            playlists += more.playlists.filter {
+                !known.contains($0.playlistID)
+            }
+        }
+        return PlatformSearchResult(tracks: all.tracks,
+                                    playlists: playlists)
     }
 
     // MARK: - Playback
@@ -74,7 +92,7 @@ enum SodaMusicClient {
             .init(name: "media_type", value: "track"),
             .init(name: "queue_type", value: ""),
         ]
-        let data = try await fetch(components.url!)
+        let data = try await fetchWithWebFallback(components.url!)
         if let direct = parsePlayableURL(data) { return direct }
         guard let playerInfo = parsePlayerInfoURL(data) else {
             await logFailure("汽水播放解析失败：track_v2 未返回播放信息")
@@ -215,22 +233,58 @@ enum SodaMusicClient {
         guard PlatformAccountStore.storedQishuiCookie != nil else {
             throw ClientError.playlistSyncUnavailable
         }
-        for path in ["me/playlist/list", "user/playlist/list",
-                     "playlist/my_list"] {
-            var components = URLComponents(
-                string: "https://api.qishui.com/luna/pc/\(path)")!
-            components.queryItems = baseQueryItems() + [
-                .init(name: "cursor", value: ""),
-                .init(name: "count", value: "100"),
-            ]
-            guard let url = components.url,
-                  let data = try? await fetch(url),
-                  let playlists = try? parseUserPlaylists(data),
-                  !playlists.isEmpty else { continue }
-            return playlists
+        // Real endpoints (probed 2026-12-24): `pc/me` exists and
+        // answers 登录状态已失效 when signed out; `pc/user/playlist`
+        // exists and requires `user_id` (ERR_INVALID_PARAM without
+        // it). The guessed me/playlist/list-style paths all 404.
+        var meComponents = URLComponents(
+            string: "https://api.qishui.com/luna/pc/me")!
+        meComponents.queryItems = baseQueryItems()
+        guard let meData = try? await fetchPreferringWeb(meComponents.url!),
+              let userID = parseUserID(meData) else {
+            await logFailure("汽水歌单同步不可用：pc/me 未返回账号")
+            throw ClientError.playlistSyncUnavailable
         }
-        await logFailure("汽水歌单同步不可用：接口未返回可用歌单")
-        throw ClientError.playlistSyncUnavailable
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/user/playlist")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "user_id", value: userID),
+            .init(name: "cursor", value: ""),
+            .init(name: "count", value: "100"),
+        ]
+        guard let data = try? await fetchPreferringWeb(components.url!),
+              let playlists = try? parseUserPlaylists(data),
+              !playlists.isEmpty else {
+            await logFailure("汽水歌单同步不可用：pc/user/playlist 未返回可用歌单")
+            throw ClientError.playlistSyncUnavailable
+        }
+        return playlists
+    }
+
+    /// The signed-in user's id from a pc/me payload (tolerant:
+    /// first user-shaped id anywhere in the envelope).
+    static func parseUserID(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        func walk(_ node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if let id = idString(dict, ["user_id", "uid"]),
+                   !id.isEmpty { return id }
+                if dict["nickname"] != nil || dict["is_luna_user"] != nil,
+                   let id = idString(dict, ["id"]), !id.isEmpty {
+                    return id
+                }
+                for value in dict.values {
+                    if let found = walk(value) { return found }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let found = walk(value) { return found }
+                }
+            }
+            return nil
+        }
+        return walk(root)
     }
 
     /// Signed-in account profile (nickname/avatar/membership) for
@@ -477,6 +531,65 @@ enum SodaMusicClient {
         ]
     }
 
+
+    // MARK: - Web JS channel (Beta11)
+
+    /// Native first; when it answers empty (signature gating),
+    /// retry through the hidden web view. See SodaWebBridge for
+    /// why this may still come back empty — then the original
+    /// native error is rethrown, never fake data.
+    private static func fetchWithWebFallback(_ url: URL) async throws -> Data {
+        do { return try await fetch(url) } catch {
+            #if os(iOS)
+            if let data = try? await SodaWebBridge.fetch(url) { return data }
+            #endif
+            throw error
+        }
+    }
+
+    /// Web channel first (playlist sync verification path),
+    /// native request as degradation.
+    private static func fetchPreferringWeb(_ url: URL) async throws -> Data {
+        #if os(iOS)
+        if let data = try? await SodaWebBridge.fetch(url) { return data }
+        #endif
+        return try await fetch(url)
+    }
+
+    // MARK: - Share-link import (zero-login fallback)
+
+    /// Extracts a Soda playlist id from pasted share text: a full
+    /// share URL (`playlist_id=...`, `/playlist/<id>`), share copy
+    /// containing one, or a bare numeric id. Pure for tests.
+    static func playlistID(fromShareText text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        for pattern in [#"playlist_id=([0-9]+)"#,
+                        #"/playlist/([0-9]+)"#,
+                        #"playlistId=([0-9]+)"#] {
+            if let range = trimmed.range(of: pattern,
+                                         options: .regularExpression) {
+                let match = String(trimmed[range])
+                if let id = match.split(whereSeparator: { !$0.isNumber })
+                    .last, id.count >= 5 { return String(id) }
+            }
+        }
+        if trimmed.allSatisfy(\.isNumber), trimmed.count >= 5 {
+            return trimmed
+        }
+        return nil
+    }
+
+    /// Imports a shared Soda playlist by id via playlist detail;
+    /// no login required on this path.
+    static func sharedPlaylist(shareText: String) async throws
+        -> PlatformPlaylistResult {
+        guard let id = playlistID(fromShareText: shareText) else {
+            throw ClientError.badResponse
+        }
+        return try await playlistDetail(id: id)
+    }
+
     // MARK: - Transport
 
     private static func fetch(_ url: URL) async throws -> Data {
@@ -530,7 +643,12 @@ enum SodaMusicClient {
         var tracks: [PlatformTrackRef] = []
         var seen = Set<String>()
         collectTracks(from: object, into: &tracks, seen: &seen)
-        return PlatformSearchResult(tracks: tracks, playlists: [])
+        var playlists: [PlatformPlaylistRef] = []
+        var seenPlaylists = Set<String>()
+        collectPlaylists(from: object, into: &playlists,
+                         seen: &seenPlaylists)
+        return PlatformSearchResult(tracks: tracks,
+                                    playlists: playlists)
     }
 
     /// Collects playlist-shaped dicts (id + title + a track count or
@@ -575,11 +693,16 @@ enum SodaMusicClient {
            let ref = playlistRef(from: inner) {
             return ref
         }
-        guard let title = string(dict, ["title", "name"]), !title.isEmpty,
+        if let entity = dict["entity"] as? [String: Any],
+           let ref = playlistRef(from: entity) {
+            return ref
+        }
+        guard let title = string(dict, ["title"]), !title.isEmpty,
               let id = idString(dict, ["playlist_id", "playlistId", "id"]),
               !id.isEmpty else { return nil }
         let count = intValue(dict, ["track_count", "trackCount",
-                                    "song_count", "count"])
+                                    "count_tracks", "song_count",
+                                    "count"])
         let cover = coverURL(from: dict)
         // A bare id+title is too weak (albums/artists look like that);
         // require a count or a cover, and no artist list (a track).

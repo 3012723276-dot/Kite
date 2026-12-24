@@ -768,7 +768,7 @@
 "已登录汽水音乐账号" = "Signed in to Soda Music";
 "退出汽水音乐账号" = "Sign out of Soda Music";
 "退出汽水音乐账号？" = "Sign out of Soda Music?";
-"使用抖音账号在抖音主站登录页登录：手机号验证码后按提示输密码验证，不用扫码；目前仅保存登录态" = "Sign in with your Douyin account on the Douyin main-site login page: after the SMS code, verify with your password when prompted, no QR scan; only the login state is saved for now";
+"请自备两台设备，用另一台设备的抖音扫码登录；目前仅保存登录态" = "Prepare two devices and scan to sign in with Douyin on the other device; only the login state is saved for now";
 "退出并删除登录态" = "Sign Out and Delete Login State";
 "汽水音乐" = "Soda Music";
 "汽水音乐接口返回异常" = "Soda Music returned an unexpected response";
@@ -852,7 +852,7 @@
 "放歌时按此顺序优先匹配播放，找不到自动用下一个；本地歌单里带平台链接的歌曲直接用其平台播放。播放页手动切换的播放源优先于此顺序。" = "Songs play from the first source in this order that has them, falling through to the next on a miss. Songs with a platform link in a local playlist play from their own platform. A source switched manually in the player takes priority over this order.";
 "扫码成功但登录未完成（卡在 %@），请重试" = "Scan succeeded but sign-in did not finish (stuck at %@). Please retry";
 "已检测到抖音登录态，点右上角「保存登录态」完成汽水音乐登录。" = "Douyin sign-in detected. Tap Save Login at the top right to finish Soda Music sign-in.";
-"已改用抖音主站登录页（不是抖音精选）。用手机号验证码登录，验证码后按提示输入密码验证即可，不用扫码，一台手机能走完。登录后点右上角「保存登录态」。" = "Now uses the Douyin main-site login page (not Douyin Jingxuan). Sign in with an SMS code; after the code, enter your password when prompted to verify - no QR scan needed, one phone is enough. After signing in, tap Save Login State at the top right.";
+"请自备两台设备，用另一台设备的抖音扫码登录。登录后点右上角「保存登录态」。" = "Please prepare two devices and scan to sign in with Douyin on the other device. After signing in, tap Save Login State at the top right.";
 "热门" = "Hot";
 "最新" = "Latest";
 "排序" = "Sort";
@@ -880,8 +880,12 @@
 "获取二维码失败：返回的不是二维码图片，请重试" = "Could not load the QR code: the response was not a QR image, please retry";
 "抖音网页加载失败（%@），请检查网络后重试" = "The Douyin web page failed to load (%@); check your network and retry";
 
-"登录方式" = "Sign-in method";
+"已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" = "Soda sign-in detected. Tap Save Login State at the top right to finish.";
 
-"密码登录" = "Password";
-
-"验证码登录" = "SMS code";
+"请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（不是抖音扫）。登录后点右上角「保存登录态」。" = "Please prepare two devices and scan with the Soda Music app on the other device (not Douyin). After signing in, tap Save Login State at the top right.";
+"粘贴汽水歌单分享链接导入" = "Import a Soda playlist from a share link";
+"粘贴汽水歌单分享链接" = "Paste a Soda playlist share link";
+"在汽水音乐里分享歌单、复制链接粘贴到这里，不用登录就能导入到本地歌单。" = "Share a playlist in Soda Music, copy its link and paste it here — no sign-in needed to import it into a local playlist.";
+"导入汽水歌单" = "Import Soda Playlist";
+"汽水音乐歌单" = "Soda Music Playlist";
+"导入失败：链接里没找到歌单，或汽水接口未返回数据" = "Import failed: no playlist found in the link, or Soda returned no data";
