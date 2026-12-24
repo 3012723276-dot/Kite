@@ -108,7 +108,7 @@ struct ChipButtonStyle: ButtonStyle {
             .background(
                 Capsule().fill(
                     isSelected
-                        ? AnyShapeStyle(Theme.accent)
+                        ? AnyShapeStyle(Theme.updateBlue)
                         : AnyShapeStyle(.primary.opacity(0.06))
                 )
             )

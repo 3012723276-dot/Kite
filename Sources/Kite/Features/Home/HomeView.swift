@@ -162,7 +162,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(size: 22))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.updateBlue)
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.primary)

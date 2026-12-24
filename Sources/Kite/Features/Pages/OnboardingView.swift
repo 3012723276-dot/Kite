@@ -74,7 +74,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(Theme.accentGradient, in: Capsule())
+                    .background(Theme.updateBlueGradient, in: Capsule())
             }
             .buttonStyle(.pressable)
             .padding(.horizontal, Theme.Layout.contentInset)
@@ -87,7 +87,7 @@ struct OnboardingView: View {
             Spacer()
             Image(systemName: page.icon)
                 .font(.system(size: 64))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(.white)
             Text(page.title)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)

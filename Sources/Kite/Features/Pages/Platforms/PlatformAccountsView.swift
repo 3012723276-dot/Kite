@@ -47,7 +47,7 @@ struct PlatformAccountsView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 28))
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.updateBlue)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("已导入 QQ音乐账号")
                                 .font(.headline)
@@ -90,7 +90,7 @@ struct PlatformAccountsView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "puzzlepiece.extension")
                                 .foregroundStyle(plugin.isEnabled
-                                    ? Theme.accent : .secondary)
+                                    ? Theme.updateBlue : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(plugin.manifest.name)
                                 Text(plugin.isEnabled ? "已启用" : "未启用")

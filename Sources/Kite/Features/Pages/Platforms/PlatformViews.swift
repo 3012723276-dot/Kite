@@ -27,8 +27,8 @@ struct PlatformBadge: View {
             .font(.system(size: 10, weight: .semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Theme.accent.opacity(0.12), in: Capsule())
-            .foregroundStyle(Theme.accent)
+            .background(Theme.updateBlue.opacity(0.12), in: Capsule())
+            .foregroundStyle(Theme.updateBlue)
     }
 }
 
@@ -66,7 +66,7 @@ struct PlatformTrackRow: View {
                 favorites.toggle(ref)
             } label: {
                 Image(systemName: favorites.contains(ref) ? "heart.fill" : "heart")
-                    .foregroundStyle(favorites.contains(ref) ? Theme.accent : .secondary)
+                    .foregroundStyle(favorites.contains(ref) ? Theme.updateBlue : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(favorites.contains(ref) ? "取消收藏" : "收藏")
@@ -137,7 +137,7 @@ struct AggregateSearchView: View {
                         Label("去插件页安装", systemImage: "puzzlepiece.extension")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+                    .tint(Theme.updateBlue)
                 }
             }
             Button("重试") {
@@ -257,7 +257,7 @@ struct PlatformPlaylistView: View {
                         .frame(minHeight: 200)
                     Button("重试") { Task { await load() } }
                         .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .tint(Theme.updateBlue)
                 }
             } else if tracks.isEmpty {
                 EmptyStateView(icon: "music.note.list", title: "歌单里还没有歌曲")
@@ -268,7 +268,7 @@ struct PlatformPlaylistView: View {
                             playAll()
                         } label: {
                             Label("播放全部", systemImage: "play.fill")
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.updateBlue)
                         }
                     }
                     Section {
@@ -350,7 +350,7 @@ struct CrossPlatformFavoritesView: View {
                                 source: .none)
                         } label: {
                             Label("播放全部", systemImage: "play.fill")
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.updateBlue)
                         }
                     }
                     Section {

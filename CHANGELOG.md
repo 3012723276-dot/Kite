@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta7 - 2026-12-24
+
+### Improved
+
+- Onboarding icons are now white and the Continue button is blue; the About page icon, multi-platform shelf icons, QQ Music badges and Play All, the selected category chip, and the Library login icon changed from red to blue.
+
+---
+
+### 改进
+
+- 新手引导图标改为白色、「继续」按钮改为蓝色；关于页图标、多平台货架图标、QQ 音乐徽标与「播放全部」、精选页选中分类、资料库登录图标由红色改为蓝色。
+
 ## iOS 0.1.7-Beta6 - 2026-12-24
 
 ### Added

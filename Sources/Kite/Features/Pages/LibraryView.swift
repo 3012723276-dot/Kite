@@ -55,7 +55,7 @@ struct LibraryView: View {
                 Section("我的音乐") {
                     NavigationLink(value: Destination.likedSongs) {
                         Label("我喜欢的音乐", systemImage: "heart.fill")
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.updateBlue)
                     }
                     NavigationLink(value: Destination.daily) {
                         Label("每日推荐", systemImage: "calendar")
@@ -94,7 +94,7 @@ struct LibraryView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.badge.plus")
                                 .font(.system(size: 32))
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.updateBlue)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("登录网易云音乐")
                                     .font(.headline)
@@ -183,7 +183,7 @@ struct LikedSongsView: View {
                     .frame(minHeight: 240)
                     Button("登录") { openLogin() }
                         .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .tint(Theme.updateBlue)
                     PlayerClearanceSpacer()
                 }
             }

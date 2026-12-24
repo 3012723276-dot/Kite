@@ -82,7 +82,7 @@ struct QQMusicBrowseView: View {
                         .frame(minHeight: 180)
                     Button("重试") { Task { await loadToplists(force: true) } }
                         .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .tint(Theme.updateBlue)
                 }
             } else if toplists.isEmpty {
                 EmptyStateView(icon: "chart.bar", title: "暂无排行榜数据")
@@ -215,7 +215,7 @@ struct QishuiScenesView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Image(systemName: scene.systemImage)
                                     .font(.system(size: 26))
-                                    .foregroundStyle(Theme.accent)
+                                    .foregroundStyle(Theme.updateBlue)
                                 Text(scene.title)
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(.primary)
@@ -266,7 +266,7 @@ struct QishuiSceneDetailView: View {
                             .frame(minHeight: 220)
                         Button("重试") { Task { await load() } }
                             .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
+                            .tint(Theme.updateBlue)
                     }
                 } else {
                     if !neteasePlaylists.isEmpty {

@@ -7,7 +7,7 @@ struct AboutView: View {
     /// Test-build channel label for the current beta round. The bundle
     /// version itself is injected by the packaging flow and shown as-is;
     /// this label only marks which test channel the build belongs to.
-    static let testChannel = "0.1.7-Beta6"
+    static let testChannel = "0.1.7-Beta7"
 
     private var bundleVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -23,7 +23,7 @@ struct AboutView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(Theme.updateBlue)
                     Text("Kite")
                         .font(.title2.weight(.semibold))
                     Text("网易云音乐第三方客户端 · 数据来自网易云音乐")
