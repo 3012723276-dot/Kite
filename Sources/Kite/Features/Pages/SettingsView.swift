@@ -10,6 +10,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @State private var navigationPath: [SettingsPage] = []
+    #else
+    @State private var showOnboarding = false
     #endif
 
     private enum SettingsPage: Hashable {
@@ -197,8 +199,35 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            #if os(iOS)
+            Section("通用") {
+                Button {
+                    showOnboarding = true
+                } label: {
+                    Label("新手引导", systemImage: "hand.wave")
+                }
+            }
+            #endif
+
             Section("关于") {
                 LabeledContent("Kite", value: appVersion)
+                #if os(iOS)
+                NavigationLink {
+                    AboutView()
+                } label: {
+                    Label("关于 Kite", systemImage: "info.circle")
+                }
+                NavigationLink {
+                    DisclaimerView()
+                } label: {
+                    Label("免责声明", systemImage: "doc.text")
+                }
+                NavigationLink {
+                    RunLogView()
+                } label: {
+                    Label("运行日志", systemImage: "list.bullet.rectangle")
+                }
+                #endif
                 #if os(iOS)
                 Button {
                     IOSUpdater.shared.check(interactive: true)
@@ -244,6 +273,12 @@ struct SettingsView: View {
             }
             #endif
         }
+        #if os(iOS)
+        .sheet(isPresented: $showOnboarding) {
+            OnboardingView()
+                .environmentObject(settings)
+        }
+        #endif
     }
 
     private var appVersion: String {

@@ -92,6 +92,13 @@ enum Destination: Hashable {
     case collections
     case cloud
     case search(String)
+    // Stage 1 (Coda parity, iOS entries): standalone library / liked songs
+    // and the about, disclaimer and run-log pages.
+    case library
+    case likedSongs
+    case about
+    case disclaimer
+    case runLog
 }
 
 extension Array where Element == Destination {
@@ -131,6 +138,16 @@ struct DestinationsModifier: ViewModifier {
                     CloudView()
                 case .search(let query):
                     SearchView(query: query)
+                case .library:
+                    LibraryView()
+                case .likedSongs:
+                    LikedSongsView()
+                case .about:
+                    AboutView()
+                case .disclaimer:
+                    DisclaimerView()
+                case .runLog:
+                    RunLogView()
                 }
             }
             .playerContentInset()
