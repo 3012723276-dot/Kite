@@ -48,6 +48,24 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Section("播放") {
+                #if os(iOS)
+                // Beta8: tiers and names follow the effective 播放源
+                // (manual pin, else head of 播放源顺序）.
+                Picker("音质", selection: Binding(
+                    get: {
+                        settings.effectivePlaybackSource.selectedTier(
+                            for: settings.audioQuality)
+                    },
+                    set: { settings.audioQuality = $0 }
+                )) {
+                    ForEach(settings.effectivePlaybackSource.qualityTiers) { quality in
+                        Text(settings.effectivePlaybackSource
+                            .qualityName(quality)).tag(quality)
+                            .foregroundStyle(quality == settings.effectivePlaybackSource.selectedTier(for: settings.audioQuality) ? .primary : .secondary)
+                    }
+                }
+                .tint(.secondary)
+                #else
                 Picker("音质", selection: $settings.audioQuality) {
                     ForEach(AudioQuality.allCases) { quality in
                         Text(quality.displayName).tag(quality)
@@ -55,6 +73,7 @@ struct SettingsView: View {
                     }
                 }
                 .tint(.secondary)
+                #endif
                 Text("无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -63,6 +82,13 @@ struct SettingsView: View {
                 Text("无版权或下架歌曲将从已启用音源中匹配播放")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                #if os(iOS)
+                NavigationLink {
+                    PlaybackSourceOrderView()
+                } label: {
+                    Label("播放源顺序", systemImage: "list.number")
+                }
+                #endif
             }
             #if os(macOS)
 

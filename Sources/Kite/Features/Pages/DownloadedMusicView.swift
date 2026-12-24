@@ -184,7 +184,8 @@ struct DownloadedMusicView: View {
 
     private func playAllButton(tracks: [Track]) -> some View {
         Button {
-            player.play(tracks: tracks, source: .none)
+            player.play(tracks: tracks, source: .none,
+                        preserveTrackSources: true)
         } label: {
             Label("播放全部", systemImage: "play.fill")
                 .font(.system(size: 12.5, weight: .semibold))

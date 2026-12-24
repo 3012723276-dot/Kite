@@ -128,6 +128,15 @@ final class PlayerService: ObservableObject {
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var servedQuality: String?
     @Published private(set) var unblockSource: String?
+    /// Beta8: which 播放源 is serving the current track (nil for
+    /// local files). Drives the player menu's checked row and the
+    /// quality names.
+    @Published private(set) var currentPlaybackSource: PlaybackSourceID?
+    /// Beta8: queues whose tracks carry an explicit platform link
+    /// (local aggregate playlists, platform playlists, aggregate
+    /// search, downloads) keep their own source; other queues follow
+    /// the manual pin / 播放源顺序 chain.
+    private var preserveTrackSources = false
     @Published private(set) var isTrial = false
     let clock = PlaybackClock()
     let lyricsCursor = LyricsCursor()
@@ -361,10 +370,12 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil) {
+              context: PlayContext? = nil,
+              preserveTrackSources: Bool = false) {
         guard !tracks.isEmpty else { return }
         if let context { recordRecent(context) }
         isFMMode = false
+        self.preserveTrackSources = preserveTrackSources
         queue = tracks
         self.source = source
         playNextList.removeAll()
@@ -385,6 +396,18 @@ final class PlayerService: ObservableObject {
         } else {
             play(tracks: [track], source: .none)
         }
+    }
+
+    /// Beta8: manual 播放源 switch from the player menu. Pins the
+    /// source (persisted, ahead of the order) and restarts the
+    /// current song from the matched track on that platform.
+    /// Subsequent queue tracks follow the pin, falling back down the
+    /// order when a song is missing there.
+    func switchPlaybackSource(to source: PlaybackSourceID,
+                              matchedTrack: Track) {
+        SettingsManager.shared.preferredPlaybackSource = source
+        preserveTrackSources = false
+        startPlaying(matchedTrack)
     }
 
     /// Insert a track right after the current one.
@@ -579,6 +602,7 @@ final class PlayerService: ObservableObject {
     func startFM() {
         guard !isFMMode || !isPlaying else { return }
         recordRecent(.fm)
+        preserveTrackSources = false
         isFMMode = true
         shuffleEnabled = false
         repeatMode = .off
@@ -707,6 +731,7 @@ final class PlayerService: ObservableObject {
         pendingAudioResourceLoader = nil
         scrobbleIfNeeded(completed: false)
         currentTrack = track
+        currentPlaybackSource = PlaybackSourceID.of(track)
         playbackAccountID = AccountStore.shared.profile?.userId
         progress = resumeAt
         duration = track.duration
@@ -753,7 +778,8 @@ final class PlayerService: ObservableObject {
     private func resolveAndLoad(_ track: Track, generation: Int,
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
-                                resumeAt: TimeInterval = 0) async {
+                                resumeAt: TimeInterval = 0,
+                                rerouted: Bool = false) async {
         // Imported local files play straight from disk: no URL resolution,
         // no cache, no unblock. A missing file is simply unplayable.
         if track.isLocal {
@@ -771,6 +797,44 @@ final class PlayerService: ObservableObject {
             _ = await installResolvedAsset(asset, for: track, generation: generation,
                                            durationMS: durationMS, resumeAt: resumeAt)
             return
+        }
+
+        // Beta8: follow the manual pin / 播放源顺序 chain. The first
+        // source that has this song serves it; the track's own source
+        // always matches itself, so the chain can only move playback
+        // to an earlier source. Explicit-link queues opt out via
+        // `preserveTrackSources`.
+        if !preserveTrackSources, !rerouted, !usesOfflineQueue,
+           let own = PlaybackSourceID.of(track) {
+            let settings = SettingsManager.shared
+            let chain = PlaybackSourceID.fallbackChain(
+                manual: settings.preferredPlaybackSource,
+                order: settings.playbackSourceOrder)
+            if chain.first != own {
+                for source in chain {
+                    if source == own { break }
+                    if source == .plugin,
+                       !PlaybackSourceMatcher.pluginSourceAvailable {
+                        continue
+                    }
+                    guard let matched = await PlaybackSourceMatcher.match(
+                        track, on: source) else { continue }
+                    guard generation == resolveGeneration else { return }
+                    currentTrack = matched
+                    currentPlaybackSource = source
+                    duration = matched.duration
+                    NowPlayingManager.shared.updateMetadata(
+                        for: matched, duration: matched.duration)
+                    Task {
+                        await loadLyrics(for: matched,
+                                         generation: generation)
+                    }
+                    await resolveAndLoad(matched, generation: generation,
+                                         resumeAt: resumeAt,
+                                         rerouted: true)
+                    return
+                }
+            }
         }
 
         // Stage 5: QQ / plugin-platform tracks resolve through their own

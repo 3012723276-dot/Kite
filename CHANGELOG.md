@@ -13,6 +13,7 @@
 
 - Multi-platform account switcher in the My tab: the header account now has a chevron-down switch mark after the nickname. Tapping it lists every signed-in platform account (NetEase, QQ Music, Soda Music) with avatar, nickname and a small platform caption at the right edge, plus an Add Account row into the sign-in center. Tap an account to make it the header account (persisted across relaunch; the header never shows the platform name), or swipe right on an account to delete it after a final confirmation — deleting signs out of that platform only and leaves local playlists and downloads untouched, and deleting the displayed account falls back to another signed-in account.
 - Membership badges synced from each account (NetEase Vinyl VIP/SVIP with level, QQ Music Green Diamond / Luxury Green Diamond / SVIP with level, Soda membership), drawn to echo each platform's own VIP mark. Badges are hidden by default: turn on Settings → Appearance → Show Membership Badge (between Language and Open Album on Artwork Tap) to show the current membership level after the nickname in My and in the switcher list. A platform that reports no membership data shows no badge — levels are never fabricated.
+- Playback source switching: the player menu gains a Playback Source entry between Song Comments and Quality, listing NetEase Music, QQ Music, Soda Music and plugins (when a search-capable plugin is enabled). The source in use sits on top with a checkmark, the rest follow your source order; each source is matched against the current song (title, artist, duration) and greyed out when that platform has no such song. Tapping a source restarts the song from that platform and pins it for the following songs (falling back down the order on a miss) until the next manual switch. Quality tiers and names follow the current source (QQ Music: Standard / High Quality / SQ Lossless / Hi-Res; NetEase: Standard / Higher / Exhigh / Lossless / Hi-Res) in both the player menu and Settings. Settings → Playback gains Playback Source Order (after the gray-song unlock note): drag to reorder, and playback then prefers the first source that has each song — except songs with an explicit platform link in a local aggregate playlist, which always play from their own platform.
 
 ---
 
@@ -20,6 +21,7 @@
 
 - 「我的」多平台账号切换：顶部账号昵称后新增向下切换标志，点击展开所有已登录平台账号（网易云、QQ音乐、汽水音乐），每行显示头像、昵称，最右边小字标注平台名，列表最后有「添加账号」进入登录中心继续添加。点击账号即切换为顶部显示账号并持久保存（顶部不显示平台名）；右划账号可删除，删除前有最后确认，删除只退出该平台账号，本地歌单与下载不受影响，删掉当前显示账号会自动切到另一个已登录账号。
 - 会员标识同步各账号真实等级（网易云黑胶VIP/SVIP等级、QQ音乐绿钻/豪华绿钻/SVIP等级、汽水会员），样式尽量还原各应用原始 VIP 标识。标识默认不显示：在设置 → 外观 →「显示会员标识」（位于「语言」与「点击封面打开专辑」之间）手动打开后，「我的」账号昵称后与切换列表中才显示当前会员等级。平台未返回会员数据时不显示标识，不假造等级。
+- 播放源切换：播放页菜单在「歌曲评论」与「音质」之间新增「播放源」，列出网易云音乐、QQ音乐、汽水音乐与插件（有可用搜索插件时显示）。当前使用的播放源置顶并打勾，其余按播放源顺序排列；打开时逐个平台匹配当前歌曲（歌名、歌手、时长），没有这首歌的平台灰色不可点。点击切换后当前歌曲从该平台重新播放，并持续用于后续歌曲（找不到时按顺序回退），直至下次手动切换。音质档位与称呼随当前播放源变化（QQ音乐：标准/高品质/SQ无损/Hi-Res；网易云：标准/较高/极高/无损/Hi-Res），播放页菜单与设置里同步。设置 → 播放新增「播放源顺序」（在灰色歌曲解锁说明之后）：可拖拽排序，放歌默认优先用排在前面的播放源匹配，找不到依次用下一个；本地聚合歌单里带平台链接的歌曲始终用其对应平台播放，不被顺序改走。
 
 ## iOS 0.1.7-Beta7 - 2026-12-24
 

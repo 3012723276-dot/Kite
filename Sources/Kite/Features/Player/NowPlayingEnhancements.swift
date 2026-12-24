@@ -95,19 +95,28 @@ struct FluidBackdropLayer: View {
 /// 音质切换菜单项 — shared by the compact and regular more-menus.
 /// Changing quality re-resolves the *next* track and prefetch; the
 /// current track keeps playing untouched (SettingsManager semantics).
+/// Beta8: tiers and names follow the current 播放源 (QQ says
+/// 高品质/SQ无损， NetEase 极高/无损…).
 struct NowPlayingQualityMenu: View {
     @EnvironmentObject private var settings: SettingsManager
+    @EnvironmentObject private var player: PlayerService
+
+    private var source: PlaybackSourceID {
+        player.currentPlaybackSource ?? settings.effectivePlaybackSource
+    }
 
     var body: some View {
         Menu {
-            ForEach(AudioQuality.allCases) { quality in
+            ForEach(source.qualityTiers) { quality in
                 Button {
                     settings.audioQuality = quality
                 } label: {
-                    if quality == settings.audioQuality {
-                        Label(quality.displayName, systemImage: "checkmark")
+                    if quality == source.selectedTier(
+                        for: settings.audioQuality) {
+                        Label(source.qualityName(quality),
+                              systemImage: "checkmark")
                     } else {
-                        Text(quality.displayName)
+                        Text(source.qualityName(quality))
                     }
                 }
             }
@@ -115,6 +124,99 @@ struct NowPlayingQualityMenu: View {
             Text("切换音质后对下一首与预取生效，当前歌曲不中断")
         } label: {
             Label("音质", systemImage: "waveform")
+        }
+    }
+}
+
+/// Beta8: 播放源切换 — between 歌曲评论 and 音质 in the more menu.
+/// The source in use sits on top with a checkmark; the rest follow
+/// the user's 播放源顺序. Each source is matched against the current
+/// song when the track changes: no match greys the row out, and
+/// while matching it shows a loading state instead of guessing.
+/// Tapping a source pins it and restarts the song from that
+/// platform's copy.
+struct NowPlayingSourceMenu: View {
+    @EnvironmentObject private var settings: SettingsManager
+    @EnvironmentObject private var player: PlayerService
+
+    /// Matched track per source; a missing key means still matching,
+    /// a nil value means that platform has no such song.
+    @State private var matches: [PlaybackSourceID: Track?] = [:]
+    @State private var matchedTrackID: Int?
+
+    private var current: PlaybackSourceID? {
+        player.currentPlaybackSource
+    }
+
+    private var orderedSources: [PlaybackSourceID] {
+        PlaybackSourceID.menuOrder(
+            current: current, order: settings.playbackSourceOrder)
+            .filter {
+                $0 != .plugin
+                    || PlaybackSourceMatcher.pluginSourceAvailable
+            }
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(orderedSources) { source in
+                sourceRow(source)
+            }
+        } label: {
+            Label("播放源", systemImage: "antenna.radiowaves.left.and.right")
+        }
+        .task(id: player.currentTrack?.id) {
+            await loadMatches()
+        }
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ source: PlaybackSourceID) -> some View {
+        if source == current {
+            Button {} label: {
+                Label(source.displayName, systemImage: "checkmark")
+            }
+            .disabled(true)
+        } else if let matched = matches[source] {
+            if let matched {
+                Button {
+                    player.switchPlaybackSource(to: source,
+                                                matchedTrack: matched)
+                } label: {
+                    Text(source.displayName)
+                }
+            } else {
+                Button {} label: {
+                    Text(source.displayName)
+                }
+                .disabled(true)
+            }
+        } else {
+            Button {} label: {
+                Label {
+                    Text(source.displayName)
+                } icon: {
+                    ProgressView()
+                }
+            }
+            .disabled(true)
+        }
+    }
+
+    private func loadMatches() async {
+        guard let track = player.currentTrack, !track.isLocal else {
+            matches = [:]
+            matchedTrackID = nil
+            return
+        }
+        guard matchedTrackID != track.id else { return }
+        matchedTrackID = track.id
+        matches = [:]
+        for source in orderedSources where source != current {
+            let matched = await PlaybackSourceMatcher.match(
+                track, on: source)
+            guard matchedTrackID == track.id else { return }
+            matches[source] = matched
         }
     }
 }
@@ -143,7 +245,6 @@ struct RegularNowPlayingMenu: View {
                         Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
                     Divider()
-                    NowPlayingQualityMenu()
                     Button {
                         withAnimation(AppAnimation.standard) {
                             showComments.toggle()
@@ -151,6 +252,8 @@ struct RegularNowPlayingMenu: View {
                     } label: {
                         Label("歌曲评论", systemImage: "text.bubble")
                     }
+                    NowPlayingSourceMenu()
+                    NowPlayingQualityMenu()
                     SleepTimerMenu(player: player)
                 } label: {
                     Image(systemName: "ellipsis")

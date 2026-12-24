@@ -161,6 +161,8 @@ final class SettingsManager: ObservableObject {
         static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
         static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let showMembershipBadge = "settings.showMembershipBadge"
+        static let playbackSourceOrder = "settings.playbackSourceOrder"
+        static let preferredPlaybackSource = "settings.preferredPlaybackSource"
         static let enableAudioCache = "settings.enableAudioCache"
         static let enablePluginAudioSources = "settings.enablePluginAudioSources"
         static let pluginSourcePriority = "settings.pluginSourcePriority"
@@ -451,6 +453,39 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Beta8: 播放源顺序 — playback prefers the first source that has
+    /// the song, walking down this order on a miss. Reorderable in
+    /// Settings → 播放 → 播放源顺序 (iOS).
+    @Published var playbackSourceOrder: [PlaybackSourceID] {
+        didSet {
+            UserDefaults.standard.set(
+                playbackSourceOrder.map(\.rawValue),
+                forKey: Keys.playbackSourceOrder)
+        }
+    }
+
+    /// Beta8: source pinned by a manual switch in the player menu.
+    /// Sits ahead of `playbackSourceOrder` and persists until the
+    /// next manual switch.
+    @Published var preferredPlaybackSource: PlaybackSourceID? {
+        didSet {
+            if let preferredPlaybackSource {
+                UserDefaults.standard.set(
+                    preferredPlaybackSource.rawValue,
+                    forKey: Keys.preferredPlaybackSource)
+            } else {
+                UserDefaults.standard.removeObject(
+                    forKey: Keys.preferredPlaybackSource)
+            }
+        }
+    }
+
+    /// The source playback currently aims at: the manual pin when
+    /// set, otherwise the head of the order.
+    var effectivePlaybackSource: PlaybackSourceID {
+        preferredPlaybackSource ?? playbackSourceOrder.first ?? .netease
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         hasSeenOnboarding = defaults.object(forKey: Keys.hasSeenOnboarding) as? Bool ?? false
@@ -459,6 +494,11 @@ final class SettingsManager: ObservableObject {
         coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
         showMembershipBadge = defaults.object(
             forKey: Keys.showMembershipBadge) as? Bool ?? false
+        playbackSourceOrder = PlaybackSourceID.normalizedOrder(
+            defaults.stringArray(forKey: Keys.playbackSourceOrder) ?? [])
+        preferredPlaybackSource = defaults.string(
+            forKey: Keys.preferredPlaybackSource)
+            .flatMap(PlaybackSourceID.init(rawValue:))
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.

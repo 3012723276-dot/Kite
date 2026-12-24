@@ -589,7 +589,8 @@ struct LocalPlaylistDetailView: View {
                         ForEach(playlist.entries) { entry in
                             Button {
                                 player.play(tracks: playlist.tracks, source: .none,
-                                            startAt: entry.track)
+                                            startAt: entry.track,
+                                            preserveTrackSources: true)
                             } label: {
                                 entryRow(entry)
                             }
@@ -669,7 +670,8 @@ struct LocalPlaylistDetailView: View {
                 Spacer(minLength: 0)
             }
             Button {
-                player.play(tracks: playlist.tracks, source: .none)
+                player.play(tracks: playlist.tracks, source: .none,
+                                            preserveTrackSources: true)
             } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .font(.system(size: 15, weight: .semibold))

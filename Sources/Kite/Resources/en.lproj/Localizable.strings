@@ -845,3 +845,8 @@
 "删除%@账号「%@」？" = "Delete %@ account "%@"?";
 "删除后将退出该平台账号，需要重新登录才能恢复；本地歌单和下载不受影响。" = "This signs out of that platform account; you will need to sign in again to restore it. Local playlists and downloads are not affected.";
 "已删除%@账号" = "Deleted %@ account";
+"播放源" = "Playback Source";
+"播放源顺序" = "Playback Source Order";
+"高品质" = "High Quality";
+"SQ无损" = "SQ Lossless";
+"放歌时按此顺序优先匹配播放，找不到自动用下一个；本地歌单里带平台链接的歌曲直接用其平台播放。播放页手动切换的播放源优先于此顺序。" = "Songs play from the first source in this order that has them, falling through to the next on a miss. Songs with a platform link in a local playlist play from their own platform. A source switched manually in the player takes priority over this order.";

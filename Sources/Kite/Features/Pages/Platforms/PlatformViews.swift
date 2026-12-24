@@ -224,7 +224,8 @@ struct AggregateSearchView: View {
     private func play(_ ref: PlatformTrackRef, in group: PlatformResultGroup) {
         let tracks = group.tracks.map { Track(platformRef: $0) }
         player.play(tracks: tracks, source: .none,
-                    startAt: Track(platformRef: ref))
+                    startAt: Track(platformRef: ref),
+                    preserveTrackSources: true)
     }
 
     private func load(force: Bool = false) async {
@@ -324,7 +325,8 @@ struct PlatformPlaylistView: View {
     }
 
     private func playAll() {
-        player.play(tracks: tracks.map { Track(platformRef: $0) }, source: .none)
+        player.play(tracks: tracks.map { Track(platformRef: $0) }, source: .none,
+                    preserveTrackSources: true)
     }
 
     private func importToLocalPlaylist() {
@@ -340,7 +342,8 @@ struct PlatformPlaylistView: View {
 
     private func play(_ ref: PlatformTrackRef) {
         player.play(tracks: tracks.map { Track(platformRef: $0) }, source: .none,
-                    startAt: Track(platformRef: ref))
+                    startAt: Track(platformRef: ref),
+                    preserveTrackSources: true)
     }
 
     private func load() async {

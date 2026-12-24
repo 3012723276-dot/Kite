@@ -1431,6 +1431,8 @@ private struct CompactTrackHeader: View {
                             Label("歌曲评论", systemImage: "text.bubble")
                         }
 
+                        NowPlayingSourceMenu()
+
                         NowPlayingQualityMenu()
 
                         SleepTimerMenu(player: player)
@@ -2275,6 +2277,8 @@ private struct MinimalTrackInfoRow: View {
             Divider()
 
             #if os(iOS)
+            NowPlayingSourceMenu()
+
             NowPlayingQualityMenu()
 
             SleepTimerMenu(player: player)
