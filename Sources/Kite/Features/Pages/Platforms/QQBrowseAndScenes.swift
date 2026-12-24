@@ -215,7 +215,7 @@ struct QishuiScenesView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Image(systemName: scene.systemImage)
                                     .font(.system(size: 26))
-                                    .foregroundStyle(Theme.updateBlue)
+                                    .foregroundStyle(Theme.accent)
                                 Text(scene.title)
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(.primary)
