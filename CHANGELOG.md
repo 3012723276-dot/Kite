@@ -7,6 +7,20 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta8 - 2026-12-24
+
+### Added
+
+- Multi-platform account switcher in the My tab: the header account now has a chevron-down switch mark after the nickname. Tapping it lists every signed-in platform account (NetEase, QQ Music, Soda Music) with avatar, nickname and a small platform caption at the right edge, plus an Add Account row into the sign-in center. Tap an account to make it the header account (persisted across relaunch; the header never shows the platform name), or swipe right on an account to delete it after a final confirmation — deleting signs out of that platform only and leaves local playlists and downloads untouched, and deleting the displayed account falls back to another signed-in account.
+- Membership badges synced from each account (NetEase Vinyl VIP/SVIP with level, QQ Music Green Diamond / Luxury Green Diamond / SVIP with level, Soda membership), drawn to echo each platform's own VIP mark. Badges are hidden by default: turn on Settings → Appearance → Show Membership Badge (between Language and Open Album on Artwork Tap) to show the current membership level after the nickname in My and in the switcher list. A platform that reports no membership data shows no badge — levels are never fabricated.
+
+---
+
+### 新增
+
+- 「我的」多平台账号切换：顶部账号昵称后新增向下切换标志，点击展开所有已登录平台账号（网易云、QQ音乐、汽水音乐），每行显示头像、昵称，最右边小字标注平台名，列表最后有「添加账号」进入登录中心继续添加。点击账号即切换为顶部显示账号并持久保存（顶部不显示平台名）；右划账号可删除，删除前有最后确认，删除只退出该平台账号，本地歌单与下载不受影响，删掉当前显示账号会自动切到另一个已登录账号。
+- 会员标识同步各账号真实等级（网易云黑胶VIP/SVIP等级、QQ音乐绿钻/豪华绿钻/SVIP等级、汽水会员），样式尽量还原各应用原始 VIP 标识。标识默认不显示：在设置 → 外观 →「显示会员标识」（位于「语言」与「点击封面打开专辑」之间）手动打开后，「我的」账号昵称后与切换列表中才显示当前会员等级。平台未返回会员数据时不显示标识，不假造等级。
+
 ## iOS 0.1.7-Beta7 - 2026-12-24
 
 ### Added

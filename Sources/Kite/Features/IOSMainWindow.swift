@@ -697,51 +697,14 @@ struct IOSLibraryView: View {
 
     private var list: some View {
         List {
-            // Profile / Login header
+            // Profile / Login header — Beta8 account switcher:
+            // current display account + chevron.down, expanding to
+            // every signed-in platform account (see
+            // AccountSwitcherView). Signed out everywhere it keeps
+            // the 登录音乐账号 entry.
             Section {
                 SyncedLoginButtons()
-                if let profile = account.profile {
-                    HStack(spacing: 14) {
-                        CachedAsyncImage(url: profile.avatarUrl?.resizedImageURL(128))
-                            .frame(width: 52, height: 52)
-                            .clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(profile.nickname)
-                                    .font(.headline)
-                                if profile.vipType > 0 {
-                                    VIPBadge()
-                                }
-                            }
-                            if let sig = profile.signature, !sig.isEmpty {
-                                Text(sig)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    Button {
-                        showLogin = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "person.crop.circle.badge.plus")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.primary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("登录音乐账号")
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                Text("网易云 / QQ音乐 / 汽水音乐扫码登录")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                    }
-                }
+                AccountSwitcherHeader(showLogin: $showLogin)
             }
 
             Section {

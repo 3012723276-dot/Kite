@@ -270,6 +270,62 @@ enum QQMusicClient {
         return try parseUserPlaylists(data)
     }
 
+    /// Signed-in account profile (nickname/avatar/绿钻·SVIP level)
+    /// for the account switcher. Tries the musicu login-user-info
+    /// module first, then the profile-homepage payload; the parser
+    /// is tolerant about field spellings, and a payload with no
+    /// usable profile still yields a placeholder account (QQ avatar
+    /// by uin) rather than an error — never a fabricated level.
+    static func accountProfile() async throws -> PlatformAccountInfo {
+        guard let uin = PlatformAccountStore.storedQQUin else {
+            throw ClientError.badResponse
+        }
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "req_1": [
+                "module": "music.UserInfo.userInfoServer",
+                "method": "GetLoginUserInfo",
+                "param": [String: Any](),
+            ],
+            "comm": ["uin": Int(uin) ?? 0, "format": "json",
+                     "ct": 24, "cv": 0],
+        ])
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        if let data = try? await fetch(request),
+           let info = parseAccountProfile(data, uin: uin),
+           info.nickname != String(localized: "QQ音乐账号") {
+            return info
+        }
+        // Fall back to the profile-homepage payload (creator block).
+        var components = URLComponents(
+            string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
+        components.queryItems = [
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "inCharset", value: "utf-8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "format", value: "json"),
+            .init(name: "platform", value: "h5"),
+            .init(name: "needNewCode", value: "1"),
+            .init(name: "cid", value: "205360838"),
+            .init(name: "ct", value: "20"),
+            .init(name: "userid", value: uin),
+            .init(name: "reqfrom", value: "1"),
+            .init(name: "reqtype", value: "0"),
+        ]
+        let data = try await fetch(components.url!)
+        return parseAccountProfile(data, uin: uin)
+            ?? PlatformAccountInfo(
+                platformID: platformID,
+                nickname: String(localized: "QQ音乐账号"),
+                avatarURL: "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=100",
+                membership: nil,
+                signature: nil)
+    }
+
     // MARK: - Play reporting
 
     /// Best-effort play report so listening in Kite counts on the
@@ -558,6 +614,84 @@ enum QQMusicClient {
         let subscribed = rows(dict(payload["mydiss"])["list"])
             .filter { ref in !created.contains { $0.playlistID == ref.playlistID } }
         return UserPlaylists(created: created, subscribed: subscribed)
+    }
+
+    /// Tolerant profile parser over either payload generation
+    /// (musicu `GetLoginUserInfo` or profile-homepage `creator`).
+    /// Nickname/avatar come from the first profile-shaped dict;
+    /// membership only from explicit vip fields — a generic user
+    /// `level` is not a 绿钻 level and is ignored on purpose.
+    static func parseAccountProfile(
+        _ data: Data, uin: String
+    ) -> PlatformAccountInfo? {
+        guard let root = try? jsonObject(data) else { return nil }
+
+        func collectDicts(_ value: Any, into: inout [[String: Any]]) {
+            if let dict = value as? [String: Any] {
+                into.append(dict)
+                for child in dict.values { collectDicts(child, into: &into) }
+            } else if let list = value as? [Any] {
+                for child in list { collectDicts(child, into: &into) }
+            }
+        }
+        var dicts: [[String: Any]] = []
+        collectDicts(root, into: &dicts)
+
+        let nicknameKeys = ["nick", "nickname", "name", "user_name"]
+        let avatarKeys = ["headpic", "headurl", "head_url", "avatar",
+                          "avatarurl", "avatar_url", "picurl"]
+        var nickname: String?
+        var avatar: String?
+        for dict in dicts {
+            if nickname == nil {
+                nickname = string(dict, nicknameKeys)
+            }
+            if avatar == nil {
+                avatar = string(dict, avatarKeys)
+            }
+            if nickname != nil, avatar != nil { break }
+        }
+
+        var membership: MembershipBadgeInfo?
+        for dict in dicts {
+            let svipLevel = int(dict, ["svip_level", "sviplevel"])
+            let isSVIP = int(dict, ["is_svip", "issvip", "svip"]) ?? 0
+            let greenLevel = int(dict, [
+                "green_vip_level", "greenviplevel", "vip_level",
+                "viplevel", "green_level",
+            ])
+            let isGreen = int(dict, [
+                "is_green_vip", "isgreenvip", "is_vip", "isvip",
+                "green_vip", "greenvip",
+            ]) ?? 0
+            let isLuxury = int(dict, [
+                "is_luxury_vip", "isluxuryvip", "luxury_vip",
+                "is_super_vip", "issupervip",
+            ]) ?? 0
+            if isSVIP > 0 || (svipLevel ?? 0) > 0 {
+                membership = MembershipBadgeInfo(
+                    kind: .qqSVIP, level: svipLevel)
+                break
+            }
+            if isLuxury > 0 {
+                membership = MembershipBadgeInfo(
+                    kind: .qqLuxuryGreenDiamond, level: greenLevel)
+                break
+            }
+            if isGreen > 0 || (greenLevel ?? 0) > 0 {
+                membership = MembershipBadgeInfo(
+                    kind: .qqGreenDiamond, level: greenLevel)
+                break
+            }
+        }
+
+        return PlatformAccountInfo(
+            platformID: platformID,
+            nickname: nickname ?? String(localized: "QQ音乐账号"),
+            avatarURL: avatar
+                ?? "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=100",
+            membership: membership,
+            signature: nil)
     }
 
     static func parseComments(_ data: Data,

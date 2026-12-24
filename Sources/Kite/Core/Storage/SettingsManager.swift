@@ -160,6 +160,7 @@ final class SettingsManager: ObservableObject {
         static let hasSeenOnboarding = "settings.hasSeenOnboarding"
         static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
         static let coverFlowEnabled = "settings.coverFlowEnabled"
+        static let showMembershipBadge = "settings.showMembershipBadge"
         static let enableAudioCache = "settings.enableAudioCache"
         static let enablePluginAudioSources = "settings.enablePluginAudioSources"
         static let pluginSourcePriority = "settings.pluginSourcePriority"
@@ -439,12 +440,25 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(coverFlowEnabled, forKey: Keys.coverFlowEnabled) }
     }
 
+    /// Beta8: show the membership badge （黑胶/绿钻/SVIP level) next
+    /// to the account nickname in「我的」and in the account
+    /// switcher list. Off by default; the user turns it on manually
+    /// in Settings → 外观， between 语言 and 点击封面打开专辑.
+    @Published var showMembershipBadge: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                showMembershipBadge, forKey: Keys.showMembershipBadge)
+        }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         hasSeenOnboarding = defaults.object(forKey: Keys.hasSeenOnboarding) as? Bool ?? false
         fluidNowPlayingBackground = defaults.object(
             forKey: Keys.fluidNowPlayingBackground) as? Bool ?? true
         coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
+        showMembershipBadge = defaults.object(
+            forKey: Keys.showMembershipBadge) as? Bool ?? false
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.

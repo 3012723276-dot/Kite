@@ -98,6 +98,65 @@ enum NeteaseAPI {
         return try client.decoded(AccountResponse.self, from: data).profile
     }
 
+    /// 黑胶/SVIP membership with level, from the membership info
+    /// endpoint the web client uses. Best-effort: returns nil when
+    /// the endpoint answers with nothing usable, and the caller
+    /// falls back to the profile's `vipType` (badge without level).
+    /// Never fabricates a level.
+    static func vipMembership() async -> MembershipBadgeInfo? {
+        for path in ["/music-vip-membership/front/vip/info", "/vip/info"] {
+            guard let data = try? await client.weapi(path),
+                  let info = parseVipMembership(data) else { continue }
+            return info
+        }
+        return nil
+    }
+
+    /// Tolerant parser for the membership payload: `data.associator`
+    /// is the 黑胶 package, `data.musicPackage` the music package,
+    /// and `data.redVipLevel` carries the SVIP level when present.
+    /// Pure so tests can pin the shapes.
+    static func parseVipMembership(_ data: Data) -> MembershipBadgeInfo? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        let payload = (root["data"] as? [String: Any]) ?? root
+
+        func int(_ dict: [String: Any], _ keys: [String]) -> Int? {
+            for key in keys {
+                if let value = dict[key] as? NSNumber {
+                    return value.intValue
+                }
+                if let value = dict[key] as? String {
+                    return Int(value)
+                }
+            }
+            return nil
+        }
+        func isActive(_ dict: [String: Any]) -> Bool {
+            // expireTime is epoch ms; 0/absent means no package.
+            if let expire = int(dict, ["expireTime", "expire_time"]) {
+                return expire > Int(Date().timeIntervalSince1970 * 1000)
+            }
+            return int(dict, ["vipCode", "vip_code"]) != nil
+        }
+
+        let associator = payload["associator"] as? [String: Any] ?? [:]
+        let musicPackage = payload["musicPackage"] as? [String: Any] ?? [:]
+        let redVipLevel = int(payload, ["redVipLevel", "red_vip_level"])
+        let associatorLevel = int(
+            associator, ["vipLevel", "vip_level", "level"])
+
+        if let redVipLevel, redVipLevel > 0 {
+            return MembershipBadgeInfo(kind: .neteaseSVIP,
+                                       level: redVipLevel)
+        }
+        if isActive(associator) || isActive(musicPackage) {
+            return MembershipBadgeInfo(kind: .neteaseVinyl,
+                                       level: associatorLevel)
+        }
+        return nil
+    }
+
     // MARK: - User library
 
     struct UserPlaylistsResponse: Decodable {

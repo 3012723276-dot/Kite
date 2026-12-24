@@ -114,6 +114,97 @@ enum SodaMusicClient {
         throw ClientError.playlistSyncUnavailable
     }
 
+    /// Signed-in account profile (nickname/avatar/membership) for
+    /// the account switcher. Luna has no documented profile
+    /// endpoint and may demand request signing; when every
+    /// candidate answers with nothing usable this returns a
+    /// placeholder account (no badge) instead of fake data.
+    static func accountProfile() async throws -> PlatformAccountInfo {
+        guard PlatformAccountStore.storedQishuiCookie != nil else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        for path in ["pc/me", "me/profile", "pc/user/profile",
+                     "pc/me/profile"] {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems()
+            guard let url = components.url,
+                  let data = try? await fetch(url),
+                  let info = parseAccountProfile(data) else { continue }
+            return info
+        }
+        return PlatformAccountInfo(
+            platformID: platformID,
+            nickname: String(localized: "汽水音乐账号"),
+            avatarURL: nil,
+            membership: nil,
+            signature: nil)
+    }
+
+    /// Tolerant profile parser: first nickname/avatar-shaped fields
+    /// anywhere in the payload; membership only from explicit vip
+    /// fields. Returns nil when no nickname is present at all.
+    static func parseAccountProfile(
+        _ data: Data
+    ) -> PlatformAccountInfo? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+
+        func collectDicts(_ value: Any, into: inout [[String: Any]]) {
+            if let dict = value as? [String: Any] {
+                into.append(dict)
+                for child in dict.values { collectDicts(child, into: &into) }
+            } else if let list = value as? [Any] {
+                for child in list { collectDicts(child, into: &into) }
+            }
+        }
+        var dicts: [[String: Any]] = []
+        collectDicts(root, into: &dicts)
+
+        var nickname: String?
+        var avatar: String?
+        var membership: MembershipBadgeInfo?
+        for dict in dicts {
+            if nickname == nil {
+                nickname = string(dict, [
+                    "nickname", "nick_name", "nick", "user_name",
+                    "name",
+                ])
+            }
+            if avatar == nil {
+                avatar = string(dict, [
+                    "avatar_url", "avatar", "avatar_thumb", "thumb_url",
+                    "head_url", "pic_url",
+                ])
+                // Luna often wraps images as {url_list: [...]}.
+                if avatar == nil,
+                   let wrapped = dict["avatar"] as? [String: Any],
+                   let urls = wrapped["url_list"] as? [String] {
+                    avatar = urls.first
+                }
+            }
+            if membership == nil {
+                let level = intValue(dict, [
+                    "vip_level", "member_level", "vipLevel",
+                ])
+                let isVIP = intValue(dict, [
+                    "is_vip", "vip_status", "is_member", "member_status",
+                ]) ?? 0
+                if isVIP > 0 || (level ?? 0) > 0 {
+                    membership = MembershipBadgeInfo(
+                        kind: .sodaVIP, level: level)
+                }
+            }
+        }
+        guard let nickname, !nickname.isEmpty else { return nil }
+        return PlatformAccountInfo(
+            platformID: platformID,
+            nickname: nickname,
+            avatarURL: avatar,
+            membership: membership,
+            signature: nil)
+    }
+
     /// Playlist detail for a synced 汽水 playlist, same best-effort
     /// contract as `userPlaylists`.
     static func playlistDetail(id: String) async throws

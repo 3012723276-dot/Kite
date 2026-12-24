@@ -157,6 +157,13 @@ struct SettingsView: View {
                     }
                 }
                 .tint(.secondary)
+                // Beta8: between 语言 and 点击封面打开专辑. Off by
+                // default; when on,「我的」shows the current
+                // account's membership level badge by the nickname.
+                #if os(iOS)
+                Toggle("显示会员标识", isOn: $settings.showMembershipBadge)
+                    .tint(.green)
+                #endif
                 Toggle("点击封面打开专辑", isOn: $settings.openAlbumOnArtworkClick)
                     .tint(.green)
                 #if os(iOS)

@@ -829,3 +829,19 @@
 "已导入到本地歌单「%@」（%lld 首）" = "Imported to local playlist “%@” (%lld songs)";
 "已登录汽水音乐，但暂无法同步歌单（接口未开放或需要签名）" = "Signed in to Soda Music, but playlist sync is unavailable (endpoint not open or requires signing)";
 "还没有本地聚合歌单，把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份" = "No local aggregate playlists yet. Put NetEase, QQ Music and Soda Music songs in one playlist, stored only on this phone, with backup export.";
+
+// Account switcher + membership badge (Beta8)
+"显示会员标识" = "Show Membership Badge";
+"切换账号" = "Switch Account";
+"添加账号" = "Add Account";
+"删除账号" = "Delete Account";
+"黑胶VIP" = "Vinyl VIP";
+"黑胶SVIP" = "Vinyl SVIP";
+"绿钻" = "Green Diamond";
+"豪华绿钻" = "Luxury Green Diamond";
+"汽水会员" = "Soda Member";
+"QQ音乐账号" = "QQ Music Account";
+"汽水音乐账号" = "Soda Music Account";
+"删除%@账号「%@」？" = "Delete %@ account "%@"?";
+"删除后将退出该平台账号，需要重新登录才能恢复；本地歌单和下载不受影响。" = "This signs out of that platform account; you will need to sign in again to restore it. Local playlists and downloads are not affected.";
+"已删除%@账号" = "Deleted %@ account";
