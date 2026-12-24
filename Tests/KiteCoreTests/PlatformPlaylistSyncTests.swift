@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct PlatformPlaylistSyncTests {
 
-    @Test("QQ profile homepage splits created and subscribed playlists")
+    @Test("QQ profile homepage: mymusic + mydiss are created playlists")
     func qqUserPlaylists() throws {
         let json = """
         {"code":0,"data":{
@@ -22,12 +22,14 @@ struct PlatformPlaylistSyncTests {
         }}
         """
         let result = try QQMusicClient.parseUserPlaylists(Data(json.utf8))
-        #expect(result.created.map(\.playlistID) == ["111", "222"])
         #expect(result.created.first?.title == "我喜欢")
         #expect(result.created.first?.trackCount == 42)
         #expect(result.created.allSatisfy { $0.platformID == "qqmusic" })
-        // A playlist that is also in mymusic is not repeated as subscribed.
-        #expect(result.subscribed.map(\.playlistID) == ["333"])
+        // mydiss.list is the created list (collected playlists are
+        // a different endpoint), so 333 is created too; a playlist
+        // also in mymusic (222) is not repeated.
+        #expect(result.created.map(\.playlistID) == ["111", "222", "333"])
+        #expect(result.subscribed.isEmpty)
     }
 
     @Test("QQ payload without data is an error, not an empty library")

@@ -30,10 +30,9 @@ struct LibraryView: View {
         #if os(iOS)
         settings.coverFlowEnabled
             && verticalSizeClass == .compact
-            && account.hasAuthCookie
-            && !(account.createdPlaylists.isEmpty
-                 && account.subscribedPlaylists.isEmpty
-                 && account.likedSongsPlaylist == nil)
+            && (account.hasAuthCookie
+                || PlatformAccountStore.storedQQUin != nil
+                || PlatformAccountStore.storedQishuiCookie != nil)
         #else
         false
         #endif
@@ -64,15 +63,32 @@ struct LibraryView: View {
 
     #if os(iOS)
     /// QQ: only the created bucket (collected playlists stay out
-    /// of 创建的歌单). Soda's account endpoint returns the user's
+    /// of 创建的歌单); the counts/titles and any failure are
+    /// logged — a silent empty created bucket is how Beta15 hid
+    /// the misclassification. Soda's account endpoint returns the user's
     /// own playlists without a created/collected split, so they
     /// are shown as returned; failure leaves the rows absent.
     private func loadPlatformCreatedPlaylists() async {
         async let qq: [PlatformPlaylistRef] = {
-            guard PlatformAccountStore.storedQQUin != nil,
-                  let playlists = try? await QQMusicClient.userPlaylists()
-            else { return [] }
-            return playlists.created
+            guard PlatformAccountStore.storedQQUin != nil else { return [] }
+            do {
+                let playlists = try await QQMusicClient.userPlaylists()
+                await MainActor.run {
+                    RunLogStore.shared.log(
+                        "资料库创建区 QQ歌单：创建\(playlists.created.count)个"
+                        + "（\(playlists.created.map(\.title).joined(separator: "、"))），"
+                        + "收藏\(playlists.subscribed.count)个不进创建区",
+                        category: "qqmusic")
+                }
+                return playlists.created
+            } catch {
+                await MainActor.run {
+                    RunLogStore.shared.log(
+                        "资料库创建区 QQ歌单同步失败：\(error.localizedDescription)",
+                        level: .warning, category: "qqmusic")
+                }
+                return []
+            }
         }()
         async let soda: [PlatformPlaylistRef] = {
             guard PlatformAccountStore.storedQishuiCookie != nil,

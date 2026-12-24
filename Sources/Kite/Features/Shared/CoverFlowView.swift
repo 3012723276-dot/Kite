@@ -71,7 +71,8 @@ enum CoverFlowMath {
 /// One cover in the flow. Playlists today; the shape is deliberately
 /// destination-based so albums can join without changing the component.
 struct CoverFlowItem: Identifiable, Hashable {
-    let id: Int
+    let id: String
+    let platformID: String
     let title: String
     let subtitle: String
     let coverURL: URL?
@@ -141,6 +142,7 @@ struct CoverFlowView: View {
                 Text(item.title)
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
+                PlatformBadge(platformID: item.platformID)
                 Text(item.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -220,10 +222,12 @@ struct CoverFlowView: View {
     }
 }
 
-/// Playlist covers for the library, in library order: liked first, then
-/// created, then subscribed, de-duplicated by playlist id.
+/// Playlist covers: 网易云 + QQ音乐 + 汽水音乐 created/subscribed
+/// and liked lists. Platform rows load async; not logged in / sync
+/// failure shows nothing for that platform.
 struct PlaylistCoverFlowPage: View {
     @EnvironmentObject private var account: AccountStore
+    @State private var platformItems: [CoverFlowItem] = []
 
     var items: [CoverFlowItem] {
         var seen = Set<Int>()
@@ -235,7 +239,8 @@ struct PlaylistCoverFlowPage: View {
         }
         return playlists.map { playlist in
             CoverFlowItem(
-                id: playlist.id,
+                id: "netease:\(playlist.id)",
+                platformID: "netease",
                 title: playlist.isLikedSongsList
                     ? AppLanguageBundle.localizedString("我喜欢的音乐")
                     : playlist.name,
@@ -243,11 +248,41 @@ struct PlaylistCoverFlowPage: View {
                 coverURL: playlist.coverURL?.resizedImageURL(512),
                 destination: .playlist(playlist.id)
             )
-        }
+        } + platformItems
     }
 
     var body: some View {
         CoverFlowView(items: items)
+            .task { await loadPlatforms() }
+    }
+
+    private func loadPlatforms() async {
+        var loaded: [CoverFlowItem] = []
+        if PlatformAccountStore.storedQQUin != nil,
+           let qq = try? await QQMusicClient.userPlaylists() {
+            loaded += Self.items(qq.created + qq.subscribed)
+        }
+        if PlatformAccountStore.storedQishuiCookie != nil,
+           let soda = try? await SodaMusicClient.userPlaylists() {
+            loaded += Self.items(soda)
+        }
+        var seen = Set<String>()
+        platformItems = loaded.filter { seen.insert($0.id).inserted }
+    }
+
+    private static func items(_ refs: [PlatformPlaylistRef]) -> [CoverFlowItem] {
+        refs.map { ref in
+            CoverFlowItem(
+                id: ref.id,
+                platformID: ref.platformID,
+                title: ref.title,
+                subtitle: ref.trackCount.map {
+                    String(localized: "\($0) 首")
+                } ?? "",
+                coverURL: ref.coverURL.flatMap(URL.init(string:)),
+                destination: .platformPlaylist(ref)
+            )
+        }
     }
 }
 #endif

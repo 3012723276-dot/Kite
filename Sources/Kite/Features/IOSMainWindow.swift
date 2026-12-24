@@ -635,10 +635,9 @@ struct IOSLibraryView: View {
     private var showsCoverFlow: Bool {
         settings.coverFlowEnabled
             && verticalSizeClass == .compact
-            && account.hasAuthCookie
-            && !(account.createdPlaylists.isEmpty
-                 && account.subscribedPlaylists.isEmpty
-                 && account.likedSongsPlaylist == nil)
+            && (account.hasAuthCookie
+                || PlatformAccountStore.storedQQUin != nil
+                || PlatformAccountStore.storedQishuiCookie != nil)
     }
 
     var body: some View {

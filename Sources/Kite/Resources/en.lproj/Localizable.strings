@@ -923,3 +923,23 @@
 "汽水音乐未能提供播放地址：接口未返回数据（需要签名或登录态失效），请重新扫码登录后重试" = "Soda Music returned no stream URL (signing required or sign-in expired). Scan to sign in again and retry";
 "网页端登录：用另一台设备的抖音扫码，登录后点右上角「保存登录态」。" = "Web sign-in: scan with Douyin on another device, then tap Save Sign-in at top right";
 "请自备两台设备，用另一台设备的汽水音乐 App 扫码登录" = "Use two devices: scan with the Soda Music app on the other device";
+
+"QQ扫码" = "Scan with QQ";
+
+"微信扫码" = "Scan with WeChat";
+
+"登录方式" = "Sign-in method";
+
+"使用微信扫码登录 QQ音乐" = "Scan with WeChat to sign in to QQ Music";
+
+"使用 QQ 或微信扫码登录" = "Scan with QQ or WeChat to sign in";
+
+"打开 %@，扫一扫登录" = "Open %@ and scan to sign in";
+
+"等待 %@ 确认…" = "Waiting for %@ confirmation…";
+
+"请在 %@ 上确认" = "Please confirm in %@";
+
+"%@，请在 %@ 上确认" = "%@, please confirm in %@";
+
+"只有一台设备？截图二维码，到 %@ 的扫一扫里选择相册识别，然后回到这里即可" = "Only one device? Screenshot the QR code, recognize it from the album in %@'s scanner, then come back here";

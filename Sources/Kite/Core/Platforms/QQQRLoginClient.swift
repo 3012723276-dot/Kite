@@ -19,6 +19,9 @@ final class QQQRLoginClient {
     static let appID = "716027609"
     static let daid = "383"
     static let thirdPartyAppID = "100497308"
+    /// QQ Music's WeChat Open Platform app id (public, shipped in
+    /// y.qq.com pages) for the 微信扫码 channel.
+    static let weChatAppID = "wx48db31d50e334801"
 
     enum LoginError: LocalizedError {
         case badResponse
@@ -418,6 +421,139 @@ final class QQQRLoginClient {
         return codes.isEmpty ? "none" : codes.joined(separator: "/")
     }
 
+
+    // MARK: - WeChat QR channel
+
+    enum WeChatPollStatus: Equatable {
+        case waiting
+        case scanned
+        case expired
+        case refused
+        case confirmed(code: String)
+    }
+
+    /// Fetches a WeChat QR code: the qrconnect page carries the
+    /// uuid, the QR image lives under /connect/qrcode/<uuid>.
+    func fetchWeChatQRCode() async throws -> (imageData: Data, uuid: String) {
+        var page = URLComponents(
+            string: "https://open.weixin.qq.com/connect/qrconnect")!
+        page.queryItems = [
+            .init(name: "appid", value: Self.weChatAppID),
+            .init(name: "scope", value: "snsapi_login"),
+            .init(name: "redirect_uri",
+                  value: "https://y.qq.com/wkframe/client/login_success.html"),
+            .init(name: "state", value: "state"),
+            .init(name: "login_type", value: "jssdk"),
+            .init(name: "self_redirect", value: "false"),
+        ]
+        let data = try await get(page.url!, referer: "https://y.qq.com/")
+        let text = String(data: data, encoding: .utf8) ?? ""
+        guard let uuid = Self.weChatUUID(in: text) else {
+            await logFailure("QQ微信扫码登录：qrconnect 未返回 uuid")
+            throw LoginError.stageFailed("wechat: no uuid")
+        }
+        let imageURL = URL(string:
+            "https://open.weixin.qq.com/connect/qrcode/\(uuid)")!
+        let (image, _) = try await perform(
+            URLRequest(url: imageURL), referer: "https://open.weixin.qq.com/")
+        guard Self.isImageData(image) else {
+            await logFailure("QQ微信扫码登录：二维码非图片数据")
+            throw LoginError.qrBadImage
+        }
+        return (image, uuid)
+    }
+
+    func pollWeChat(uuid: String) async throws -> WeChatPollStatus {
+        var components = URLComponents(
+            string: "https://lp.open.weixin.qq.com/connect/l/qrconnect")!
+        components.queryItems = [.init(name: "uuid", value: uuid)]
+        let data = try await get(components.url!,
+                                 referer: "https://open.weixin.qq.com/")
+        return Self.parseWeChatPoll(
+            String(data: data, encoding: .utf8) ?? "")
+    }
+
+    /// Trades the WeChat code via music.login.LoginServer/Login
+    /// (tmeLoginType=1 + strAppid; the QQ OAuth QQLogin channel
+    /// rejects wx codes with 1000). Returns the cookie header to
+    /// store in the Keychain, same shape as the QQ channel.
+    func exchangeWeChatCode(_ code: String) async throws -> String {
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "comm": ["g_tk": 5381, "platform": "yqq", "ct": 24,
+                     "cv": 0, "tmeLoginType": 1],
+            "req": ["module": "music.login.LoginServer",
+                    "method": "Login",
+                    "param": ["code": code,
+                              "strAppid": Self.weChatAppID]],
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await perform(request)
+        guard var fields = Self.parseCredential(
+            data, loginType: "2", tmeLoginType: "1") else {
+            await logFailure(
+                "QQ微信扫码登录：Login 未返回 musickey，code=\(Self.responseCodes(data))")
+            throw LoginError.stageFailed("wechat exchange")
+        }
+        await logFailure(
+            "QQ微信扫码登录 cookie 名：\(fields.keys.sorted().joined(separator: ","))")
+        let header = Self.cookieHeader(from: fields)
+        guard PlatformAccountStore.isPlausibleQQCookie(header) else {
+            await logFailure("QQ微信扫码登录：换取登录态不完整")
+            throw LoginError.stageFailed("wechat cookie")
+        }
+        return header
+    }
+
+    nonisolated static func weChatUUID(in text: String) -> String? {
+        // qrconnect page: .../connect/qrcode/<uuid> or uuid: "<uuid>"
+        for marker in ["/connect/qrcode/", "uuid"] {
+            var search = text.startIndex
+            while let range = text.range(
+                of: marker, range: search..<text.endIndex) {
+                let tail = text[range.upperBound...]
+                let uuid = tail.drop { !$0.isLetter && !$0.isNumber }
+                    .prefix { $0.isLetter || $0.isNumber }
+                if uuid.count >= 16 { return String(uuid) }
+                search = range.upperBound
+            }
+        }
+        return nil
+    }
+
+    /// Parses `window.wx_errcode=405;window.wx_code='...';`
+    /// (408 waiting, 404 scanned, 403 refused, 402/500 expired).
+    nonisolated static func parseWeChatPoll(
+        _ text: String
+    ) -> WeChatPollStatus {
+        func value(_ name: String) -> String? {
+            guard let range = text.range(of: name) else { return nil }
+            let tail = text[range.upperBound...]
+                .drop { $0 == "=" || $0 == " " }
+            if tail.first == "'" || tail.first == "\"" {
+                return String(tail.dropFirst().prefix {
+                    $0 != "'" && $0 != "\""
+                })
+            }
+            return String(tail.prefix { $0.isNumber || $0 == "-" })
+        }
+        switch value("wx_errcode") {
+        case "405":
+            if let code = value("wx_code"), !code.isEmpty {
+                return .confirmed(code: code)
+            }
+            return .expired
+        case "404": return .scanned
+        case "403": return .refused
+        case "402", "500": return .expired
+        default: return .waiting
+        }
+    }
+
     // MARK: - Transport
 
     private func get(
@@ -621,7 +757,10 @@ final class QQQRLoginClient {
 
     /// Extracts the QQ Music credential from a QQConnectLogin reply,
     /// tolerantly: any nesting, musickey/qm_keyst + musicid/uin.
-    nonisolated static func parseCredential(_ data: Data) -> [String: String]? {
+    nonisolated static func parseCredential(
+        _ data: Data, loginType: String = "1",
+        tmeLoginType: String = "2"
+    ) -> [String: String]? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         var found: [String: String] = [:]
@@ -649,8 +788,10 @@ final class QQQRLoginClient {
                             found["psrf_qqaccess_token"] = text
                         case "openid":
                             found["psrf_qqopenid"] = text
+                            found["wxopenid"] = text
                         case "unionid":
                             found["psrf_qqunionid"] = text
+                            found["wxunionid"] = text
                         case "encryptuin", "euin":
                             found["euin"] = text
                         case "expired_at", "expiredat":
@@ -671,8 +812,8 @@ final class QQQRLoginClient {
         walk(root)
         guard let key = found["qm_keyst"] else { return nil }
         found["qqmusic_key"] = key
-        found["login_type"] = "1"
-        found["tmeLoginType"] = "2"
+        found["login_type"] = loginType
+        found["tmeLoginType"] = tmeLoginType
         if let uin = found["uin"] {
             let digits = uin.hasPrefix("o")
                 ? String(uin.dropFirst()) : uin

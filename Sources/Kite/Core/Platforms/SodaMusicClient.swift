@@ -85,16 +85,22 @@ enum SodaMusicClient {
     /// Two-stage Luna playback: `track_v2` returns a player-info URL,
     /// whose payload carries the actual audio stream URL.
     static func playbackURL(ref: PlatformTrackRef) async throws -> URL {
-        // track_v2 answers native requests with an empty body
-        // (signature gating, verified 2026-12-24), so the web JS
-        // channel goes first, native second, and a second
-        // candidate shape last. Every stage logs why it failed.
+        // Compared against folia / qishui-music-api interface
+        // shapes (reimplemented, no code copied) and probed live
+        // 2026-12-24: pc/track_v2 answers native requests with an
+        // empty body (signature gating), while the h5 shapes
+        // answer unsigned with device_platform=web —
+        // h5/seo_track carries track_player.url_player_info
+        // (signed GetPlayInfo URL) whose payload has main_url.
+        // So h5 goes first, pc last; native first, web JS as
+        // degradation. Every stage logs why it failed.
         var reasons: [String] = []
         if let car = await carPlaybackURL(trackID: ref.trackID) {
             return car
         }
         reasons.append("车机通道无播放信息")
-        for path in ["pc/track_v2", "track_v2"] {
+        for path in ["h5/track_v2", "h5/seo_track",
+                     "pc/track_v2", "track_v2"] {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
             components.queryItems = baseQueryItems() + [
@@ -105,7 +111,7 @@ enum SodaMusicClient {
             guard let url = components.url else { continue }
             let data: Data
             do {
-                data = try await fetchPreferringWeb(url)
+                data = try await fetchWithWebFallback(url)
             } catch {
                 reasons.append("\(path): \(error.localizedDescription)")
                 continue
@@ -116,7 +122,7 @@ enum SodaMusicClient {
                 continue
             }
             do {
-                let infoData = try await fetchPreferringWeb(playerInfo)
+                let infoData = try await fetchWithWebFallback(playerInfo)
                 if let url = parsePlayableURL(infoData) { return url }
                 reasons.append("\(path): 播放信息无音频地址")
             } catch {
@@ -312,6 +318,13 @@ enum SodaMusicClient {
             accessCode: access, openID: fields["luna_open_id"]) {
             fields[key] = value
         }
+        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
+            await logFailure(
+                "汽水车机登录只有 luna_*（cookie名 "
+                + fields.keys.sorted().joined(separator: ",")
+                + "），pc/me 会回 1000016、歌单无法同步；"
+                + "请用 passport 扫码重新登录拿 sessionid")
+        }
         return fields.keys.sorted()
             .map { "\($0)=\(fields[$0] ?? "")" }
             .joined(separator: "; ")
@@ -386,6 +399,555 @@ enum SodaMusicClient {
             }
         }
         return [:]
+    }
+
+    // MARK: - Passport QR sign-in (real Luna session)
+    //
+    // Beta16真修: the car OAuth flow above only yields
+    // luna_access_code/open_id, which Luna account endpoints
+    // reject (pc/me -> status_code 1000016, 真机日志
+    // 2026-12-24) — so 我喜欢/歌单同步 can never work from a
+    // car login alone, and the guessed access_code->session
+    // trade in `exchangeSession` has no published endpoint.
+    // The passport web QR flow is the one that ends holding a
+    // real session: public shapes (guowenye/qishui-api design
+    // doc 2026-05-10, 52pojie Douyin-PC cookie experiment,
+    // levyxdev/douyin-cli issue 2026-12-16; reimplemented from
+    // the shapes, no code copied) are
+    //   GET {host}/passport/web/get_qrcode/?aid=..&service=..
+    //     -> data{token, qrcode(base64 PNG), expire_time}
+    //   GET {host}/passport/web/check_qrconnect/?token=..
+    //     -> data{status: new/scanned/confirmed/expired,
+    //        redirect_url?}; on confirmed the sessionid (plus
+    //        sid_guard/uid_tt/...) arrives via Set-Cookie,
+    //        possibly only after following redirect_url or a
+    //        check_login call. error_code 2046 = the phone
+    //        must pass an identity check first.
+    // Same-origin passport hosts are tried in order (the
+    // fanqie same-origin passport is reported to dodge the
+    // sso.douyin.com risk gate); aid 386088 is Luna PC, the
+    // last candidate is Douyin web (aid 6383) whose passport
+    // session is the same account system. Cookies live in a
+    // per-login jar (never URLSession.shared, never the stored
+    // cookie) and only cookie *names* + status/error codes
+    // are logged, never values.
+
+    /// One passport login attempt: candidate host + cookie jar.
+    final class PassportQRSession: @unchecked Sendable {
+        let host: String
+        let pathPrefix: String
+        let aid: String
+        let appName: String
+        let service: String
+        var cookies: [String: String] = [:]
+        var fingerprint: String = ""
+        var lastLoggedStatus: String?
+        let urlSession: URLSession
+        private let redirectDelegate = NoRedirectDelegate()
+
+        init(host: String, pathPrefix: String, aid: String,
+             appName: String, service: String) {
+            self.host = host
+            self.pathPrefix = pathPrefix
+            self.aid = aid
+            self.appName = appName
+            self.service = service
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            configuration.requestCachePolicy =
+                .reloadIgnoringLocalCacheData
+            configuration.timeoutIntervalForRequest = 10
+            urlSession = URLSession(configuration: configuration,
+                                    delegate: redirectDelegate,
+                                    delegateQueue: nil)
+        }
+
+        var origin: String { "https://\(host)" }
+    }
+
+    /// Stops URLSession auto-following redirects so every hop's
+    /// Set-Cookie can be harvested by hand; an auto-followed
+    /// confirmed redirect would swallow the sessionid hop.
+    private final class NoRedirectDelegate: NSObject,
+        URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    struct PassportQRCode {
+        var token: String
+        var imageData: Data?
+        /// QR content to render locally when the payload carries
+        /// a URL/string instead of a base64 image.
+        var content: String?
+        var expireSeconds: Int?
+        var session: PassportQRSession
+    }
+
+    enum PassportQRStatus {
+        case waiting
+        case scanned
+        /// Confirmed; header is nil when no sessionid arrived
+        /// even after redirect/check_login harvesting.
+        case confirmed(String?)
+        case expired
+        case refused
+        case verificationRequired
+    }
+
+    private struct PassportCandidate {
+        var host: String
+        var pathPrefix: String
+        var aid: String
+        var appName: String
+        var service: String
+    }
+
+    private static let passportCandidates: [PassportCandidate] = [
+        .init(host: "www.qishui.com", pathPrefix: "/passport/web/",
+              aid: "386088", appName: "luna_pc",
+              service: "https://www.qishui.com"),
+        .init(host: "sso.douyin.com", pathPrefix: "/",
+              aid: "386088", appName: "luna_pc",
+              service: "https://www.qishui.com"),
+        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
+              aid: "386088", appName: "luna_pc",
+              service: "https://www.qishui.com"),
+        .init(host: "www.douyin.com", pathPrefix: "/passport/web/",
+              aid: "6383", appName: "douyin_web",
+              service: "https://www.douyin.com"),
+    ]
+
+    private static let passportUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) "
+        + "Chrome/120.0 Safari/537.36"
+
+    /// Persisted web fingerprint in the public fp shape
+    /// (8_8_4_4_4_12 alphanumerics); a real s_v_web_id cookie
+    /// from the bootstrap hop wins over this when present.
+    static func makePassportFP() -> String {
+        let alphabet = Array(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        return [8, 8, 4, 4, 4, 12].map { length in
+            String((0..<length).map { _ in
+                alphabet[Int.random(in: 0..<alphabet.count)]
+            })
+        }.joined(separator: "_")
+    }
+
+    private static var passportFingerprint: String {
+        let key = "qishuiPassportFP"
+        if let saved = UserDefaults.standard.string(forKey: key),
+           !saved.isEmpty {
+            return saved
+        }
+        let made = makePassportFP()
+        UserDefaults.standard.set(made, forKey: key)
+        return made
+    }
+
+    private static func passportQueryItems(
+        session: PassportQRSession, extra: [URLQueryItem] = []
+    ) -> [URLQueryItem] {
+        [
+            .init(name: "aid", value: session.aid),
+            .init(name: "app_name", value: session.appName),
+            .init(name: "device_platform", value: "web"),
+            .init(name: "language", value: "zh"),
+            .init(name: "account_app_language", value: "zh-CN"),
+            .init(name: "service", value: session.service),
+            .init(name: "next", value: session.service),
+            .init(name: "is_vcd", value: "1"),
+            .init(name: "fp", value: session.fingerprint),
+            .init(name: "verifyFp", value: session.fingerprint),
+            .init(name: "cookie_enabled", value: "true"),
+            .init(name: "screen_width", value: "1920"),
+            .init(name: "screen_height", value: "1080"),
+            .init(name: "browser_language", value: "zh-CN"),
+            .init(name: "browser_platform", value: "MacIntel"),
+            .init(name: "browser_name", value: "Chrome"),
+            .init(name: "browser_version", value: "120.0.0.0"),
+            .init(name: "browser_online", value: "true"),
+            .init(name: "timezone_name", value: "Asia/Shanghai"),
+            .init(name: "referer", value: session.service + "/"),
+            .init(name: "user_agent", value: passportUserAgent),
+            .init(name: "_",
+                  value: String(Int64(Date().timeIntervalSince1970
+                                      * 1000))),
+        ] + extra
+    }
+
+    /// One passport request against the login jar: sends the
+    /// jar, harvests every Set-Cookie name/value back into it,
+    /// never follows redirects (callers follow by hand).
+    private static func passportRequest(
+        session: PassportQRSession, url: URL
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(passportUserAgent,
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue(session.service + "/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue("application/json, text/plain, */*",
+                         forHTTPHeaderField: "Accept")
+        if !session.cookies.isEmpty {
+            request.setValue(
+                session.cookies.keys.sorted()
+                    .map { "\($0)=\(session.cookies[$0] ?? "")" }
+                    .joined(separator: "; "),
+                forHTTPHeaderField: "Cookie")
+        }
+        let (data, response) = try await session.urlSession
+            .data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ClientError.badResponse
+        }
+        for field in QQQRLoginClient.setCookieFields(
+            from: http.allHeaderFields, url: url)
+        where !field.value.isEmpty && field.value != "deleted" {
+            session.cookies[field.name] = field.value
+        }
+        return (data, http)
+    }
+
+    /// Follows a redirect chain by hand (passport/douyin/qishui
+    /// hosts only), harvesting cookies at every hop. Returns
+    /// the last response, for logging.
+    @discardableResult
+    private static func passportFollow(
+        session: PassportQRSession, from start: URL,
+        label: String, maxHops: Int = 5
+    ) async -> HTTPURLResponse? {
+        var url: URL? = start
+        var last: HTTPURLResponse?
+        for hop in 0..<maxHops {
+            guard let current = url,
+                  current.scheme == "https",
+                  let host = current.host,
+                  ["douyin.com", "qishui.com", "iesdouyin.com",
+                   "snssdk.com"].contains(where: {
+                       host == $0 || host.hasSuffix("." + $0)
+                   }) else { break }
+            guard let (_, http) = try? await passportRequest(
+                session: session, url: current) else { break }
+            last = http
+            await logFailure(
+                "汽水passport \(label) 跳\(hop) host=\(host) "
+                + "HTTP \(http.statusCode) cookie名 "
+                + session.cookies.keys.sorted().joined(separator: ","))
+            guard (300..<400).contains(http.statusCode),
+                  let location = http.value(
+                      forHTTPHeaderField: "Location"),
+                  let next = URL(string: location,
+                                 relativeTo: current)?.absoluteURL
+            else { break }
+            url = next
+        }
+        return last
+    }
+
+    /// Fetches a passport QR code, trying each candidate host
+    /// until one returns a token plus a renderable QR.
+    static func passportQRCode() async throws -> PassportQRCode {
+        var reasons: [String] = []
+        for candidate in passportCandidates {
+            let session = PassportQRSession(
+                host: candidate.host, pathPrefix: candidate.pathPrefix,
+                aid: candidate.aid, appName: candidate.appName,
+                service: candidate.service)
+            // Bootstrap hop: the service root sets ttwid /
+            // s_v_web_id / passport_csrf_token the QR calls
+            // expect to see echoed back.
+            if let root = URL(string: candidate.service + "/") {
+                await passportFollow(session: session, from: root,
+                                     label: "bootstrap", maxHops: 3)
+            }
+            session.fingerprint = session.cookies["s_v_web_id"]
+                ?? passportFingerprint
+            var components = URLComponents(
+                string: session.origin + session.pathPrefix
+                    + "get_qrcode/")!
+            components.queryItems = passportQueryItems(session: session)
+            guard let url = components.url else { continue }
+            do {
+                let (data, http) = try await passportRequest(
+                    session: session, url: url)
+                let payload = parsePassportQRCode(data)
+                await logFailure(
+                    "汽水passport二维码 host=\(candidate.host) "
+                    + "aid=\(candidate.aid) HTTP \(http.statusCode) "
+                    + "error_code \(payload?.errorCode.map(String.init) ?? "无") "
+                    + "token=\(payload?.token != nil) "
+                    + "图片=\(payload?.imageData != nil) "
+                    + "内容=\(payload?.content != nil) cookie名 "
+                    + session.cookies.keys.sorted()
+                        .joined(separator: ","))
+                if let payload, let token = payload.token,
+                   payload.imageData != nil || payload.content != nil {
+                    return PassportQRCode(
+                        token: token, imageData: payload.imageData,
+                        content: payload.content,
+                        expireSeconds: payload.expireSeconds,
+                        session: session)
+                }
+                session.urlSession.finishTasksAndInvalidate()
+                reasons.append(
+                    "\(candidate.host): error_code "
+                    + "\(payload?.errorCode.map(String.init) ?? "无")")
+            } catch {
+                session.urlSession.finishTasksAndInvalidate()
+                reasons.append(
+                    "\(candidate.host): \(error.localizedDescription)")
+                await logFailure(
+                    "汽水passport二维码 host=\(candidate.host) "
+                    + "请求失败：\(error.localizedDescription)")
+            }
+        }
+        await logFailure(
+            "汽水passport二维码全部失败：" + reasons.joined(separator: "；"))
+        throw ClientError.badResponse
+    }
+
+    /// Polls check_qrconnect once. On confirmed, harvests the
+    /// session from Set-Cookie, then redirect_url, then
+    /// check_login — whichever hop actually sets sessionid.
+    static func passportQRStatus(
+        _ qr: PassportQRCode
+    ) async throws -> PassportQRStatus {
+        let session = qr.session
+        var components = URLComponents(
+            string: session.origin + session.pathPrefix
+                + "check_qrconnect/")!
+        components.queryItems = passportQueryItems(
+            session: session,
+            extra: [
+                .init(name: "token", value: qr.token),
+                .init(name: "correct_service",
+                      value: session.service),
+            ])
+        guard let url = components.url else {
+            throw ClientError.badResponse
+        }
+        let (data, http) = try await passportRequest(
+            session: session, url: url)
+        let payload = parsePassportQRStatus(data)
+        let statusKey = "\(payload.status ?? "无")/"
+            + "\(payload.errorCode.map(String.init) ?? "无")"
+        if session.lastLoggedStatus != statusKey {
+            session.lastLoggedStatus = statusKey
+            await logFailure(
+                "汽水passport扫码状态 host=\(session.host) "
+                + "HTTP \(http.statusCode) status=\(payload.status ?? "无") "
+                + "error_code \(payload.errorCode.map(String.init) ?? "无") "
+                + "cookie名 "
+                + session.cookies.keys.sorted().joined(separator: ","))
+        }
+        if payload.errorCode == 2046 {
+            return .verificationRequired
+        }
+        switch payload.status {
+        case "scanned":
+            return .scanned
+        case "expired":
+            return .expired
+        case "refused", "canceled", "cancelled":
+            return .refused
+        case "confirmed":
+            if passportCookieHeader(from: session.cookies) == nil,
+               let redirect = payload.redirectURL,
+               let redirectURL = URL(string: redirect) {
+                await passportFollow(session: session,
+                                     from: redirectURL,
+                                     label: "confirmed重定向")
+            }
+            if passportCookieHeader(from: session.cookies) == nil {
+                for path in [session.pathPrefix + "check_login/",
+                             "/check_login/"] {
+                    var check = URLComponents(
+                        string: session.origin + path)!
+                    check.queryItems = passportQueryItems(
+                        session: session)
+                    guard let checkURL = check.url else { continue }
+                    await passportFollow(session: session,
+                                         from: checkURL,
+                                         label: "check_login")
+                    if passportCookieHeader(
+                        from: session.cookies) != nil { break }
+                }
+            }
+            // Let the Luna web root set/rotate its own cookies
+            // on top of the fresh passport session.
+            if passportCookieHeader(from: session.cookies) != nil,
+               let root = URL(string: "https://www.qishui.com/") {
+                await passportFollow(session: session, from: root,
+                                     label: "qishui根", maxHops: 3)
+            }
+            let header = passportCookieHeader(from: session.cookies)
+            await logFailure(
+                "汽水passport扫码确认 host=\(session.host) "
+                + "拿到sessionid=\(header != nil) cookie名 "
+                + session.cookies.keys.sorted().joined(separator: ","))
+            session.urlSession.finishTasksAndInvalidate()
+            return .confirmed(header)
+        default:
+            return .waiting
+        }
+    }
+
+    /// pc/me probe with an explicit (not yet stored) cookie:
+    /// proves the passport session is a Luna session before
+    /// saving. Names/status only in the log.
+    static func verifyPassportSession(
+        cookieHeader: String
+    ) async -> Bool {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/me")!
+        components.queryItems = baseQueryItems()
+        guard let url = components.url else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        request.setValue(passportUserAgent,
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.qishui.com/",
+                         forHTTPHeaderField: "Referer")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        guard let (data, response) = try? await URLSession(
+                configuration: configuration).data(for: request),
+              let http = response as? HTTPURLResponse else {
+            await logFailure("汽水passport会话验证 pc/me 请求失败")
+            return false
+        }
+        let fields = PlatformAccountStore.cookieFields(cookieHeader)
+        let ok = parseUserID(data) != nil
+        await logFailure(
+            "汽水passport会话验证 pc/me HTTP \(http.statusCode) "
+            + "status_code \(statusCode(data).map(String.init) ?? "无") "
+            + "账号=\(ok) cookie名 "
+            + fields.keys.sorted().joined(separator: ","))
+        return ok
+    }
+
+    // MARK: Passport pure parsers (testable)
+
+    struct PassportQRCodePayload {
+        var token: String?
+        var imageData: Data?
+        var content: String?
+        var expireSeconds: Int?
+        var errorCode: Int?
+    }
+
+    static func parsePassportQRCode(
+        _ data: Data
+    ) -> PassportQRCodePayload? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        let inner = (root["data"] as? [String: Any]) ?? root
+        var payload = PassportQRCodePayload(
+            token: nil, imageData: nil, content: nil,
+            expireSeconds: nil, errorCode: nil)
+        payload.errorCode =
+            ((inner["error_code"] as? NSNumber)
+             ?? (root["error_code"] as? NSNumber))?.intValue
+        payload.token = ["token", "qr_token", "qrcode_token"]
+            .compactMap { inner[$0] as? String }
+            .first { !$0.isEmpty }
+        payload.expireSeconds =
+            ["expire_time", "expire_seconds", "expires_in"]
+            .compactMap { (inner[$0] as? NSNumber)?.intValue }
+            .first
+        if let raw = inner["qrcode"] as? String, !raw.isEmpty {
+            if raw.hasPrefix("http://") || raw.hasPrefix("https://")
+                || raw.contains("://") {
+                payload.content = raw
+            } else {
+                let base64 = raw.split(separator: ",",
+                                       maxSplits: 1).last
+                    .map(String.init) ?? raw
+                if let image = Data(base64Encoded: base64),
+                   isImageData(image) {
+                    payload.imageData = image
+                } else {
+                    // Not an image: it is the QR content string.
+                    payload.content = raw
+                }
+            }
+        }
+        if payload.imageData == nil, payload.content == nil {
+            payload.content = ["qrcode_index_url", "qrcode_url",
+                               "qr_url", "content"]
+                .compactMap { inner[$0] as? String }
+                .first { !$0.isEmpty }
+        }
+        return payload
+    }
+
+    private static func isImageData(_ data: Data) -> Bool {
+        let bytes = [UInt8](data.prefix(4))
+        guard bytes.count >= 3 else { return false }
+        return (bytes[0] == 0x89 && bytes[1] == 0x50)      // PNG
+            || (bytes[0] == 0xFF && bytes[1] == 0xD8)      // JPEG
+            || (bytes[0] == 0x47 && bytes[1] == 0x49)      // GIF
+    }
+
+    struct PassportQRStatusPayload {
+        var status: String?
+        var errorCode: Int?
+        var redirectURL: String?
+    }
+
+    static func parsePassportQRStatus(
+        _ data: Data
+    ) -> PassportQRStatusPayload {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else {
+            return PassportQRStatusPayload(
+                status: nil, errorCode: nil, redirectURL: nil)
+        }
+        let inner = (root["data"] as? [String: Any]) ?? root
+        return PassportQRStatusPayload(
+            status: (inner["status"] as? String)?.lowercased(),
+            errorCode: ((inner["error_code"] as? NSNumber)
+                        ?? (root["error_code"] as? NSNumber))?.intValue,
+            redirectURL: ["redirect_url", "redirectUrl", "next_url"]
+                .compactMap { inner[$0] as? String }
+                .first { !$0.isEmpty })
+    }
+
+    /// Session cookie header from a harvested jar: allowlisted
+    /// passport/Luna names only, and only when a real session
+    /// id is present — luna_access_code alone is not a session
+    /// (that was the 1000016 bug).
+    static func passportCookieHeader(
+        from fields: [String: String]
+    ) -> String? {
+        let allowed: Set<String> = [
+            "sessionid", "sessionid_ss", "sid_tt", "sid_guard",
+            "uid_tt", "uid_tt_ss", "sid_ucp_v1", "ssid_ucp_v1",
+            "ttwid", "odin_tt", "passport_csrf_token",
+            "s_v_web_id", "msToken", "d_ticket", "x_tt_token",
+            "passport_auth_status", "passport_auth_status_ss",
+        ]
+        let kept = fields.filter {
+            allowed.contains($0.key) && !$0.value.isEmpty
+        }
+        guard kept["sessionid"] != nil
+                || kept["sessionid_ss"] != nil else { return nil }
+        return kept.keys.sorted()
+            .map { "\($0)=\(kept[$0] ?? "")" }
+            .joined(separator: "; ")
     }
 
     static func carPlaybackURL(trackID: String) async -> URL? {
@@ -604,10 +1166,22 @@ enum SodaMusicClient {
                 fields.merge(session) { _, new in new }
             }
         }
+        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
+            await logFailure(
+                "汽水歌单同步：存的只有 luna_* 车机凭证、没有 sessionid，"
+                + "pc/me 必然 1000016；请到登录页用抖音 passport 扫码重新登录")
+        }
         await logFailure(
             "汽水歌单同步尝试：cookie 名 \(fields.keys.sorted().joined(separator: ","))")
-        let candidates = ["me/playlist", "me/playlists",
-                          "pc/me/collection/playlist"]
+        // Probed live 2026-12-24 (anonymous): me/playlist and
+        // me/collection/mixed are real account endpoints
+        // (1000016 without a session); me/playlists and
+        // pc/me/collection/playlist are 404 — pruned. The mixed
+        // collection is the shape third-party clients use for
+        // liked + created together (folia/qishui-music-api
+        // interface shapes referenced, reimplemented).
+        let candidates = ["me/playlist", "me/collection/mixed",
+                          "pc/me/collection/mixed"]
         for path in candidates {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
@@ -795,15 +1369,52 @@ enum SodaMusicClient {
     /// contract as `userPlaylists`.
     static func playlistDetail(id: String) async throws
         -> PlatformPlaylistResult {
-        var components = URLComponents(
-            string: "https://api.qishui.com/luna/pc/playlist/detail")!
-        components.queryItems = baseQueryItems() + [
-            .init(name: "playlist_id", value: id),
-            .init(name: "cursor", value: ""),
-            .init(name: "count", value: "500"),
-        ]
-        let data = try await fetch(components.url!)
-        return try parsePlaylistDetail(data, playlistID: id)
+        // Detail answers unsigned (probed live 2026-12-24) but
+        // pages via has_more/next_cursor: count=500 still came
+        // back capped with next_cursor set, so a single fetch
+        // silently truncated big playlists on import. Follow
+        // the cursor (bounded) and merge deduped by track id.
+        var merged: PlatformPlaylistResult?
+        var seen = Set<String>()
+        var cursor = ""
+        for _ in 0..<20 {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/pc/playlist/detail")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "playlist_id", value: id),
+                .init(name: "cursor", value: cursor),
+                .init(name: "count", value: "100"),
+            ]
+            let data = try await fetch(components.url!)
+            let page = try parsePlaylistDetail(data, playlistID: id)
+            if var current = merged {
+                current.tracks += page.tracks.filter {
+                    seen.insert($0.trackID).inserted
+                }
+                merged = current
+            } else {
+                page.tracks.forEach { seen.insert($0.trackID) }
+                merged = page
+            }
+            guard let next = nextCursor(data), next != cursor
+            else { break }
+            cursor = next
+        }
+        guard let merged else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        return merged
+    }
+
+    /// Pagination cursor from a playlist-detail envelope; nil
+    /// when has_more is false/absent or next_cursor is empty.
+    static func nextCursor(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              (root["has_more"] as? NSNumber)?.boolValue == true,
+              let next = root["next_cursor"] as? String,
+              !next.isEmpty else { return nil }
+        return next
     }
 
     // MARK: - Listening report sync

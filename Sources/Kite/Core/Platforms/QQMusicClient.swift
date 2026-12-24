@@ -213,6 +213,13 @@ enum QQMusicClient {
         }
     }
 
+    private static func logInfo(_ message: String) async {
+        await MainActor.run {
+            RunLogStore.shared.log(message, level: .info,
+                                   category: "qqmusic")
+        }
+    }
+
     static func playlistDetail(id: String) async throws -> PlatformPlaylistResult {
         var components = URLComponents(
             string: "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg")!
@@ -291,17 +298,89 @@ enum QQMusicClient {
     /// `standard` asks for the default (no filename) which QQ serves as
     /// 128k mp3.
     static func vkeyFilenames(mediaMid: String, quality: String) -> [String] {
-        let ladder: [(quality: String, file: String)] = [
-            ("hires", "RS01\(mediaMid).flac"),
-            ("lossless", "F000\(mediaMid).flac"),
-            ("exhigh", "M800\(mediaMid).mp3"),
-            ("higher", "M500\(mediaMid).mp3"),
-            ("standard", "C400\(mediaMid).m4a"),
+        vkeyAttempts(mediaMid: mediaMid, quality: quality)
+            .compactMap(\.filename)
+    }
+
+    /// Beta16: one rung of the downgrade ladder. `filename == nil`
+    /// is the last rung — no filename, QQ's default stream.
+    struct VkeyAttempt: Equatable {
+        var quality: String
+        var filename: String?
+    }
+
+    /// Downgrade ladder from the requested quality down:
+    /// hires → lossless → exhigh → higher → standard → 默认.
+    /// A lower requested quality starts at that rung (never asks
+    /// above what the user picked); an unknown quality falls back
+    /// to standard → 默认, as before.
+    static func vkeyAttempts(mediaMid: String,
+                             quality: String) -> [VkeyAttempt] {
+        let ladder: [VkeyAttempt] = [
+            .init(quality: "hires", filename: "RS01\(mediaMid).flac"),
+            .init(quality: "lossless", filename: "F000\(mediaMid).flac"),
+            .init(quality: "exhigh", filename: "M800\(mediaMid).mp3"),
+            .init(quality: "higher", filename: "M500\(mediaMid).mp3"),
+            .init(quality: "standard", filename: "C400\(mediaMid).m4a"),
         ]
         let order = ["standard", "higher", "exhigh", "lossless", "hires"]
         let wanted = order.firstIndex(of: quality) ?? 0
-        return ladder.filter { (order.firstIndex(of: $0.quality) ?? 0) <= wanted }
-            .map(\.file)
+        return ladder.filter {
+            (order.firstIndex(of: $0.quality) ?? 0) <= wanted
+        } + [VkeyAttempt(quality: "默认", filename: nil)]
+    }
+
+    struct VkeyResolution: Equatable {
+        var url: URL
+        /// Rung that succeeded ("hires" … "standard" / "默认").
+        var quality: String
+        var filename: String?
+        /// Rungs that failed before the success, best first;
+        /// empty when the requested quality worked first try.
+        var failedQualities: [String]
+    }
+
+    /// Every rung failed; carries the per-rung reasons for the log.
+    struct VkeyDowngradeFailure: Error {
+        var reasons: [String]
+    }
+
+    /// Beta16: sequential downgrade — request one rung, and only
+    /// when it fails ask for the next one down. The previous
+    /// concurrent fan-out fired every rung at once; on device a
+    /// Hi-Res request that QQ would not serve still ended with
+    /// the whole QQ source abandoned (playback jumped to another
+    /// source) instead of settling on a lower QQ rung. Stops at
+    /// the first success (lower rungs are never requested) and
+    /// throws only after the 默认 rung also fails, so the caller
+    /// switches source only when QQ truly has nothing. A
+    /// cancelled task (track switch / stale prefetch) aborts
+    /// instead of walking the rest of the ladder.
+    static func resolveVkeySequentially(
+        attempts: [VkeyAttempt],
+        fetch: (String?) async throws -> URL
+    ) async throws -> VkeyResolution {
+        var failedQualities: [String] = []
+        var reasons: [String] = []
+        for attempt in attempts {
+            do {
+                let url = try await fetch(attempt.filename)
+                return VkeyResolution(
+                    url: url, quality: attempt.quality,
+                    filename: attempt.filename,
+                    failedQualities: failedQualities)
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
+                failedQualities.append(attempt.quality)
+                let name = attempt.filename ?? "默认"
+                reasons.append(
+                    "\(attempt.quality)（\(name)）: "
+                    + error.localizedDescription)
+            }
+        }
+        throw VkeyDowngradeFailure(reasons: reasons)
     }
 
     static func playbackURL(ref: PlatformTrackRef, quality: String) async throws -> URL {
@@ -315,37 +394,40 @@ enum QQMusicClient {
             ref = full
         }
         let mediaMid = ref.extra?["mediaMid"] ?? ref.trackID
-        let filenames = vkeyFilenames(mediaMid: mediaMid, quality: quality)
-        // Beta9 切歌加速：the quality ladder is requested
-        // concurrently and collected in quality order, instead of
-        // one serial vkey round trip per rung — when the requested
-        // quality is unavailable, the walk down used to cost a full
-        // request (up to the 15s timeout) per step before any audio.
-        let attempts = (filenames.map { Optional($0) } + [nil]).map { filename in
-            Task { () -> Result<URL, Error> in
-                do { return .success(try await vkeyURL(songMid: ref.trackID, filename: filename)) }
-                catch { return .failure(error) }
+        // Beta16: sequential downgrade (see
+        // resolveVkeySequentially) — one rung at a time from the
+        // requested quality down to 默认, instead of Beta9's
+        // concurrent fan-out of every rung. Only when every rung
+        // fails does this throw, and only then does the caller
+        // switch to another source.
+        let trackID = ref.trackID
+        do {
+            let resolution = try await resolveVkeySequentially(
+                attempts: vkeyAttempts(mediaMid: mediaMid,
+                                       quality: quality)
+            ) { filename in
+                try await vkeyURL(songMid: trackID, filename: filename)
             }
-        }
-        defer { attempts.forEach { $0.cancel() } }
-        var reasons: [String] = []
-        for (index, attempt) in attempts.enumerated() {
-            switch await attempt.value {
-            case .success(let url): return url
-            case .failure(let error):
-                let name = index < filenames.count ? filenames[index] : "默认"
-                reasons.append("\(name): \(error.localizedDescription)")
+            if !resolution.failedQualities.isEmpty {
+                await logInfo(
+                    "QQ取链降档成功 songmid=\(trackID) "
+                    + "请求音质=\(quality) "
+                    + "失败档=\(resolution.failedQualities.joined(separator: "→")) "
+                    + "降到=\(resolution.quality)"
+                    + "（\(resolution.filename ?? "默认")）")
             }
+            return resolution.url
+        } catch let failure as VkeyDowngradeFailure {
+            let fields = PlatformAccountStore.cookieFields(
+                PlatformAccountStore.storedQQCookie ?? "")
+            await logFailure(
+                "QQ取链失败 songmid=\(ref.trackID) mediaMid=\(mediaMid) "
+                + "uin有=\(PlatformAccountStore.storedQQUin != nil) "
+                + "authst有=\(fields["qm_keyst"] != nil || fields["qqmusic_key"] != nil) "
+                + "cookie名=\(fields.keys.sorted().joined(separator: ",")) "
+                + failure.reasons.joined(separator: "；"))
+            throw ClientError.noPlayableURL
         }
-        let fields = PlatformAccountStore.cookieFields(
-            PlatformAccountStore.storedQQCookie ?? "")
-        await logFailure(
-            "QQ取链失败 songmid=\(ref.trackID) mediaMid=\(mediaMid) "
-            + "uin有=\(PlatformAccountStore.storedQQUin != nil) "
-            + "authst有=\(fields["qm_keyst"] != nil || fields["qqmusic_key"] != nil) "
-            + "cookie名=\(fields.keys.sorted().joined(separator: ",")) "
-            + reasons.joined(separator: "；"))
-        throw ClientError.noPlayableURL
     }
 
     /// Persistent random guid: QQ binds the issued vkey to it;
@@ -448,21 +530,92 @@ enum QQMusicClient {
 
     /// Playlists on the signed-in QQ account, split the way QQ splits
     /// them: created by the user vs collected from others.
+    /// `classificationBasis` carries one log line per playlist saying
+    /// why it landed in its bucket. Beta15 split `mydiss` by a
+    /// per-item creator uin the payload does not carry, so every
+    /// created playlist silently fell into `subscribed` and Library
+    /// (which renders only `created` for QQ) showed just「我喜欢」;
+    /// the basis lines make the next misclassification visible in
+    /// the run log instead of silent.
     struct UserPlaylists: Equatable {
         var created: [PlatformPlaylistRef] = []
         var subscribed: [PlatformPlaylistRef] = []
+        var classificationBasis: [String] = []
         var isEmpty: Bool { created.isEmpty && subscribed.isEmpty }
     }
 
-    /// Pulls the signed-in account's playlists from QQ's profile
-    /// homepage endpoint (the same one the y.qq.com profile page
-    /// uses); the QR-login cookie rides along via `fetch`. Throws an
-    /// explicit error when signed out or when QQ returns nothing
-    /// usable — never fabricates playlists.
+    /// One row of musicu `GetPlaylistByUin`: the account's own
+    /// created playlists (`dirID` 201 is「我喜欢」).
+    struct CreatedByUinEntry: Equatable {
+        var ref: PlatformPlaylistRef
+        var dirID: Int?
+    }
+
+    /// The signed-in account's playlists from two sources, merged:
+    /// the profile homepage (`mymusic` system lists + `mydiss`
+    /// created lists) and musicu `GetPlaylistByUin`, the
+    /// authoritative own-created list, which also carries private
+    /// playlists the public homepage payload omits. Either source
+    /// alone is enough; both failing throws the homepage error.
+    /// Every playlist's classification basis is logged.
     static func userPlaylists() async throws -> UserPlaylists {
         guard let uin = PlatformAccountStore.storedQQUin else {
             throw ClientError.badResponse
         }
+        func attempt<T>(
+            _ work: @escaping () async throws -> T
+        ) async -> Result<T, Error> {
+            do { return .success(try await work()) }
+            catch { return .failure(error) }
+        }
+        async let profile = attempt { try await profileHomePlaylists(uin: uin) }
+        async let byUin = attempt { try await createdPlaylistsByUin(uin: uin) }
+        let profileResult = await profile
+        let byUinResult = await byUin
+
+        var profilePlaylists: UserPlaylists?
+        var profileNote = ""
+        switch profileResult {
+        case .success(let playlists):
+            profilePlaylists = playlists
+            profileNote = "主页创建\(playlists.created.count)"
+                + "/收藏\(playlists.subscribed.count)"
+        case .failure(let error):
+            profileNote = "主页失败（\(error.localizedDescription)）"
+        }
+        var byUinEntries: [CreatedByUinEntry] = []
+        var byUinNote = ""
+        switch byUinResult {
+        case .success(let entries):
+            byUinEntries = entries
+            byUinNote = "GetPlaylistByUin \(entries.count)个"
+        case .failure(let error):
+            byUinNote = "GetPlaylistByUin失败（\(error.localizedDescription)）"
+        }
+        if profilePlaylists == nil, byUinEntries.isEmpty,
+           case .failure(let error) = profileResult {
+            await logFailure(
+                "QQ歌单分类：\(profileNote)；\(byUinNote)，无可用来源")
+            throw error
+        }
+        let merged = mergeUserPlaylists(profile: profilePlaylists,
+                                        byUin: byUinEntries)
+        await logInfo(
+            "QQ歌单分类：\(profileNote)；\(byUinNote)；"
+            + "合并后创建\(merged.created.count)"
+            + "/收藏\(merged.subscribed.count)")
+        for line in merged.classificationBasis {
+            await logInfo("QQ歌单分类依据 \(line)")
+        }
+        return merged
+    }
+
+    /// Profile-homepage source of `userPlaylists()` (the same
+    /// endpoint the y.qq.com profile page uses); the QR-login
+    /// cookie rides along via `fetch`.
+    private static func profileHomePlaylists(
+        uin: String
+    ) async throws -> UserPlaylists {
         var components = URLComponents(
             string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
         components.queryItems = [
@@ -481,6 +634,116 @@ enum QQMusicClient {
         ]
         let data = try await fetch(components.url!)
         return try parseUserPlaylists(data, ownUin: uin)
+    }
+
+    /// musicu `music.musicasset.PlaylistBaseRead.GetPlaylistByUin`
+    /// — the created-playlist list QQ's own clients read
+    /// (`{uin}` → `data.v_playlist[]` with `dirId`/`dirName`/`tid`/
+    /// `songNum`; public references: L-1124/QQMusicApi user module,
+    /// Coda qqmusic.md). Unlike the homepage payload it is the
+    /// signed-in account's own list, private playlists included.
+    private static func createdPlaylistsByUin(
+        uin: String
+    ) async throws -> [CreatedByUinEntry] {
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        let body: [String: Any] = [
+            "req_1": [
+                "module": "music.musicasset.PlaylistBaseRead",
+                "method": "GetPlaylistByUin",
+                "param": ["uin": Int(uin) ?? 0],
+            ],
+            "comm": musicuComm(),
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        return try parseCreatedByUin(try await fetch(request))
+    }
+
+    static func parseCreatedByUin(
+        _ data: Data
+    ) throws -> [CreatedByUinEntry] {
+        let root = try jsonObject(data)
+        var req = dict(root["req_1"])
+        if req.isEmpty { req = dict(root["req_0"]) }
+        var payload = dict(req["data"])
+        if payload.isEmpty { payload = dict(root["data"]) }
+        let code = int(req, ["code"]) ?? int(root, ["code"]) ?? 0
+        guard code == 0 else { throw ClientError.apiCode(code) }
+        var list = array(payload["v_playlist"])
+        if list.isEmpty { list = array(payload["v_list"]) }
+        if list.isEmpty { list = array(payload["list"]) }
+        var seen = Set<String>()
+        return list.compactMap { item -> CreatedByUinEntry? in
+            guard let id = string(item, ["tid", "dissid", "id"]),
+                  id != "0", seen.insert(id).inserted else { return nil }
+            let dirID = int(item, ["dirId", "dir_id", "dirid"])
+            var title = string(item, ["dirName", "dissname", "name",
+                                      "title"]) ?? ""
+            if title.isEmpty, dirID == 201 { title = "我喜欢" }
+            guard !title.isEmpty else { return nil }
+            return CreatedByUinEntry(
+                ref: PlatformPlaylistRef(
+                    platformID: platformID,
+                    playlistID: id,
+                    title: title,
+                    coverURL: string(item, ["picurl", "imgurl", "cover",
+                                            "logo", "picUrl"]),
+                    trackCount: int(item, ["songNum", "songnum",
+                                           "song_count", "num0"])),
+                dirID: dirID)
+        }
+    }
+
+    /// Folds the `GetPlaylistByUin` rows into the homepage split.
+    /// A row the homepage already has stays put (basis notes the
+    /// confirmation); a row the homepage demoted to `subscribed`
+    /// is promoted — `GetPlaylistByUin` only lists own playlists;
+    /// a row only it has (private, or homepage failed) is added
+    /// to `created`. Its「我喜欢」(dirId 201) merges into the
+    /// homepage「我喜欢」even when the ids differ, so Library
+    /// never shows it twice.
+    static func mergeUserPlaylists(
+        profile: UserPlaylists?,
+        byUin: [CreatedByUinEntry]
+    ) -> UserPlaylists {
+        var result = profile ?? UserPlaylists()
+        for entry in byUin {
+            let ref = entry.ref
+            let dirNote = entry.dirID.map { "dirId=\($0)" } ?? "dirId缺失"
+            if result.created.contains(where: {
+                $0.playlistID == ref.playlistID
+            }) {
+                result.classificationBasis.append(
+                    "「\(ref.title)」(id=\(ref.playlistID))→创建："
+                    + "GetPlaylistByUin确认（\(dirNote)），与主页重复合并")
+            } else if let index = result.subscribed.firstIndex(where: {
+                $0.playlistID == ref.playlistID
+            }) {
+                result.subscribed.remove(at: index)
+                result.created.append(ref)
+                result.classificationBasis.append(
+                    "「\(ref.title)」(id=\(ref.playlistID))→创建："
+                    + "主页误判收藏，GetPlaylistByUin确认自建（\(dirNote)）")
+            } else if entry.dirID == 201,
+                      result.created.contains(where: {
+                          $0.title.contains("我喜欢")
+                      }) {
+                result.classificationBasis.append(
+                    "「\(ref.title)」(id=\(ref.playlistID))→创建："
+                    + "GetPlaylistByUin的我喜欢（\(dirNote)），"
+                    + "与主页我喜欢合并")
+            } else {
+                result.created.append(ref)
+                result.classificationBasis.append(
+                    "「\(ref.title)」(id=\(ref.playlistID))→创建："
+                    + "仅GetPlaylistByUin返回（\(dirNote)，"
+                    + "主页未返回，可能是私密歌单）")
+            }
+        }
+        return result
     }
 
     /// The account's「我喜欢」playlist: QQ lists it in `mymusic`
@@ -668,11 +931,26 @@ enum QQMusicClient {
 
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
+        // Beta16: never fail silently — playlist-sourced refs often
+        // lack extra["songID"], and the old guard returned without
+        // a trace, so counts/duration never reached QQ. Resolve the
+        // numeric id from song detail and log every outcome.
+        guard seconds >= 5 else { return }
         guard PlatformAccountStore.storedQQCookie != nil,
-              PlatformAccountStore.storedQQUin != nil,
-              seconds >= 5,
-              let songID = ref.extra?["songID"], !songID.isEmpty
-        else { return }
+              PlatformAccountStore.storedQQUin != nil else {
+            await logFailure("QQ播放上报跳过：未登录 songmid=\(ref.trackID)")
+            return
+        }
+        var songID = ref.extra?["songID"] ?? ""
+        if songID.isEmpty,
+           let full = await songDetail(mid: ref.trackID) {
+            songID = full.extra?["songID"] ?? ""
+        }
+        guard !songID.isEmpty else {
+            await logFailure(
+                "QQ播放上报跳过：拿不到数字songID songmid=\(ref.trackID)")
+            return
+        }
         let current = (try? await recentPlayCounts(period: .all))?
             .first { $0.ref.trackID == ref.trackID }?.plays ?? 0
         let body = playReportBody(songMid: ref.trackID,
@@ -680,10 +958,25 @@ enum QQMusicClient {
                                   listenCnt: current + 1,
                                   lastTime: Int(Date()
                                       .timeIntervalSince1970))
-        _ = try? await musicu(
-            module: "music.musicasset.PlayRecentlyWrite",
-            method: "ReportPlayRecentlyInfo",
-            param: body)
+        do {
+            let data = try await musicu(
+                module: "music.musicasset.PlayRecentlyWrite",
+                method: "ReportPlayRecentlyInfo",
+                param: body)
+            let text = String(data: data.prefix(200),
+                              encoding: .utf8) ?? "binary"
+            await MainActor.run {
+                RunLogStore.shared.log(
+                    "QQ播放次数上报：songmid=\(ref.trackID) "
+                    + "listenCnt=\(current + 1) 秒数=\(seconds) "
+                    + "回包 \(text)",
+                    level: .info, category: "qqmusic")
+            }
+        } catch {
+            await logFailure(
+                "QQ播放次数上报失败 songmid=\(ref.trackID)："
+                + error.localizedDescription)
+        }
         await reportListeningTime(ref: ref, songID: songID,
                                   seconds: seconds)
     }
@@ -1210,11 +1503,21 @@ enum QQMusicClient {
             lyric: lyric, translation: decode(root["trans"] as? String))
     }
 
-    /// Profile-homepage payload: `data.mymusic` holds the account's
-    /// own playlists (liked songs first), `data.mydiss.list` the
-    /// collected ones. Field spellings vary by generation, so both
-    /// lists go through the same tolerant row parser; a payload with
-    /// neither list is an error, not an empty library.
+    /// Profile-homepage payload semantics (jsososo/QQMusicApi
+    /// routes/user.js `/detail`; Coda qqmusic.md): `data.mymusic`
+    /// holds the system lists （我喜欢 first), `data.mydiss.list`
+    /// the playlists the user CREATED. Collected playlists live on
+    /// a different endpoint (`fcg_get_profile_order_asset`) and
+    /// never appear here. Beta15 treated `mydiss` as created +
+    /// collected mixed and split it by per-item creator uin /
+    /// `ismine` — fields `mydiss` items do not carry (the creator
+    /// block sits at `data.creator`) — so the check was false for
+    /// every row, Kite/凛江剑起雪 fell into `subscribed`, and
+    /// Library's 创建区 (which renders only `created` for QQ)
+    /// showed just「我喜欢」. Now a `mydiss` row is created unless
+    /// an explicit numeric creator uin disagrees with the
+    /// signed-in account; every row's basis (including the item's
+    /// field names) is recorded for the run log.
     static func parseUserPlaylists(_ data: Data,
                                    ownUin: String? = nil) throws -> UserPlaylists {
         let root = try jsonObject(data)
@@ -1228,48 +1531,82 @@ enum QQMusicClient {
             }
             throw ClientError.badResponse
         }
-        func rows(_ value: Any?) -> [PlatformPlaylistRef] {
-            var seen = Set<String>()
-            return array(value).compactMap { item -> PlatformPlaylistRef? in
-                guard let id = string(item, ["dissid", "tid", "id"]),
-                      id != "0", seen.insert(id).inserted else { return nil }
-                return PlatformPlaylistRef(
-                    platformID: platformID,
-                    playlistID: id,
-                    title: string(item, ["dissname", "title", "name"]) ?? "",
-                    coverURL: string(item, ["picurl", "imgurl", "cover", "logo"]),
-                    trackCount: int(item, ["songnum", "song_count", "num0"]))
-            }
+        func row(_ item: [String: Any]) -> PlatformPlaylistRef? {
+            guard let id = string(item, ["dissid", "tid", "id"]),
+                  id != "0" else { return nil }
+            return PlatformPlaylistRef(
+                platformID: platformID,
+                playlistID: id,
+                title: string(item, ["dissname", "title", "name"]) ?? "",
+                coverURL: string(item, ["picurl", "imgurl", "cover", "logo"]),
+                trackCount: int(item, ["songnum", "song_count", "num0"]))
         }
-        // mymusic only carries system lists （我喜欢 etc.); playlists
-        // the user created in QQ Music sit in mydiss.list next to
-        // collected ones, marked by creator uin == own uin (or
-        // ismine). Beta14 labelled them all 收藏， so created
-        // playlists never reached Library's 创建区.
-        func isMine(_ item: [String: Any]) -> Bool {
-            if (int(item, ["ismine", "is_mine", "isMine"]) ?? 0) > 0 { return true }
-            guard let ownUin else { return false }
+        /// Digits only, leading zeros dropped; nil when the value
+        /// carries no digits (e.g. an encrypted uin, which can
+        /// never be compared with the numeric own uin).
+        func numericUin(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let digits = value.filter(\.isNumber)
+            guard !digits.isEmpty else { return nil }
+            let trimmed = digits.drop(while: { $0 == "0" })
+            return trimmed.isEmpty ? "0" : String(trimmed)
+        }
+        func explicitCreatorUin(_ item: [String: Any]) -> String? {
             let creator = dict(item["creator"])
             let candidates = [
                 string(item, ["uin", "creator_uin", "owner_uin",
-                              "host_uin", "encrypt_uin"]),
-                string(creator, ["uin", "id", "encrypt_uin"]),
-            ].compactMap { $0 }
-            return candidates.contains {
-                $0.filter(\.isNumber) == ownUin.filter(\.isNumber)
-                    && !$0.filter(\.isNumber).isEmpty
+                              "host_uin", "hostuin"]),
+                string(creator, ["uin", "id"]),
+            ]
+            return candidates.compactMap { numericUin($0) }.first
+        }
+        let own = numericUin(ownUin)
+        let profileCreatorUin = numericUin(
+            string(dict(payload["creator"]), ["uin", "hostuin", "host_uin"]))
+        let profileIsOwn = profileCreatorUin == nil || own == nil
+            || profileCreatorUin == own
+
+        var created: [PlatformPlaylistRef] = []
+        var subscribed: [PlatformPlaylistRef] = []
+        var basis: [String] = []
+        func add(_ ref: PlatformPlaylistRef, toCreated: Bool, _ why: String) {
+            let bucket = toCreated ? "创建" : "收藏"
+            if created.contains(where: { $0.playlistID == ref.playlistID })
+                || subscribed.contains(where: {
+                    $0.playlistID == ref.playlistID
+                }) {
+                basis.append("「\(ref.title)」(id=\(ref.playlistID))"
+                             + "→重复合并：\(why)")
+                return
+            }
+            if toCreated { created.append(ref) } else { subscribed.append(ref) }
+            basis.append("「\(ref.title)」(id=\(ref.playlistID))"
+                         + "→\(bucket)：\(why)")
+        }
+        for item in array(payload["mymusic"]) {
+            guard let ref = row(item) else { continue }
+            add(ref, toCreated: true, "mymusic系统列表")
+        }
+        for item in array(dict(payload["mydiss"])["list"]) {
+            guard let ref = row(item) else { continue }
+            let fields = item.keys.sorted().joined(separator: ",")
+            if !profileIsOwn {
+                add(ref, toCreated: false,
+                    "mydiss.list但主页creator uin≠本人（字段:\(fields)）")
+            } else if let creator = explicitCreatorUin(item),
+                      let own, creator != own {
+                add(ref, toCreated: false,
+                    "mydiss.list但条目creator uin≠本人（字段:\(fields)）")
+            } else {
+                let mark = explicitCreatorUin(item) != nil
+                    ? "条目creator uin=本人"
+                    : "条目无creator uin字段，按mydiss自建列表语义"
+                add(ref, toCreated: true,
+                    "mydiss.list自建列表，\(mark)（字段:\(fields)）")
             }
         }
-        var created = rows(payload["mymusic"])
-        var subscribed: [PlatformPlaylistRef] = []
-        for item in array(dict(payload["mydiss"])["list"]) {
-            guard let ref = rows([item]).first,
-                  !created.contains(where: { $0.playlistID == ref.playlistID }),
-                  !subscribed.contains(where: { $0.playlistID == ref.playlistID })
-            else { continue }
-            if isMine(item) { created.append(ref) } else { subscribed.append(ref) }
-        }
-        return UserPlaylists(created: created, subscribed: subscribed)
+        return UserPlaylists(created: created, subscribed: subscribed,
+                             classificationBasis: basis)
     }
 
     /// Tolerant profile parser over either payload generation

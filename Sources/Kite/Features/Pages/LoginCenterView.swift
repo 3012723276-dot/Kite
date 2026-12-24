@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(iOS)
+import CoreImage.CIFilterBuiltins
 import WebKit
 #endif
 
@@ -66,12 +67,22 @@ struct LoginCenterView: View {
             }
             return "已登录"
         }
-        return "使用 QQ 扫码登录"
+        return "使用 QQ 或微信扫码登录"
     }
 
     private var qishuiSubtitle: LocalizedStringKey {
-        platformAccounts.hasQishuiCookie
-            ? "已登录" : "使用汽水音乐 App 扫码登录"
+        guard platformAccounts.hasQishuiCookie else {
+            return "使用抖音扫码登录（可同步歌单）"
+        }
+        // Car-OAuth-only login (luna_* without sessionid) cannot
+        // sync 我喜欢/歌单 — pc/me answers 1000016 — so say so
+        // instead of a plain 已登录.
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
+        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
+            return "已登录（车机登录，重新扫码才能同步歌单）"
+        }
+        return "已登录"
     }
 
     private func row(icon: String, title: LocalizedStringKey,
@@ -112,10 +123,30 @@ struct QQQRLoginView: View {
     @State private var phase: Phase = .loading
     @State private var qrImage: PlatformImage?
     @State private var pollTask: Task<Void, Never>?
+    @State private var channel: Channel = .qq
+
+    private enum Channel: String, CaseIterable {
+        case qq, wechat
+        var title: LocalizedStringKey {
+            self == .qq ? "QQ扫码" : "微信扫码"
+        }
+        var appName: String { self == .qq ? "QQ" : "微信" }
+    }
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("使用 QQ 扫码登录 QQ音乐")
+            Picker("登录方式", selection: $channel) {
+                ForEach(Channel.allCases, id: \.self) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 24)
+            .onChange(of: channel) { start() }
+
+            Text(channel == .qq
+                 ? "使用 QQ 扫码登录 QQ音乐"
+                 : "使用微信扫码登录 QQ音乐")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
 
@@ -155,11 +186,11 @@ struct QQQRLoginView: View {
                             Text("已扫码")
                                 .font(.system(size: 13, weight: .semibold))
                             if let nickname {
-                                Text("\(nickname)，请在 QQ 上确认")
+                                Text("\(nickname)，请在 \(channel.appName) 上确认")
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                             } else {
-                                Text("请在 QQ 上确认")
+                                Text("请在 \(channel.appName) 上确认")
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                             }
@@ -179,9 +210,9 @@ struct QQQRLoginView: View {
                 case .loading:
                     Text("正在获取二维码…")
                 case .waiting:
-                    Text("打开 QQ，扫一扫登录")
+                    Text("打开 \(channel.appName)，扫一扫登录")
                 case .scanned:
-                    Text("等待 QQ 确认…")
+                    Text("等待 \(channel.appName) 确认…")
                 case .expired:
                     Text("二维码已失效，请刷新")
                 case .exchanging:
@@ -207,7 +238,7 @@ struct QQQRLoginView: View {
             .padding(.horizontal, 24)
 
             #if os(iOS)
-            Text("只有一台设备？截图二维码，到 QQ 的扫一扫里选择相册识别，然后回到这里即可")
+            Text("只有一台设备？截图二维码，到 \(channel.appName) 的扫一扫里选择相册识别，然后回到这里即可")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -239,6 +270,10 @@ struct QQQRLoginView: View {
         pollTask = Task {
             let client = QQQRLoginClient()
             do {
+                if channel == .wechat {
+                    try await runWeChat(client)
+                    return
+                }
                 let (data, qrsig) = try await client.fetchQRCode()
                 guard !Task.isCancelled else { return }
                 qrImage = PlatformImage(data: data)
@@ -285,39 +320,79 @@ struct QQQRLoginView: View {
             }
         }
     }
+
+    private func runWeChat(_ client: QQQRLoginClient) async throws {
+        let (data, uuid) = try await client.fetchWeChatQRCode()
+        guard !Task.isCancelled else { return }
+        qrImage = PlatformImage(data: data)
+        phase = .waiting
+        var consecutiveErrors = 0
+        while !Task.isCancelled {
+            try await Task.sleep(for: .seconds(2))
+            let status: QQQRLoginClient.WeChatPollStatus
+            do {
+                status = try await client.pollWeChat(uuid: uuid)
+                consecutiveErrors = 0
+            } catch {
+                consecutiveErrors += 1
+                if consecutiveErrors >= 10 { throw error }
+                continue
+            }
+            switch status {
+            case .waiting:
+                if case .waiting = phase {} else { phase = .waiting }
+            case .scanned:
+                phase = .scanned(nil)
+            case .expired, .refused:
+                phase = .expired
+                return
+            case .confirmed(let code):
+                phase = .exchanging
+                let cookie = try await client.exchangeWeChatCode(code)
+                try platformAccounts.saveQQCookie(cookie)
+                phase = .success
+                try? await Task.sleep(for: .seconds(0.8))
+                dismiss()
+                return
+            }
+        }
+    }
 }
 
-// MARK: - 汽水音乐 web sign-in (iOS)
+// MARK: - 汽水音乐 sign-in (iOS): passport QR default
 
 #if os(iOS)
-/// Soda client QR sign-in: the official Luna web client
-/// (www.qishui.com, the desktop client's web shell) opened in
-/// desktop mode; its 登录 entry renders the Soda desktop login
-/// QR — scanned with the Soda Music app (not Douyin) on a
-/// second device. Beta11 opened sso.douyin.com instead, whose
-/// session cookie died quickly and which the Luna API does not
-/// fully accept; the qishui.com session (with its refresh
-/// cookies) is the long-lived one. A hand-rolled native
-/// get_qrcode call is refused (4031) without the official
-/// security SDK, so the official page does the signing.
-/// On save, the session cookie is read
-/// from the web view's data store into the Keychain. This preserves
-/// the login state only — scene playlists still come from the
-/// existing NetEase/QQ shelves, not a 汽水 catalog API.
+/// Soda sign-in. Default is the passport QR flow
+/// (`SodaMusicClient.passportQRCode`): scanned with the
+/// Douyin app on a second device, it ends holding a real
+/// sessionid — the only login shape Luna account endpoints
+/// accept (pc/me, 我喜欢/歌单同步). The car OAuth QR (Soda
+/// app) is kept as a fallback for playback, but it only
+/// yields luna_access_code/open_id and cannot sync playlists
+/// (pc/me -> 1000016); the official web page is the last
+/// fallback. On passport confirm the session is verified
+/// against pc/me, merged over any stored luna_* fields (car
+/// playback keeps working), and saved to the Keychain.
 struct QishuiLoginView: View {
+    private enum Mode {
+        case passport, car, web
+    }
+
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var detectedLogin = false
     @State private var saveError: String?
     @State private var saving = false
-    @State private var useWebFallback = false
+    @State private var mode: Mode = .passport
     @State private var qrImage: UIImage?
     @State private var qrToken: String?
+    @State private var passportQR: SodaMusicClient.PassportQRCode?
     @State private var qrStatus = ""
+    @State private var finished = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if useWebFallback {
+            if mode == .web {
                 Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "网页端登录：用另一台设备的抖音扫码，登录后点右上角「保存登录态」。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -340,7 +415,9 @@ struct QishuiLoginView: View {
                     ProgressView()
                         .frame(width: 220, height: 220)
                 }
-                Text("请自备两台设备，用另一台设备的汽水音乐 App 扫码登录")
+                Text(mode == .passport
+                     ? "请自备两台设备，用另一台设备的抖音 App 扫码登录（汽水与抖音同一账号，扫码后可同步我喜欢和歌单）"
+                     : "请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（车机登录只能播放，不能同步歌单）")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)
@@ -349,11 +426,28 @@ struct QishuiLoginView: View {
                     Text(qrStatus)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                         .padding(.top, 8)
+                        .padding(.horizontal, 32)
                 }
                 Button("刷新二维码") { Task { await loadQR() } }
                     .padding(.top, 16)
-                Button("改用网页端登录") { useWebFallback = true }
+                if mode == .passport {
+                    Button("改用汽水 App 扫码（仅播放）") {
+                        mode = .car
+                        Task { await loadQR() }
+                    }
+                    .font(.caption)
+                    .padding(.top, 8)
+                } else {
+                    Button("改用抖音扫码（可同步歌单）") {
+                        mode = .passport
+                        Task { await loadQR() }
+                    }
+                    .font(.caption)
+                    .padding(.top, 8)
+                }
+                Button("改用网页端登录") { mode = .web }
                     .font(.caption)
                     .padding(.top, 8)
                 Spacer()
@@ -370,7 +464,7 @@ struct QishuiLoginView: View {
         .navigationTitle("汽水音乐登录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if useWebFallback {
+            if mode == .web {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "保存中…" : "保存登录态") {
                         save()
@@ -381,54 +475,147 @@ struct QishuiLoginView: View {
             }
         }
         .task {
-            if !useWebFallback { await loadQR() }
+            if mode != .web { await loadQR() }
         }
         .task(id: qrToken) {
-            guard let token = qrToken, !useWebFallback else { return }
+            guard qrToken != nil, mode != .web, !finished else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                guard let status = try? await SodaMusicClient
-                    .carQRStatus(token: token) else { continue }
-                switch status {
-                case .waiting: break
-                case .scanned:
-                    qrStatus = String(localized: "已扫码，请在手机上确认")
-                case .expired, .refused:
-                    qrStatus = String(localized: "二维码已失效，正在刷新…")
-                    await loadQR()
-                    return
-                case .confirmed(let code):
-                    qrStatus = String(localized: "已确认，正在保存登录态…")
-                    do {
-                        let header = try await SodaMusicClient
-                            .carExchange(authCode: code)
-                        try platformAccounts.saveQishuiCookie(header)
-                        dismiss()
-                    } catch {
-                        saveError = String(localized:
-                            "扫码成功但保存登录态失败，请改用网页端登录")
+                if mode == .passport {
+                    guard let qr = passportQR,
+                          let status = try? await SodaMusicClient
+                              .passportQRStatus(qr) else { continue }
+                    switch status {
+                    case .waiting:
+                        break
+                    case .scanned:
+                        qrStatus = String(localized: "已扫码，请在手机上确认")
+                    case .verificationRequired:
+                        qrStatus = String(localized:
+                            "抖音要求身份验证，请在手机上完成验证；如一直无法通过，请改用网页端登录")
+                    case .expired, .refused:
+                        qrStatus = String(localized: "二维码已失效，正在刷新…")
+                        Task { await loadQR() }
+                        return
+                    case .confirmed(let header):
+                        finished = true
+                        guard let header else {
+                            saveError = String(localized:
+                                "扫码已确认但没拿到登录会话（sessionid），请刷新二维码重试或改用网页端登录")
+                            return
+                        }
+                        qrStatus = String(localized:
+                            "已确认，正在验证并保存登录态…")
+                        // pc/me probe is diagnostic: a real
+                        // sessionid is saved either way (pc/me
+                        // may still want signing), and the log
+                        // records status_code + cookie names.
+                        _ = await SodaMusicClient
+                            .verifyPassportSession(cookieHeader: header)
+                        do {
+                            try saveMerged(header)
+                            dismiss()
+                        } catch {
+                            finished = false
+                            saveError = String(localized:
+                                "扫码成功但保存登录态失败，请改用网页端登录")
+                        }
+                        return
                     }
-                    return
+                } else {
+                    guard let token = qrToken,
+                          let status = try? await SodaMusicClient
+                              .carQRStatus(token: token) else { continue }
+                    switch status {
+                    case .waiting: break
+                    case .scanned:
+                        qrStatus = String(localized: "已扫码，请在手机上确认")
+                    case .expired, .refused:
+                        qrStatus = String(localized: "二维码已失效，正在刷新…")
+                        Task { await loadQR() }
+                        return
+                    case .confirmed(let code):
+                        finished = true
+                        qrStatus = String(localized: "已确认，正在保存登录态…")
+                        do {
+                            let header = try await SodaMusicClient
+                                .carExchange(authCode: code)
+                            try saveMerged(header)
+                            dismiss()
+                        } catch {
+                            finished = false
+                            saveError = String(localized:
+                                "扫码成功但保存登录态失败，请改用网页端登录")
+                        }
+                        return
+                    }
                 }
             }
         }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                if useWebFallback { checkCookies() }
+                if mode == .web { checkCookies() }
             }
         }
     }
 
+    /// Saves a fresh login header merged over the stored one,
+    /// so a passport session keeps the old luna_* car fields
+    /// (and a car re-login keeps an existing sessionid).
+    private func saveMerged(_ header: String) throws {
+        let merged = PlatformAccountStore.mergedQishuiCookie(
+            existing: PlatformAccountStore.storedQishuiCookie ?? "",
+            refreshed: PlatformAccountStore.cookieFields(header))
+        try platformAccounts.saveQishuiCookie(merged)
+    }
+
     private func loadQR() async {
         qrStatus = ""
-        do {
-            let qr = try await SodaMusicClient.carQRCode()
-            qrImage = UIImage(data: qr.imageData)
-            qrToken = qr.token
-        } catch {
-            qrStatus = String(localized: "二维码获取失败，点刷新重试或改用网页端登录")
+        saveError = nil
+        finished = false
+        qrImage = nil
+        if mode == .passport {
+            do {
+                let qr = try await SodaMusicClient.passportQRCode()
+                passportQR = qr
+                qrImage = qr.imageData.flatMap(UIImage.init(data:))
+                    ?? qr.content.flatMap(Self.qrImage(from:))
+                qrToken = qr.token
+                if qrImage == nil {
+                    qrStatus = String(localized:
+                        "二维码图片解析失败，点刷新重试或改用网页端登录")
+                }
+            } catch {
+                passportQR = nil
+                qrToken = nil
+                qrStatus = String(localized:
+                    "抖音扫码二维码获取失败，点刷新重试，或改用汽水 App 扫码/网页端登录")
+            }
+        } else {
+            do {
+                let qr = try await SodaMusicClient.carQRCode()
+                qrImage = UIImage(data: qr.imageData)
+                qrToken = qr.token
+            } catch {
+                qrStatus = String(localized: "二维码获取失败，点刷新重试或改用网页端登录")
+            }
         }
+    }
+
+    /// Renders QR content locally when passport returns a
+    /// content URL/string instead of a base64 image.
+    private static func qrImage(from content: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(content.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(
+            by: CGAffineTransform(scaleX: 12, y: 12))
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(
+            scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 
     private func checkCookies() {
@@ -455,7 +642,7 @@ struct QishuiLoginView: View {
             DispatchQueue.main.async {
                 saving = false
                 do {
-                    try platformAccounts.saveQishuiCookie(header)
+                    try saveMerged(header)
                     dismiss()
                 } catch {
                     saveError = String(

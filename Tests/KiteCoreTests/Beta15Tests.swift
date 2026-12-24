@@ -5,15 +5,21 @@ import Testing
 @Suite("Beta15: QQ VIP vkey, created playlists, Soda session")
 struct Beta15Tests {
     @Test func qqCreatedPlaylistsFromMydiss() throws {
-        // User-created playlists sit in mydiss.list marked by
-        // creator uin == own; collected ones have another creator.
+        // Real profile-homepage shape: mydiss.list IS the created
+        // list and its items carry no creator uin (the creator
+        // block sits at data.creator). Beta15 split mydiss by a
+        // per-item uin, so Kite/凛江剑起雪 fell into subscribed
+        // and Library's 创建区 showed only 我喜欢. Only an
+        // explicit creator uin that disagrees with the account
+        // demotes a row.
         let json = """
         {"code":0,"data":{
+          "creator":{"uin":12345,"encrypt_uin":"abc"},
           "mymusic":[{"dissid":"1","dissname":"我喜欢","songnum":366}],
           "mydiss":{"list":[
-            {"dissid":"2","dissname":"Kite","songnum":10,"uin":12345},
-            {"dissid":"3","dissname":"凛江剑起雪","songnum":5,
-             "creator":{"uin":"12345"}},
+            {"dissid":"2","dissname":"Kite","songnum":10,
+             "picurl":"https://example.com/k.jpg","listennum":3},
+            {"dissid":"3","dissname":"凛江剑起雪","songnum":5},
             {"dissid":"4","dissname":"别人的","songnum":3,"uin":999}
           ]}}}
         """
@@ -21,6 +27,59 @@ struct Beta15Tests {
             Data(json.utf8), ownUin: "12345")
         #expect(result.created.map(\.title) == ["我喜欢", "Kite", "凛江剑起雪"])
         #expect(result.subscribed.map(\.title) == ["别人的"])
+        // Every playlist carries its classification basis for the log.
+        #expect(result.classificationBasis.count == 4)
+        #expect(result.classificationBasis.contains {
+            $0.contains("Kite") && $0.contains("mydiss.list自建列表")
+        })
+    }
+
+    @Test func qqCreatedByUinMergeCoversPrivateAndLiked() throws {
+        // GetPlaylistByUin is the authoritative own-created list:
+        // it confirms homepage rows, adds private ones the
+        // homepage omits, promotes a demoted row, and its
+        // dirId 201 我喜欢 merges instead of duplicating.
+        let byUinJSON = """
+        {"req_1":{"code":0,"data":{"v_playlist":[
+          {"dirId":201,"dirName":"我喜欢","tid":9001,"songNum":366},
+          {"dirId":7,"dirName":"Kite","tid":2,"songNum":10},
+          {"dirId":8,"dirName":"私密歌单","tid":5,"songNum":1},
+          {"dirId":9,"dirName":"别人的","tid":4,"songNum":3}
+        ]}}}
+        """
+        let entries = try QQMusicClient.parseCreatedByUin(
+            Data(byUinJSON.utf8))
+        #expect(entries.map(\.ref.title)
+                == ["我喜欢", "Kite", "私密歌单", "别人的"])
+        #expect(entries.first?.dirID == 201)
+
+        let profile = QQMusicClient.UserPlaylists(
+            created: [
+                PlatformPlaylistRef(platformID: "qqmusic",
+                                    playlistID: "1", title: "我喜欢",
+                                    coverURL: nil, trackCount: 366),
+                PlatformPlaylistRef(platformID: "qqmusic",
+                                    playlistID: "2", title: "Kite",
+                                    coverURL: nil, trackCount: 10),
+            ],
+            subscribed: [
+                PlatformPlaylistRef(platformID: "qqmusic",
+                                    playlistID: "4", title: "别人的",
+                                    coverURL: nil, trackCount: 3),
+            ])
+        let merged = QQMusicClient.mergeUserPlaylists(
+            profile: profile, byUin: entries)
+        #expect(merged.created.map(\.title)
+                == ["我喜欢", "Kite", "私密歌单", "别人的"])
+        #expect(merged.subscribed.isEmpty)
+        #expect(merged.classificationBasis.contains {
+            $0.contains("私密歌单") && $0.contains("仅GetPlaylistByUin")
+        })
+
+        // Homepage failed entirely: byUin alone still yields created.
+        let alone = QQMusicClient.mergeUserPlaylists(
+            profile: nil, byUin: entries)
+        #expect(alone.created.count == 4)
     }
 
     @Test func qqVkeyEmptyPurlSurfacesResult() {

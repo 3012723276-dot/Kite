@@ -7,6 +7,36 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta16 - 2026-12-24
+
+### Added
+
+- QQ Music sign-in now offers WeChat QR alongside QQ QR (segmented switch on the login page, hints follow the channel); the WeChat code trades via music.login.LoginServer/Login (tmeLoginType=1) into the same Keychain credential.
+
+### Fixed
+
+- QQ Music Hi-Res tracks fell back to Kugou/Kuwo: playback now downgrades quality step by step (Hi-Res, lossless, exhigh, higher, standard) before any source switch; Kugou/Kuwo sources are kept as last resort.
+- QQ Music created playlists now all show in Library (mydiss.list is the created list; Beta15 creator-uin split never matched).
+- Soda Music login now uses the passport QR flow that yields a real sessionid, so liked/created playlists can sync.
+- QQ play count/duration reporting no longer fails silently when a playlist track lacks its numeric song id; it resolves the id and logs every outcome.
+- Landscape Cover Flow now includes QQ Music and Soda Music playlists and liked lists with platform badges.
+- Soda Music playback now tries the unsigned h5 shapes first (h5/track_v2, h5/seo_track player-info) before the signature-gated pc/track_v2; playlist detail follows next_cursor pagination so big playlists import in full, and user-playlist sync uses the real me/playlist + me/collection/mixed endpoints (404 candidates pruned).
+
+---
+
+### 新增
+
+- QQ音乐登录加微信扫码（登录页 QQ扫码/微信扫码切换开关，提示文案随通道改）；微信 code 走 music.login.LoginServer/Login（tmeLoginType=1）换同一份钥匙串凭证。
+
+### 修复
+
+- QQ音乐 Hi-Res 放不了跳酷狗/酷我：先逐档降音质（Hi-Res、无损、极高、较高、标准），全部失败才切音源；酷狗酷我保留兜底。
+- QQ音乐创建的歌单全部进资料库（mydiss.list 本身就是自建列表）。
+- 汽水音乐登录改 passport 扫码流直接出 sessionid，我喜欢/歌单可同步。
+- QQ次数时长上报不再因缺数字 songID 静默失败，自动补全并记日志。
+- 横屏 Cover Flow 加入 QQ音乐、汽水音乐歌单和收藏，带平台标签。
+- 汽水播放先走免签名 h5 通道（h5/track_v2、h5/seo_track 的 player-info），再试要签名的 pc/track_v2；歌单详情跟 next_cursor 翻页，大歌单导入不再截断；歌单同步改用真实接口 me/playlist + me/collection/mixed，删掉 404 的候选。
+
 ## iOS 0.1.7-Beta15 - 2026-12-24
 
 ### Fixed
