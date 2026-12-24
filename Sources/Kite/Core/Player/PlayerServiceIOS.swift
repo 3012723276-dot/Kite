@@ -773,6 +773,14 @@ final class PlayerService: ObservableObject {
             return
         }
 
+        // Stage 5: QQ / plugin-platform tracks resolve through their own
+        // platform, never NetEase. No offline/cache/unblock legs.
+        if let ref = track.platformRef {
+            await resolveAndLoadPlatform(track, ref: ref,
+                                         generation: generation, resumeAt: resumeAt)
+            return
+        }
+
         let quality = SettingsManager.shared.audioQuality.rawValue
         let allowsUnblock = SettingsManager.shared.canResolveUnblockedTracks
         let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
@@ -880,6 +888,44 @@ final class PlayerService: ObservableObject {
             ToastCenter.shared.show(String(localized: "VIP 歌曲，当前为试听片段"))
         }
         _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
+    }
+
+    /// Stage 5 platform resolution: QQ via vkey, plugin platforms via
+    /// their audio-source handler. Failure is unplayable (the queue
+    /// advances), with the reason in the run log.
+    private func resolveAndLoadPlatform(_ track: Track, ref: PlatformTrackRef,
+                                        generation: Int,
+                                        resumeAt: TimeInterval) async {
+        let quality = SettingsManager.shared.audioQuality
+        let url: URL?
+        if ref.platformID == QQMusicClient.platformID {
+            url = try? await QQMusicClient.playbackURL(
+                ref: ref, quality: quality.rawValue)
+            if url != nil { unblockSource = QQMusicClient.displayName }
+        } else if let plugin = PluginManager.shared.plugin(id: ref.platformID),
+                  plugin.isEnabled {
+            let resolved = await PluginRuntime.shared.resolveAudioSource(
+                plugin: plugin, track: track, quality: quality)
+            url = resolved?.url
+            if let resolved { unblockSource = resolved.displayName }
+        } else {
+            url = nil
+            RunLogStore.shared.log(
+                "平台曲目无法播放：插件未启用或不存在（\(ref.platformID)）",
+                level: .warning, category: "platforms")
+        }
+        guard generation == resolveGeneration else { return }
+        guard let url else {
+            handleUnplayable(track)
+            return
+        }
+        isTrial = false
+        let loadResult = await loadResolvedURL(
+            track, url: url, durationMS: nil,
+            generation: generation, resumeAt: resumeAt)
+        if case .loaded = loadResult { return }
+        guard generation == resolveGeneration else { return }
+        handleUnplayable(track)
     }
 
     /// Gray-track fallback chain after the official URL fails. Order is
@@ -1423,6 +1469,24 @@ final class PlayerService: ObservableObject {
         // No NetEase lyrics for imported local files (sidecar .lrc is a
         // later stage).
         guard !track.isLocal else { return }
+        // Stage 5: platform tracks take lyrics from their own platform,
+        // then the multi-platform fallback (plugins → QQ).
+        if let ref = track.platformRef {
+            if let result = await AggregatePlatformService.platformLyrics(ref: ref),
+               let parsed = AggregatePlatformService.parsedLyrics(from: result) {
+                guard generation == resolveGeneration else { return }
+                lyrics = parsed
+                updateLyricsCursor(at: progress)
+                return
+            }
+            if let parsed = await AggregatePlatformService.fallbackLyrics(
+                title: track.name, artist: track.artistNames) {
+                guard generation == resolveGeneration else { return }
+                lyrics = parsed
+                updateLyricsCursor(at: progress)
+            }
+            return
+        }
         let scope = offlineAccountScope
         if let scope, let saved = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: scope) {
             guard generation == resolveGeneration else { return }
@@ -1431,9 +1495,21 @@ final class PlayerService: ObservableObject {
         }
         guard !usesOfflineQueue else { return }
         let response = try? await NeteaseAPI.lyric(id: track.id)
-        guard generation == resolveGeneration, let response else { return }
-        lyrics = LyricsParser.parse(response)
-        updateLyricsCursor(at: progress)
+        guard generation == resolveGeneration else { return }
+        if let response {
+            lyrics = LyricsParser.parse(response)
+            updateLyricsCursor(at: progress)
+        }
+        // Stage 5 lyrics preference: NetEase has none → plugins → QQ.
+        if lyrics?.isEmpty != false, lyrics?.isInstrumental != true,
+           let parsed = await AggregatePlatformService.fallbackLyrics(
+               title: track.name, artist: track.artistNames) {
+            guard generation == resolveGeneration else { return }
+            lyrics = parsed
+            updateLyricsCursor(at: progress)
+            return
+        }
+        guard let response else { return }
         if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
             await OfflineMetadataStore.shared.keepPlaybackData(track: track, lyrics: response, scope: scope)
         }
@@ -1488,7 +1564,7 @@ final class PlayerService: ObservableObject {
               QueuePrefetcher.permits(network: networkState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         else { queuePrefetcher.update(nil); return }
         // Local files need no prefetch; keep them out of the cache window.
-        let upcoming = PrefetchLimits().window(nextCandidates().map(\.track).filter { !$0.isLocal })
+        let upcoming = PrefetchLimits().window(nextCandidates().map(\.track).filter { !$0.isLocal && !$0.isPlatform })
         guard !upcoming.isEmpty else { queuePrefetcher.update(nil); return }
         let scope = offlineAccountScope
         let pending = Set(DownloadManager.shared.pendingJobs.filter { $0.accountScope == scope }.map(\.track.id))
@@ -1660,7 +1736,7 @@ final class PlayerService: ObservableObject {
 
     private func scrobbleStartIfNeeded() {
         // Local files have no NetEase id to scrobble.
-        guard let track = currentTrack, !track.isLocal, !startScrobbled else { return }
+        guard let track = currentTrack, !track.isLocal, !track.isPlatform, !startScrobbled else { return }
         startScrobbled = true
         let trackID = track.id
         let sourceID = source.sourceID
@@ -1678,7 +1754,7 @@ final class PlayerService: ObservableObject {
         let stats = ListeningStatsStore.shared
         stats.activate(scope: AccountStore.shared.offlineScope)
         stats.record(track: track, seconds: seconds)
-        guard !track.isLocal else { return }
+        guard !track.isLocal, !track.isPlatform else { return }
         let sourceID = source.sourceID
         Task.detached {
             await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: seconds)

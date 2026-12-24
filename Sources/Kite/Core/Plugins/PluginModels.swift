@@ -288,8 +288,41 @@ struct PlatformTrackRef: Codable, Hashable, Identifiable {
     var album: String?
     var durationMS: Int?
     var coverURL: String?
+    /// Platform-specific extras Kite may need later (QQ numeric song id /
+    /// media mid for comments and vkey). Opaque to generic code.
+    var extra: [String: String]? = nil
 
     var id: String { "\(platformID):\(trackID)" }
+
+    private enum CodingKeys: String, CodingKey {
+        case platformID, trackID, title, artist, album, durationMS, coverURL, extra
+    }
+
+    init(platformID: String, trackID: String, title: String, artist: String,
+         album: String? = nil, durationMS: Int? = nil, coverURL: String? = nil,
+         extra: [String: String]? = nil) {
+        self.platformID = platformID
+        self.trackID = trackID
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.durationMS = durationMS
+        self.coverURL = coverURL
+        self.extra = extra
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        platformID = (try? c.decode(String.self, forKey: .platformID)) ?? ""
+        trackID = (try? c.decode(String.self, forKey: .trackID))
+            ?? (try? c.decode(Int.self, forKey: .trackID)).map(String.init) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        artist = (try? c.decode(String.self, forKey: .artist)) ?? ""
+        album = try? c.decode(String.self, forKey: .album)
+        durationMS = try? c.decode(Int.self, forKey: .durationMS)
+        coverURL = try? c.decode(String.self, forKey: .coverURL)
+        extra = try? c.decode([String: String].self, forKey: .extra)
+    }
 }
 
 struct PlatformPlaylistRef: Codable, Hashable, Identifiable {
@@ -300,6 +333,29 @@ struct PlatformPlaylistRef: Codable, Hashable, Identifiable {
     var trackCount: Int?
 
     var id: String { "\(platformID):\(playlistID)" }
+
+    private enum CodingKeys: String, CodingKey {
+        case platformID, playlistID, title, coverURL, trackCount
+    }
+
+    init(platformID: String, playlistID: String, title: String,
+         coverURL: String? = nil, trackCount: Int? = nil) {
+        self.platformID = platformID
+        self.playlistID = playlistID
+        self.title = title
+        self.coverURL = coverURL
+        self.trackCount = trackCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        platformID = (try? c.decode(String.self, forKey: .platformID)) ?? ""
+        playlistID = (try? c.decode(String.self, forKey: .playlistID))
+            ?? (try? c.decode(Int.self, forKey: .playlistID)).map(String.init) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        coverURL = try? c.decode(String.self, forKey: .coverURL)
+        trackCount = try? c.decode(Int.self, forKey: .trackCount)
+    }
 }
 
 struct PlatformSearchRequest: Codable, Hashable {

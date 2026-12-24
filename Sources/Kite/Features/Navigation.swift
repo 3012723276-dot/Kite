@@ -108,6 +108,15 @@ enum Destination: Hashable {
     case localMusic
     // Stage 4 (Coda parity, iOS entry): plugins and custom sources.
     case plugins
+    // Stage 5 (Coda parity, iOS entries): multi-platform accounts,
+    // QQ browse, 汽水 scenes, platform playlists, cross-platform
+    // favorites.
+    case platformAccounts
+    case qqBrowse
+    case qishuiScenes
+    case qishuiScene(String)
+    case platformPlaylist(PlatformPlaylistRef)
+    case crossPlatformFavorites
 }
 
 extension Array where Element == Destination {
@@ -161,6 +170,22 @@ struct DestinationsModifier: ViewModifier {
                     LocalMusicView()
                 case .plugins:
                     PluginsView()
+                case .platformAccounts:
+                    PlatformAccountsView()
+                case .qqBrowse:
+                    QQMusicBrowseView()
+                case .qishuiScenes:
+                    QishuiScenesView()
+                case .qishuiScene(let id):
+                    if let scene = QishuiScene.all.first(where: { $0.id == id }) {
+                        QishuiSceneDetailView(scene: scene)
+                    } else {
+                        QishuiScenesView()
+                    }
+                case .platformPlaylist(let playlist):
+                    PlatformPlaylistView(playlist: playlist)
+                case .crossPlatformFavorites:
+                    CrossPlatformFavoritesView()
                 }
             }
             .playerContentInset()

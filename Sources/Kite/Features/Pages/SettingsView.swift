@@ -264,6 +264,11 @@ struct SettingsView: View {
                 } label: {
                     Label("插件", systemImage: "puzzlepiece.extension")
                 }
+                NavigationLink {
+                    PlatformAccountsView()
+                } label: {
+                    Label("平台账号", systemImage: "person.2.fill")
+                }
             }
             #endif
 

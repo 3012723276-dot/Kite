@@ -1,0 +1,453 @@
+import Foundation
+
+/// Stage 5: built-in QQ Music platform, reimplemented against QQ's public
+/// web endpoints (the same shapes the y.qq.com web player uses). Parsing
+/// is deliberately tolerant — QQ renames fields between endpoint
+/// generations (`mid` vs `songmid`, `name` vs `songname`) — and every
+/// parser is a pure function over `Data` so tests can pin the shapes.
+///
+/// No credentials are required for search/browse/lyrics. Playback URLs
+/// come from the vkey service; a user-imported cookie (see
+/// `PlatformAccountStore`) is attached when present so VIP tracks the
+/// user is entitled to can resolve. The cookie never enters logs or the
+/// plugin sandbox.
+enum QQMusicClient {
+    static let platformID = "qqmusic"
+    static let displayName = String(localized: "QQ音乐")
+
+    enum ClientError: LocalizedError {
+        case badResponse
+        case noPlayableURL
+
+        var errorDescription: String? {
+            switch self {
+            case .badResponse: return String(localized: "QQ音乐接口返回异常")
+            case .noPlayableURL: return String(localized: "QQ音乐未能提供播放地址（可能需要登录或会员）")
+            }
+        }
+    }
+
+    // MARK: - Search / browse
+
+    static func searchSongs(keyword: String, page: Int = 1,
+                            pageSize: Int = 30) async throws -> PlatformSearchResult {
+        var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp")!
+        components.queryItems = [
+            .init(name: "ct", value: "24"),
+            .init(name: "qqmusic_ver", value: "1298"),
+            .init(name: "new_json", value: "1"),
+            .init(name: "remoteplace", value: "txt.yqq.song"),
+            .init(name: "t", value: "0"),
+            .init(name: "aggr", value: "1"),
+            .init(name: "cr", value: "1"),
+            .init(name: "catZhida", value: "1"),
+            .init(name: "lossless", value: "0"),
+            .init(name: "flag_qc", value: "0"),
+            .init(name: "p", value: String(page)),
+            .init(name: "n", value: String(pageSize)),
+            .init(name: "w", value: keyword),
+            .init(name: "format", value: "json"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseSearchSongs(data)
+    }
+
+    static func searchPlaylists(keyword: String, page: Int = 0,
+                                pageSize: Int = 20) async throws -> [PlatformPlaylistRef] {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist")!
+        components.queryItems = [
+            .init(name: "page_no", value: String(page)),
+            .init(name: "num_per_page", value: String(pageSize)),
+            .init(name: "query", value: keyword),
+            .init(name: "format", value: "json"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseSearchPlaylists(data)
+    }
+
+    static func playlistDetail(id: String) async throws -> PlatformPlaylistResult {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg")!
+        components.queryItems = [
+            .init(name: "type", value: "1"),
+            .init(name: "json", value: "1"),
+            .init(name: "utf8", value: "1"),
+            .init(name: "onlysong", value: "0"),
+            .init(name: "new_format", value: "1"),
+            .init(name: "disstid", value: id),
+            .init(name: "format", value: "json"),
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "loginUin", value: "0"),
+            .init(name: "hostUin", value: "0"),
+            .init(name: "inCharset", value: "utf8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "platform", value: "yqq.json"),
+            .init(name: "needNewCode", value: "0"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parsePlaylistDetail(data, playlistID: id)
+    }
+
+    struct Toplist: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var coverURL: String?
+        var preview: [String]
+    }
+
+    static func toplists() async throws -> [Toplist] {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg")!
+        components.queryItems = [
+            .init(name: "format", value: "json"),
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "uin", value: "0"),
+            .init(name: "inCharset", value: "utf-8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "platform", value: "h5"),
+            .init(name: "needNewCode", value: "1"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseToplists(data)
+    }
+
+    static func toplistDetail(id: String) async throws -> PlatformPlaylistResult {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg")!
+        components.queryItems = [
+            .init(name: "tpl", value: "3"),
+            .init(name: "page", value: "detail"),
+            .init(name: "topid", value: id),
+            .init(name: "type", value: "top"),
+            .init(name: "song_begin", value: "0"),
+            .init(name: "song_num", value: "100"),
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "loginUin", value: "0"),
+            .init(name: "hostUin", value: "0"),
+            .init(name: "format", value: "json"),
+            .init(name: "inCharset", value: "utf8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "platform", value: "yqq.json"),
+            .init(name: "needNewCode", value: "0"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseToplistDetail(data, toplistID: id)
+    }
+
+    // MARK: - Playback / lyrics / comments
+
+    /// Quality ladder for the vkey `filename` parameter, best first.
+    /// `standard` asks for the default (no filename) which QQ serves as
+    /// 128k mp3.
+    static func vkeyFilenames(mediaMid: String, quality: String) -> [String] {
+        let ladder: [(quality: String, file: String)] = [
+            ("hires", "RS01\(mediaMid).flac"),
+            ("lossless", "F000\(mediaMid).flac"),
+            ("exhigh", "M800\(mediaMid).mp3"),
+            ("higher", "M500\(mediaMid).mp3"),
+        ]
+        let order = ["standard", "higher", "exhigh", "lossless", "hires"]
+        let wanted = order.firstIndex(of: quality) ?? 0
+        return ladder.filter { (order.firstIndex(of: $0.quality) ?? 0) <= wanted }
+            .map(\.file)
+    }
+
+    static func playbackURL(ref: PlatformTrackRef, quality: String) async throws -> URL {
+        let mediaMid = ref.extra?["mediaMid"] ?? ref.trackID
+        let filenames = vkeyFilenames(mediaMid: mediaMid, quality: quality)
+        // Try the requested quality first, then walk down, then the
+        // filename-less default request.
+        for filename in filenames.map({ Optional($0) }) + [nil] {
+            if let url = try? await vkeyURL(songMid: ref.trackID, filename: filename) {
+                return url
+            }
+        }
+        throw ClientError.noPlayableURL
+    }
+
+    private static func vkeyURL(songMid: String, filename: String?) async throws -> URL {
+        var param: [String: Any] = [
+            "guid": "10000",
+            "songmid": [songMid],
+            "songtype": [0],
+            "uin": PlatformAccountStore.storedQQUin ?? "0",
+            "loginflag": 1,
+            "platform": "20",
+        ]
+        if let filename { param["filename"] = [filename] }
+        let body: [String: Any] = [
+            "req_1": [
+                "module": "vkey.GetVkeyServer",
+                "method": "CgiGetVkey",
+                "param": param,
+            ],
+            "comm": ["uin": 0, "format": "json", "ct": 24, "cv": 0],
+        ]
+        var request = URLRequest(url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let data = try await fetch(request)
+        return try parseVkey(data)
+    }
+
+    static func lyrics(songMid: String) async throws -> PlatformLyricsResult {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg")!
+        components.queryItems = [
+            .init(name: "songmid", value: songMid),
+            .init(name: "format", value: "json"),
+            .init(name: "nobase64", value: "1"),
+            .init(name: "g_tk", value: "5381"),
+            .init(name: "loginUin", value: "0"),
+            .init(name: "hostUin", value: "0"),
+            .init(name: "inCharset", value: "utf8"),
+            .init(name: "outCharset", value: "utf-8"),
+            .init(name: "notice", value: "0"),
+            .init(name: "platform", value: "yqq.json"),
+            .init(name: "needNewCode", value: "0"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseLyrics(data)
+    }
+
+    static func comments(songID: String, page: Int = 0,
+                         pageSize: Int = 20) async throws -> PlatformCommentsResult {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_h5.fcg")!
+        components.queryItems = [
+            .init(name: "biztype", value: "1"),
+            .init(name: "topid", value: songID),
+            .init(name: "cmd", value: "8"),
+            .init(name: "pagenum", value: String(page)),
+            .init(name: "pagesize", value: String(pageSize)),
+            .init(name: "format", value: "json"),
+        ]
+        let data = try await fetch(components.url!)
+        return try parseComments(data, pageSize: pageSize)
+    }
+
+    // MARK: - Transport
+
+    private static func fetch(_ url: URL) async throws -> Data {
+        try await fetch(URLRequest(url: url))
+    }
+
+    private static func fetch(_ request: URLRequest) async throws -> Data {
+        var request = request
+        request.timeoutInterval = 15
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+            forHTTPHeaderField: "User-Agent")
+        if let cookie = PlatformAccountStore.storedQQCookie {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw ClientError.badResponse
+            }
+            return data
+        } catch {
+            await MainActor.run {
+                RunLogStore.shared.log(
+                    "QQ音乐请求失败：\(error.localizedDescription)",
+                    level: .warning, category: "qqmusic")
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Pure parsers (testable)
+
+    private static func jsonObject(_ data: Data) throws -> [String: Any] {
+        // Some QQ endpoints wrap JSON in a callback despite format=json.
+        var text = String(data: data, encoding: .utf8) ?? ""
+        if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}") {
+            text = String(text[open...close])
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+              let dict = object as? [String: Any] else {
+            throw ClientError.badResponse
+        }
+        return dict
+    }
+
+    private static func dict(_ value: Any?) -> [String: Any] {
+        value as? [String: Any] ?? [:]
+    }
+
+    private static func array(_ value: Any?) -> [[String: Any]] {
+        (value as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+    }
+
+    private static func string(_ dict: [String: Any], _ keys: [String]) -> String? {
+        for key in keys {
+            if let value = dict[key] as? String, !value.isEmpty { return value }
+            if let value = dict[key] as? NSNumber { return value.stringValue }
+        }
+        return nil
+    }
+
+    private static func int(_ dict: [String: Any], _ keys: [String]) -> Int? {
+        for key in keys {
+            if let value = dict[key] as? NSNumber { return value.intValue }
+            if let value = dict[key] as? String { return Int(value) }
+        }
+        return nil
+    }
+
+    /// One QQ song object in either endpoint generation.
+    static func trackRef(from song: [String: Any]) -> PlatformTrackRef? {
+        guard let mid = string(song, ["mid", "songmid"]) else { return nil }
+        let singers = array(song["singer"]).compactMap { string($0, ["name"]) }
+        let album = dict(song["album"])
+        let albumMid = string(album, ["mid"]) ?? string(song, ["albummid"])
+        let file = dict(song["file"])
+        var extra: [String: String] = [:]
+        if let songID = string(song, ["id", "songid"]) { extra["songID"] = songID }
+        if let mediaMid = string(file, ["media_mid"]) ?? string(song, ["strMediaMid"]) {
+            extra["mediaMid"] = mediaMid
+        }
+        return PlatformTrackRef(
+            platformID: platformID,
+            trackID: mid,
+            title: string(song, ["name", "songname", "title"]) ?? "",
+            artist: singers.joined(separator: " / "),
+            album: string(album, ["name"]) ?? string(song, ["albumname"]),
+            durationMS: int(song, ["interval"]).map { $0 * 1000 },
+            coverURL: albumMid.map {
+                "https://y.gtimg.cn/music/photo_new/T002R300x300M000\($0).jpg"
+            },
+            extra: extra.isEmpty ? nil : extra)
+    }
+
+    static func parseSearchSongs(_ data: Data) throws -> PlatformSearchResult {
+        let root = try jsonObject(data)
+        let song = dict(dict(root["data"])["song"])
+        let tracks = array(song["list"]).compactMap(trackRef(from:))
+        let total = int(song, ["totalnum"]) ?? tracks.count
+        return PlatformSearchResult(tracks: tracks, hasMore: tracks.count < total)
+    }
+
+    static func parseSearchPlaylists(_ data: Data) throws -> [PlatformPlaylistRef] {
+        let root = try jsonObject(data)
+        return array(dict(root["data"])["list"]).compactMap { item in
+            guard let id = string(item, ["dissid", "tid", "id"]) else { return nil }
+            return PlatformPlaylistRef(
+                platformID: platformID,
+                playlistID: id,
+                title: string(item, ["dissname", "name", "title"]) ?? "",
+                coverURL: string(item, ["imgurl", "picurl", "cover"]),
+                trackCount: int(item, ["song_count", "songnum"]))
+        }
+    }
+
+    static func parsePlaylistDetail(_ data: Data,
+                                    playlistID: String) throws -> PlatformPlaylistResult {
+        let root = try jsonObject(data)
+        guard let cd = array(root["cdlist"]).first else { throw ClientError.badResponse }
+        let tracks = array(cd["songlist"]).compactMap(trackRef(from:))
+        let playlist = PlatformPlaylistRef(
+            platformID: platformID,
+            playlistID: playlistID,
+            title: string(cd, ["dissname", "name"]) ?? "",
+            coverURL: string(cd, ["logo", "picurl"]),
+            trackCount: int(cd, ["songnum"]) ?? tracks.count)
+        return PlatformPlaylistResult(playlist: playlist, tracks: tracks)
+    }
+
+    static func parseToplists(_ data: Data) throws -> [Toplist] {
+        let root = try jsonObject(data)
+        return array(dict(root["data"])["topList"]).compactMap { item in
+            guard let id = string(item, ["id", "topId"]) else { return nil }
+            let preview = array(item["songList"]).prefix(3).map { song in
+                let name = string(song, ["songname", "name"]) ?? ""
+                let singer = string(song, ["singername", "singer"]) ?? ""
+                return singer.isEmpty ? name : "\(name) - \(singer)"
+            }
+            return Toplist(
+                id: id,
+                title: string(item, ["topTitle", "title", "name"]) ?? "",
+                coverURL: string(item, ["picUrl", "picurl"]),
+                preview: preview)
+        }
+    }
+
+    static func parseToplistDetail(_ data: Data,
+                                   toplistID: String) throws -> PlatformPlaylistResult {
+        let root = try jsonObject(data)
+        let tracks = array(root["songlist"]).compactMap { entry -> PlatformTrackRef? in
+            trackRef(from: dict(entry["data"]).isEmpty ? entry : dict(entry["data"]))
+        }
+        let topinfo = dict(root["topinfo"])
+        let playlist = PlatformPlaylistRef(
+            platformID: platformID,
+            playlistID: "top:\(toplistID)",
+            title: string(topinfo, ["ListName", "name"]) ?? "",
+            coverURL: string(topinfo, ["pic_v12", "picUrl"]),
+            trackCount: tracks.count)
+        return PlatformPlaylistResult(playlist: playlist, tracks: tracks)
+    }
+
+    static func parseVkey(_ data: Data) throws -> URL {
+        let root = try jsonObject(data)
+        let payload = dict(dict(root["req_1"])["data"])
+        let sip = (payload["sip"] as? [Any])?.compactMap { $0 as? String } ?? []
+        let infos = array(payload["midurlinfo"])
+        guard let purl = infos.first.flatMap({ string($0, ["purl"]) }),
+              let host = sip.first else {
+            throw ClientError.noPlayableURL
+        }
+        let joined = host + purl
+        guard let url = URL(string: joined.replacingOccurrences(
+            of: "http://", with: "https://")) else {
+            throw ClientError.noPlayableURL
+        }
+        return url
+    }
+
+    static func parseLyrics(_ data: Data) throws -> PlatformLyricsResult {
+        let root = try jsonObject(data)
+        func decode(_ value: String?) -> String? {
+            guard let value, !value.isEmpty else { return nil }
+            if value.contains("[") { return value }
+            // nobase64 is sometimes ignored; fall back to base64.
+            if let decoded = Data(base64Encoded: value),
+               let text = String(data: decoded, encoding: .utf8) {
+                return text
+            }
+            return value
+        }
+        guard let lyric = decode(root["lyric"] as? String) else {
+            throw ClientError.badResponse
+        }
+        return PlatformLyricsResult(
+            lyric: lyric, translation: decode(root["trans"] as? String))
+    }
+
+    static func parseComments(_ data: Data,
+                              pageSize: Int) throws -> PlatformCommentsResult {
+        let root = try jsonObject(data)
+        let comment = dict(root["comment"])
+        let comments = array(comment["commentlist"]).map { item in
+            PlatformComment(
+                commentID: string(item, ["rootcommentid", "commentid"])
+                    ?? UUID().uuidString,
+                author: string(item, ["nick", "nickname"]) ?? "",
+                avatarURL: string(item, ["avatarurl", "avatar"]),
+                content: string(item, ["rootcommentcontent", "content"]) ?? "",
+                likedCount: int(item, ["praisenum", "likenum"]) ?? 0,
+                timeMS: int(item, ["time"]).map { Int64($0) * 1000 })
+        }
+        let total = int(comment, ["commenttotal", "total"]) ?? comments.count
+        return PlatformCommentsResult(
+            comments: comments, total: total,
+            hasMore: comments.count >= pageSize)
+    }
+}

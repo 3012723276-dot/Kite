@@ -129,6 +129,58 @@ struct HomeView: View {
         }
     }
 
+    #if os(iOS)
+    private var multiPlatformShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "多平台")
+                .padding(.horizontal, Theme.Layout.contentInset)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    homePlatformCard(destination: .qqBrowse, title: "QQ音乐",
+                                     subtitle: "排行榜与歌单",
+                                     systemImage: "music.note")
+                    homePlatformCard(destination: .qishuiScenes, title: "汽水场景",
+                                     subtitle: "按场景听歌",
+                                     systemImage: "drop.fill")
+                    homePlatformCard(destination: .crossPlatformFavorites,
+                                     title: "跨平台收藏", subtitle: "各平台喜欢的歌",
+                                     systemImage: "heart.circle.fill")
+                    homePlatformCard(destination: .platformAccounts,
+                                     title: "平台账号", subtitle: "QQ与插件平台",
+                                     systemImage: "person.2.fill")
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    private func homePlatformCard(destination: Destination,
+                                  title: LocalizedStringKey,
+                                  subtitle: LocalizedStringKey,
+                                  systemImage: String) -> some View {
+        NavigationLink(value: destination) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Theme.accent)
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 128, alignment: .leading)
+            .padding(12)
+            .background(.primary.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.large,
+                                             style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
+
     private var loadingBody: some View {
         VStack(alignment: .leading, spacing: 32) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -154,6 +206,11 @@ struct HomeView: View {
                 featureCards
                     .padding(.top, 8)
             }
+
+            #if os(iOS)
+            // Stage 5: aggregate multi-platform entry shelf.
+            multiPlatformShelf
+            #endif
 
             if !model.recommendPlaylists.isEmpty {
                 Shelf(title: "推荐歌单", rowHeight: Theme.Layout.coverShelfHeight) {

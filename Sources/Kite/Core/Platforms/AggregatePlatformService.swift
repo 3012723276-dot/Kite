@@ -1,0 +1,229 @@
+import Foundation
+
+/// Stage 5: aggregate search / playlist / comments / lyrics across the
+/// built-in QQ platform and enabled plugin platforms, on top of the
+/// stage-4 `Platform*` models and `PluginRuntime.platformRequest`.
+/// NetEase stays on its native path; this service only fans out to the
+/// other platforms and groups results by source for the UI.
+
+/// One source's slice of an aggregate result, with its own error state
+/// so one platform failing never blanks the others.
+struct PlatformResultGroup: Identifiable {
+    var platformID: String
+    var displayName: String
+    var tracks: [PlatformTrackRef] = []
+    var playlists: [PlatformPlaylistRef] = []
+    var errorMessage: String?
+
+    var id: String { platformID }
+    var isEmpty: Bool { tracks.isEmpty && playlists.isEmpty }
+}
+
+enum AggregatePlatformService {
+    /// Display name for a platform id: built-ins by key, plugins by
+    /// manifest name, anything else verbatim.
+    @MainActor
+    static func displayName(for platformID: String) -> String {
+        if platformID == QQMusicClient.platformID { return QQMusicClient.displayName }
+        if let plugin = PluginManager.shared.plugin(id: platformID) {
+            return plugin.manifest.name
+        }
+        return platformID
+    }
+
+    @MainActor
+    static func enabledPlugins(capability: PluginCapability) -> [InstalledPlugin] {
+        PluginManager.shared.enabledPlugins
+            .filter { $0.manifest.capabilities.contains(capability) }
+    }
+
+    /// Pure grouping/merging covered by tests: stamp refs that arrive
+    /// without a platform id, dedupe by ref id, keep source order.
+    static func normalizedGroup(platformID: String, displayName: String,
+                                result: PlatformSearchResult) -> PlatformResultGroup {
+        var seen = Set<String>()
+        let tracks = result.tracks.map { ref -> PlatformTrackRef in
+            var ref = ref
+            if ref.platformID.isEmpty { ref.platformID = platformID }
+            return ref
+        }.filter { seen.insert($0.id).inserted }
+        var seenPlaylists = Set<String>()
+        let playlists = result.playlists.map { ref -> PlatformPlaylistRef in
+            var ref = ref
+            if ref.platformID.isEmpty { ref.platformID = platformID }
+            return ref
+        }.filter { seenPlaylists.insert($0.id).inserted }
+        return PlatformResultGroup(
+            platformID: platformID, displayName: displayName,
+            tracks: tracks, playlists: playlists)
+    }
+
+    /// Searches QQ Music plus every enabled search-capable plugin.
+    /// `includeQQ` / `includePlugins` back the source picker.
+    @MainActor
+    static func search(keyword: String, includeQQ: Bool,
+                       includePlugins: Bool) async -> [PlatformResultGroup] {
+        var groups: [PlatformResultGroup] = []
+        if includeQQ {
+            do {
+                async let songs = QQMusicClient.searchSongs(keyword: keyword)
+                async let playlists = QQMusicClient.searchPlaylists(keyword: keyword)
+                var result = try await songs
+                result.playlists = (try? await playlists) ?? []
+                groups.append(normalizedGroup(
+                    platformID: QQMusicClient.platformID,
+                    displayName: QQMusicClient.displayName, result: result))
+            } catch {
+                groups.append(PlatformResultGroup(
+                    platformID: QQMusicClient.platformID,
+                    displayName: QQMusicClient.displayName,
+                    errorMessage: error.localizedDescription))
+            }
+        }
+        if includePlugins {
+            for plugin in enabledPlugins(capability: .search) {
+                do {
+                    let result = try await pluginSearch(plugin: plugin, keyword: keyword)
+                    groups.append(normalizedGroup(
+                        platformID: plugin.id,
+                        displayName: plugin.manifest.name, result: result))
+                } catch {
+                    groups.append(PlatformResultGroup(
+                        platformID: plugin.id,
+                        displayName: plugin.manifest.name,
+                        errorMessage: error.localizedDescription))
+                    RunLogStore.shared.log(
+                        "插件平台搜索失败（\(plugin.manifest.name)）：\(error.localizedDescription)",
+                        level: .warning, category: "platforms")
+                }
+            }
+        }
+        return groups
+    }
+
+    @MainActor
+    static func playlistDetail(ref: PlatformPlaylistRef) async throws -> PlatformPlaylistResult {
+        if ref.platformID == QQMusicClient.platformID {
+            if ref.playlistID.hasPrefix("top:") {
+                return try await QQMusicClient.toplistDetail(
+                    id: String(ref.playlistID.dropFirst(4)))
+            }
+            return try await QQMusicClient.playlistDetail(id: ref.playlistID)
+        }
+        guard let plugin = PluginManager.shared.plugin(id: ref.platformID),
+              plugin.isEnabled else {
+            throw QQMusicClient.ClientError.badResponse
+        }
+        let payload = try jsonPayload(PlatformPlaylistRequest(playlistID: ref.playlistID))
+        let data = try await PluginRuntime.shared.platformRequest(
+            plugin: plugin, capability: .playlist, payload: payload)
+        var result = try JSONDecoder().decode(PlatformPlaylistResult.self, from: data)
+        result.tracks = result.tracks.map { track in
+            var track = track
+            if track.platformID.isEmpty { track.platformID = plugin.id }
+            return track
+        }
+        return result
+    }
+
+    /// Comments for a platform track: QQ by numeric song id, plugins via
+    /// their `comments` handler. Nil when the platform has no comment
+    /// capability (UI shows an empty state).
+    @MainActor
+    static func comments(ref: PlatformTrackRef, page: Int,
+                         pageSize: Int) async throws -> PlatformCommentsResult? {
+        if ref.platformID == QQMusicClient.platformID {
+            guard let songID = ref.extra?["songID"] else { return nil }
+            return try await QQMusicClient.comments(
+                songID: songID, page: page, pageSize: pageSize)
+        }
+        guard let plugin = PluginManager.shared.plugin(id: ref.platformID),
+              plugin.isEnabled,
+              plugin.manifest.capabilities.contains(.comments) else {
+            return nil
+        }
+        let payload = try jsonPayload(PlatformCommentsRequest(
+            trackID: ref.trackID, page: page + 1, pageSize: pageSize))
+        let data = try await PluginRuntime.shared.platformRequest(
+            plugin: plugin, capability: .comments, payload: payload)
+        return try JSONDecoder().decode(PlatformCommentsResult.self, from: data)
+    }
+
+    // MARK: - Lyrics multi-platform preference
+
+    /// Lyrics for a platform track from its own platform.
+    @MainActor
+    static func platformLyrics(ref: PlatformTrackRef) async -> PlatformLyricsResult? {
+        if ref.platformID == QQMusicClient.platformID {
+            return try? await QQMusicClient.lyrics(songMid: ref.trackID)
+        }
+        guard let plugin = PluginManager.shared.plugin(id: ref.platformID),
+              plugin.isEnabled,
+              plugin.manifest.capabilities.contains(.lyrics),
+              let payload = try? jsonPayload(PlatformLyricsRequest(
+                trackID: ref.trackID, title: ref.title, artist: ref.artist)),
+              let data = try? await PluginRuntime.shared.platformRequest(
+                plugin: plugin, capability: .lyrics, payload: payload)
+        else { return nil }
+        return try? JSONDecoder().decode(PlatformLyricsResult.self, from: data)
+    }
+
+    /// Fallback when the owning platform has no lyrics: enabled lyrics
+    /// plugins first (they can match by title/artist), then a QQ search
+    /// for the same song. Returns parsed lyrics ready for the player.
+    @MainActor
+    static func fallbackLyrics(title: String, artist: String) async -> ParsedLyrics? {
+        for plugin in enabledPlugins(capability: .lyrics) {
+            guard let payload = try? jsonPayload(PlatformLyricsRequest(
+                    trackID: "", title: title, artist: artist)),
+                  let data = try? await PluginRuntime.shared.platformRequest(
+                    plugin: plugin, capability: .lyrics, payload: payload),
+                  let result = try? JSONDecoder().decode(
+                    PlatformLyricsResult.self, from: data),
+                  let parsed = parsedLyrics(from: result) else { continue }
+            RunLogStore.shared.log(
+                "歌词来自插件平台：\(plugin.manifest.name)", category: "platforms")
+            return parsed
+        }
+        let keyword = artist.isEmpty ? title : "\(title) \(artist)"
+        if let search = try? await QQMusicClient.searchSongs(
+                keyword: keyword, pageSize: 5),
+           let match = search.tracks.first(where: {
+               $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+           }) ?? search.tracks.first,
+           let result = try? await QQMusicClient.lyrics(songMid: match.trackID),
+           let parsed = parsedLyrics(from: result) {
+            RunLogStore.shared.log("歌词来自QQ音乐", category: "platforms")
+            return parsed
+        }
+        return nil
+    }
+
+    static func parsedLyrics(from result: PlatformLyricsResult) -> ParsedLyrics? {
+        guard !result.lyric.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        let response = LyricResponse(
+            lrc: .init(lyric: result.lyric),
+            tlyric: result.translation.map { .init(lyric: $0) },
+            romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
+            lyricUser: nil, transUser: nil, nolyric: nil)
+        let parsed = LyricsParser.parse(response)
+        return parsed.isEmpty ? nil : parsed
+    }
+
+    // MARK: - Plugin payloads
+
+    private static func pluginSearch(plugin: InstalledPlugin,
+                                     keyword: String) async throws -> PlatformSearchResult {
+        let payload = try jsonPayload(PlatformSearchRequest(keyword: keyword))
+        let data = try await PluginRuntime.shared.platformRequest(
+            plugin: plugin, capability: .search, payload: payload)
+        return try JSONDecoder().decode(PlatformSearchResult.self, from: data)
+    }
+
+    private static func jsonPayload<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        let object = try JSONSerialization.jsonObject(with: data)
+        return object as? [String: Any] ?? [:]
+    }
+}

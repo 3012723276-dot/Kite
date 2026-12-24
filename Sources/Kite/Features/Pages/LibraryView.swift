@@ -117,6 +117,12 @@ struct LibraryView: View {
                 NavigationLink(value: Destination.localMusic) {
                     Label("本地音乐", systemImage: "folder.fill")
                 }
+                NavigationLink(value: Destination.crossPlatformFavorites) {
+                    Label("跨平台收藏", systemImage: "heart.circle.fill")
+                }
+                NavigationLink(value: Destination.platformAccounts) {
+                    Label("平台账号", systemImage: "person.2.fill")
+                }
             }
             #endif
 

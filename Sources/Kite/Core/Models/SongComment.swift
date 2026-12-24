@@ -13,6 +13,12 @@ struct SongComment: Decodable, Identifiable, Hashable {
             case userId, nickname, avatarUrl
         }
 
+        init(userId: Int, nickname: String, avatarUrl: String?) {
+            self.userId = userId
+            self.nickname = nickname
+            self.avatarUrl = avatarUrl
+        }
+
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             userId = (try? c.decode(Int.self, forKey: .userId)) ?? 0
@@ -50,6 +56,18 @@ struct SongComment: Decodable, Identifiable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case commentId, user, content, time, likedCount, beReplied
+    }
+
+    /// Memberwise init for mapping other platforms' comments (stage 5)
+    /// onto the shared comment column.
+    init(commentId: Int64, nickname: String, avatarUrl: String?,
+         content: String, time: Int64, likedCount: Int) {
+        self.commentId = commentId
+        user = User(userId: 0, nickname: nickname, avatarUrl: avatarUrl)
+        self.content = content
+        self.time = time
+        self.likedCount = likedCount
+        beReplied = []
     }
 
     init(from decoder: Decoder) throws {
