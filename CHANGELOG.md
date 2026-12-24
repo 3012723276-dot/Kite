@@ -24,6 +24,7 @@
 
 - Pull-to-refresh in song comments no longer reports a CancellationError load failure or wipes the comments already on screen: a cancelled refresh is ignored silently and existing comments stay until the new page lands.
 - The QQ QR sign-in Retry label is monochrome black/white following the color scheme instead of blue.
+- Deleting a local playlist always asks for final confirmation first: swipe-to-delete now opens a confirmation naming the playlist (full swipe no longer triggers it), multi-select delete keeps its count confirmation, and every delete button — swipe action, multi-select bar and the confirmation's delete action — is red instead of the monochrome accent. Synced platform playlists remain undeletable in Kite.
 
 ---
 
@@ -42,6 +43,7 @@
 
 - 评论区下拉刷新不再报 CancellationError 加载失败、也不再清空已显示的评论：被取消的刷新静默忽略，新一页到达前保留原有评论。
 - QQ扫码登录页「重试」文字改为黑白随深浅模式变换，不再是蓝色。
+- 删除本地歌单前一律先弹最终确认：左滑删除改为弹出带歌单名的确认（长滑不再直接触发），多选删除保留带数量的确认；左滑删除按钮、多选删除按钮和确认弹窗的删除动作都改为红色，不再跟随黑白强调色。平台同步歌单仍不可在 Kite 里删除。
 
 ## iOS 0.1.7-Beta10 - 2026-12-24
 

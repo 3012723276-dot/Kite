@@ -76,6 +76,7 @@ struct LocalPlaylistsView: View {
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
     @State private var showDeleteConfirmation = false
+    @State private var pendingDelete: LocalAggregatePlaylist?
     @State private var qqPlaylists: QQMusicClient.UserPlaylists?
     @State private var qqError: String?
     @State private var qqLoading = false
@@ -123,6 +124,9 @@ struct LocalPlaylistsView: View {
                     } label: {
                         Label("删除", systemImage: "trash")
                     }
+                    // The app-wide monochrome tint would otherwise
+                    // paint this black; delete stays red.
+                    .tint(.red)
                     .disabled(selection.isEmpty)
                 }
                 .padding(.horizontal, 20)
@@ -135,10 +139,31 @@ struct LocalPlaylistsView: View {
             isPresented: $showDeleteConfirmation,
             titleVisibility: .visible
         ) {
-            Button("删除歌单", role: .destructive) { deleteSelected() }
+            Button(role: .destructive) { deleteSelected() } label: {
+                Text("删除歌单").foregroundStyle(.red)
+            }
             Button("取消", role: .cancel) {}
         } message: {
             Text("删除后不可恢复，已导出的备份文件不受影响")
+        }
+        .confirmationDialog(
+            "确认删除歌单？",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { playlist in
+            Button(role: .destructive) {
+                store.delete(id: playlist.id)
+                pendingDelete = nil
+            } label: {
+                Text("删除歌单").foregroundStyle(.red)
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: { playlist in
+            Text("确定要删除「\(playlist.name)」吗？删除后不可恢复，已导出的备份文件不受影响")
         }
         .sheet(isPresented: $showEditor) {
             LocalPlaylistEditorSheet(existing: nil)
@@ -547,12 +572,17 @@ struct LocalPlaylistsView: View {
             NavigationLink(value: Destination.localPlaylist(playlist.id)) {
                 rowContent(playlist)
             }
-            .swipeActions {
+            // Never delete straight from the swipe: it only arms
+            // the final confirmation (and full swipe is off, so a
+            // long swipe can't trigger it by accident). Red tint
+            // overrides the app-wide monochrome accent.
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) {
-                    store.delete(id: playlist.id)
+                    pendingDelete = playlist
                 } label: {
                     Label("删除", systemImage: "trash")
                 }
+                .tint(.red)
             }
         }
     }

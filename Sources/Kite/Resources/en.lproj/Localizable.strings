@@ -815,6 +815,8 @@
 "已选 %lld 个歌单" = "%lld playlists selected";
 "删除选中的 %lld 个歌单？" = "Delete the %lld selected playlists?";
 "删除后不可恢复，已导出的备份文件不受影响" = "This cannot be undone. Exported backup files are not affected.";
+"确认删除歌单？" = "Delete this playlist?";
+"确定要删除「%@」吗？删除后不可恢复，已导出的备份文件不受影响" = "Delete \"%@\"? This cannot be undone. Exported backup files are not affected.";
 "本地歌单" = "Local Playlists";
 "网易云音乐" = "NetEase Music";
 "未登录，登录后同步你在网易云创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on NetEase.";
