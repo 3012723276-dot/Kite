@@ -52,7 +52,7 @@ enum Theme {
     /// the My tab's Downloaded/Library row icons, the account
     /// switcher's Add Account row, the now-playing bottom
     /// controls' active state, and the roaming
-    /// page's Start Roaming icon. Everything else follows the
+    /// page's Start Roaming button. Everything else follows the
     /// monochrome accent; do not use this as a general accent.
     static let specifiedBlue = Color.blue
     static let specifiedBlueGradient = LinearGradient(

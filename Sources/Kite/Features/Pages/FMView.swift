@@ -211,15 +211,15 @@ struct FMView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "wave.3.right")
-                                .foregroundStyle(Theme.specifiedBlue)
+                                .foregroundStyle(.white)
                             Text("开始漫游")
-                                .foregroundStyle(Theme.onAccent)
+                                .foregroundStyle(.white)
                         }
                         .font(.system(size: 15, weight: .semibold))
                         .padding(.horizontal, 28)
                             .padding(.vertical, 12)
-                            .background(Theme.accentGradient, in: Capsule())
-                            .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 3)
+                            .background(Theme.specifiedBlue, in: Capsule())
+                            .shadow(color: Theme.specifiedBlue.opacity(0.35), radius: 10, y: 3)
                     }
                     .buttonStyle(.pressable)
                 }
