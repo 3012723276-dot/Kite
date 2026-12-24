@@ -251,37 +251,158 @@ struct LibraryView: View {
     }
 }
 
-/// 我喜欢的音乐 — pushable wrapper around the existing liked-songs playlist
-/// detail. The sidebar/tab entries already open `PlaylistDetailView`
-/// directly; this fills the missing `Destination.likedSongs` so links do not
-/// need to know the playlist ID up front.
+/// 我喜欢的音乐 — Beta11: platform switcher on iPhone/iPad
+/// (网易云音乐 / QQ音乐 / 汽水音乐) over each platform's liked
+/// playlist. Mac keeps the NetEase-only page.
 struct LikedSongsView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
 
-    var body: some View {
-        Group {
-            if let playlist = account.likedSongsPlaylist, account.hasAuthCookie {
-                PlaylistDetailView(playlistID: playlist.id, isLikedList: true)
-                    .id(playlist.id)
-            } else {
-                VStack(spacing: 16) {
-                    EmptyStateView(
-                        icon: "heart.circle",
-                        title: "登录后查看你喜欢的音乐"
-                    )
-                    .frame(minHeight: 240)
-                    Button("登录") { openLogin() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.updateBlue)
-                    PlayerClearanceSpacer()
-                }
+    #if os(iOS)
+    private enum LikedPlatform: String, CaseIterable, Identifiable {
+        case netease, qq, qishui
+        var id: String { rawValue }
+        var title: LocalizedStringKey {
+            switch self {
+            case .netease: return "网易云音乐"
+            case .qq: return "QQ音乐"
+            case .qishui: return "汽水音乐"
             }
         }
+    }
+
+    @State private var platform: LikedPlatform = .netease
+    @State private var platformRef: PlatformPlaylistRef?
+    @State private var isLoadingPlatform = false
+    @State private var platformError: String?
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        VStack(spacing: 0) {
+            Picker("我喜欢的音乐", selection: $platform) {
+                ForEach(LikedPlatform.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Group {
+                switch platform {
+                case .netease:
+                    neteaseLiked
+                case .qq, .qishui:
+                    platformLiked
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .navigationTitle("我喜欢的音乐")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: platform) { await loadPlatformLiked() }
         .task {
             if account.hasAuthCookie, account.likedSongsPlaylist == nil {
                 await account.refreshLibrary()
             }
+        }
+        #else
+        neteaseLiked
+            .task {
+                if account.hasAuthCookie, account.likedSongsPlaylist == nil {
+                    await account.refreshLibrary()
+                }
+            }
+        #endif
+    }
+
+    @ViewBuilder
+    private var neteaseLiked: some View {
+        if let playlist = account.likedSongsPlaylist, account.hasAuthCookie {
+            PlaylistDetailView(playlistID: playlist.id, isLikedList: true)
+                .id(playlist.id)
+        } else {
+            signedOut(title: "登录后查看你喜欢的音乐")
+        }
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var platformLiked: some View {
+        if !isSignedInToPlatform {
+            signedOut(title: platform == .qq
+                ? "登录后查看QQ音乐我喜欢的音乐"
+                : "登录后查看汽水音乐我喜欢的音乐")
+        } else if isLoadingPlatform && platformRef == nil {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let platformRef {
+            PlatformPlaylistView(playlist: platformRef)
+                .id(platformRef.playlistID)
+        } else {
+            VStack(spacing: 12) {
+                EmptyStateView(
+                    icon: "heart.circle",
+                    title: platform == .qq
+                        ? "未找到QQ音乐「我喜欢」歌单"
+                        : "未找到汽水音乐「我喜欢」歌单",
+                    subtitle: platformError.map { LocalizedStringKey($0) })
+                    .frame(minHeight: 240)
+                Button("重试") { Task { await loadPlatformLiked(force: true) } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.updateBlue)
+                PlayerClearanceSpacer()
+            }
+        }
+    }
+
+    private var isSignedInToPlatform: Bool {
+        switch platform {
+        case .netease: return account.hasAuthCookie
+        case .qq: return PlatformAccountStore.storedQQUin != nil
+        case .qishui: return PlatformAccountStore.storedQishuiCookie != nil
+        }
+    }
+
+    private func loadPlatformLiked(force: Bool = false) async {
+        guard platform != .netease, isSignedInToPlatform else { return }
+        if !force, platformRef?.platformID
+            == (platform == .qq ? QQMusicClient.platformID
+                                : SodaMusicClient.platformID) {
+            return
+        }
+        isLoadingPlatform = true
+        platformError = nil
+        defer { isLoadingPlatform = false }
+        do {
+            switch platform {
+            case .qq:
+                let playlists = try await QQMusicClient.userPlaylists()
+                platformRef = QQMusicClient.likedPlaylist(in: playlists)
+            case .qishui:
+                let playlists = try await SodaMusicClient.userPlaylists()
+                platformRef = SodaMusicClient.likedPlaylist(in: playlists)
+            case .netease:
+                break
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            platformRef = nil
+            platformError = error.localizedDescription
+        }
+    }
+    #endif
+
+    private func signedOut(title: LocalizedStringKey) -> some View {
+        VStack(spacing: 16) {
+            EmptyStateView(icon: "heart.circle", title: title)
+                .frame(minHeight: 240)
+            Button("登录") { openLogin() }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.updateBlue)
+            PlayerClearanceSpacer()
         }
     }
 }

@@ -889,3 +889,11 @@
 "导入汽水歌单" = "Import Soda Playlist";
 "汽水音乐歌单" = "Soda Music Playlist";
 "导入失败：链接里没找到歌单，或汽水接口未返回数据" = "Import failed: no playlist found in the link, or Soda returned no data";
+
+"登录后查看QQ音乐我喜欢的音乐" = "Sign in to see your QQ Music liked songs";
+
+"登录后查看汽水音乐我喜欢的音乐" = "Sign in to see your Soda Music liked songs";
+
+"未找到QQ音乐「我喜欢」歌单" = "No QQ Music “Liked” playlist found";
+
+"未找到汽水音乐「我喜欢」歌单" = "No Soda Music “Liked” playlist found";

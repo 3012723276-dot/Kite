@@ -287,6 +287,17 @@ enum SodaMusicClient {
         return walk(root)
     }
 
+    /// The account's「我喜欢」playlist among synced playlists, by
+    /// title. Nil when Soda returns no such playlist — the UI then
+    /// says so instead of showing some other playlist as liked.
+    static func likedPlaylist(
+        in playlists: [PlatformPlaylistRef]
+    ) -> PlatformPlaylistRef? {
+        playlists.first {
+            $0.title.contains("我喜欢") || $0.title.contains("喜欢的音乐")
+        }
+    }
+
     /// Signed-in account profile (nickname/avatar/membership) for
     /// the account switcher. Luna has no documented profile
     /// endpoint and may demand request signing; when every

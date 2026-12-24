@@ -67,6 +67,27 @@ struct PlatformPlaylistSyncTests {
         #expect(result.playlist?.playlistID == "p1")
     }
 
+    @Test("Liked playlist is found by title, never guessed")
+    func likedPlaylistByTitle() {
+        let qq = QQMusicClient.UserPlaylists(created: [
+            PlatformPlaylistRef(platformID: "qqmusic", playlistID: "1",
+                                title: "我的歌单", coverURL: nil, trackCount: 3),
+            PlatformPlaylistRef(platformID: "qqmusic", playlistID: "2",
+                                title: "我喜欢", coverURL: nil, trackCount: 42),
+        ])
+        #expect(QQMusicClient.likedPlaylist(in: qq)?.playlistID == "2")
+        #expect(QQMusicClient.likedPlaylist(
+            in: .init(created: [qq.created[0]])) == nil)
+        let soda = [
+            PlatformPlaylistRef(platformID: "qishui", playlistID: "a",
+                                title: "通勤", coverURL: nil, trackCount: 5),
+            PlatformPlaylistRef(platformID: "qishui", playlistID: "b",
+                                title: "我喜欢的音乐", coverURL: nil, trackCount: 9),
+        ]
+        #expect(SodaMusicClient.likedPlaylist(in: soda)?.playlistID == "b")
+        #expect(SodaMusicClient.likedPlaylist(in: [soda[0]]) == nil)
+    }
+
     @Test("Importing a platform playlist copies, dedupes and renames")
     func importAsLocalPlaylist() {
         let directory = FileManager.default.temporaryDirectory

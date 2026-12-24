@@ -288,6 +288,17 @@ enum QQMusicClient {
         return try parseUserPlaylists(data)
     }
 
+    /// The account's「我喜欢」playlist: QQ lists it in `mymusic`
+    /// (created) under that title. Title match only — guessing the
+    /// first created playlist could show the wrong songs.
+    static func likedPlaylist(
+        in playlists: UserPlaylists
+    ) -> PlatformPlaylistRef? {
+        (playlists.created + playlists.subscribed).first {
+            $0.title.contains("我喜欢")
+        }
+    }
+
     /// Signed-in account profile (nickname/avatar/绿钻·SVIP level)
     /// for the account switcher. Tries the musicu login-user-info
     /// module first, then the profile-homepage payload; the parser

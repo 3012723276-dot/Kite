@@ -730,10 +730,8 @@ struct IOSLibraryView: View {
                 }
             }
 
-            if account.hasAuthCookie {
-                Section("我的音乐") {
-                    if let liked = account.likedSongsPlaylist {
-                        NavigationLink(value: Destination.playlist(liked.id)) {
+            Section("我的音乐") {
+                    NavigationLink(value: Destination.likedSongs) {
                             Label {
                                 Text("我喜欢的音乐")
                                     .foregroundStyle(Theme.favoriteRed)
@@ -741,8 +739,8 @@ struct IOSLibraryView: View {
                                 Image(systemName: "heart.fill")
                                     .foregroundStyle(Theme.favoriteRed)
                             }
-                        }
                     }
+                if account.hasAuthCookie {
                     NavigationLink(value: Destination.localPlaylists) {
                         Label {
                             Text("我的歌单")
@@ -784,7 +782,9 @@ struct IOSLibraryView: View {
                         }
                     }
                 }
+            }
 
+            if account.hasAuthCookie {
                 if !account.createdPlaylists.isEmpty {
                     Section {
                         ForEach(account.createdPlaylists) { playlist in
