@@ -629,6 +629,7 @@ struct LocalPlaylistDetailView: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
     @State private var showEditor = false
+    @State private var showAddSongs = false
     @State private var exportURL: URL?
 
     private var playlist: LocalAggregatePlaylist? { store.playlist(id: playlistID) }
@@ -702,6 +703,9 @@ struct LocalPlaylistDetailView: View {
                 .sheet(isPresented: $showEditor) {
                     LocalPlaylistEditorSheet(existing: playlist)
                 }
+                .sheet(isPresented: $showAddSongs) {
+                    AddSongsToLocalPlaylistSheet(playlistID: playlistID)
+                }
                 .task(id: playlist.updatedAt) {
                     prepareExport(playlist)
                 }
@@ -731,18 +735,36 @@ struct LocalPlaylistDetailView: View {
                 }
                 Spacer(minLength: 0)
             }
-            Button {
-                player.play(tracks: playlist.tracks, source: .none,
-                                            preserveTrackSources: true)
-            } label: {
-                Label("播放全部", systemImage: "play.fill")
+            HStack(spacing: 10) {
+                Button {
+                    player.play(tracks: playlist.tracks, source: .none,
+                                                preserveTrackSources: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                        Text("播放全部")
+                    }
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .disabled(playlist.entries.isEmpty)
+                Button {
+                    showAddSongs = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                        Text("添加歌曲")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 4)
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
-            .disabled(playlist.entries.isEmpty)
         }
         .padding(.vertical, 6)
     }
@@ -805,6 +827,243 @@ struct LocalPlaylistDetailView: View {
             RunLogStore.shared.log(
                 "本地歌单备份导出准备失败：\(error.localizedDescription)",
                 level: .warning, category: "local-playlists")
+        }
+    }
+}
+
+
+private extension Track {
+    var identityKeyForAddSongs: String {
+        LocalPlaylistEntry.identityKey(for: self)
+    }
+}
+
+// MARK: - Add songs to a local playlist
+
+/// Beta11: QQ-style add page in Kite's own styling — search across
+/// NetEase / QQ / Soda at the top, or pick from liked songs and
+/// existing playlists below. Each row adds with the plus button;
+/// tracks already in the playlist show 已添加.
+struct AddSongsToLocalPlaylistSheet: View {
+    let playlistID: UUID
+
+    @ObservedObject private var store = LocalAggregatePlaylistStore.shared
+    @ObservedObject private var account = AccountStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var tracks: [Track] = []
+    @State private var sourceTitle: LocalizedStringKey?
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private var existingKeys: Set<String> {
+        Set(store.playlist(id: playlistID)?.entries.map(\.identityKey) ?? [])
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section("我喜欢的音乐") {
+                        sourceRow("网易云音乐", icon: "heart.fill") {
+                            await loadNeteaseLiked()
+                        }
+                        sourceRow("QQ音乐", icon: "heart.fill") {
+                            await loadPlatformLiked(qq: true)
+                        }
+                        sourceRow("汽水音乐", icon: "heart.fill") {
+                            await loadPlatformLiked(qq: false)
+                        }
+                    }
+                    Section("已有歌单") {
+                        ForEach(store.playlists.filter { $0.id != playlistID }) { playlist in
+                            sourceRow(LocalizedStringKey(playlist.name),
+                                      icon: "music.note.list") {
+                                show(playlist.entries.map(\.track),
+                                     title: LocalizedStringKey(playlist.name))
+                            }
+                        }
+                        ForEach(account.createdPlaylists
+                                + account.subscribedPlaylists) { playlist in
+                            sourceRow(LocalizedStringKey(playlist.name),
+                                      icon: "music.note.list") {
+                                await loadNeteasePlaylist(playlist)
+                            }
+                        }
+                    }
+                }
+                if isLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在加载…").foregroundStyle(.secondary)
+                    }
+                } else if let errorMessage {
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if !tracks.isEmpty {
+                    Section {
+                        ForEach(tracks, id: \.identityKeyForAddSongs) { track in
+                            trackRow(track)
+                        }
+                    } header: {
+                        if let sourceTitle { Text(sourceTitle) }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("添加歌曲")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "搜索歌曲、歌手")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task(id: query) { await search() }
+        }
+    }
+
+    private func sourceRow(_ title: LocalizedStringKey, icon: String,
+                           action: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await action() }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 28)
+                Text(title).foregroundStyle(.primary).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func trackRow(_ track: Track) -> some View {
+        HStack(spacing: 10) {
+            CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96),
+                             animated: false)
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small,
+                                            style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.name).font(.system(size: 14)).lineLimit(1)
+                HStack(spacing: 6) {
+                    if let ref = track.platformRef {
+                        PlatformBadge(platformID: ref.platformID)
+                    }
+                    Text(track.artistNames)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if existingKeys.contains(
+                LocalPlaylistEntry.identityKey(for: track)) {
+                Text("已添加")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Button {
+                    store.add(track, to: playlistID)
+                } label: {
+                    Image(systemName: "plus.square")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加歌曲")
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func show(_ newTracks: [Track], title: LocalizedStringKey) {
+        var seen = Set<String>()
+        tracks = newTracks.filter {
+            seen.insert(LocalPlaylistEntry.identityKey(for: $0)).inserted
+        }
+        sourceTitle = title
+        errorMessage = tracks.isEmpty
+            ? String(localized: "这里还没有歌曲") : nil
+    }
+
+    private func beginLoading() {
+        isLoading = true
+        errorMessage = nil
+    }
+
+    private func search() async {
+        let keyword = query.trimmingCharacters(in: .whitespaces)
+        guard !keyword.isEmpty else { return }
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard !Task.isCancelled else { return }
+        beginLoading()
+        defer { isLoading = false }
+        async let netease = try? NeteaseAPI.search(keyword, type: .songs,
+                                                  limit: 30)
+        async let groups = AggregatePlatformService.search(
+            keyword: keyword, includeQQ: true, includeSoda: true,
+            includePlugins: false)
+        var results = await netease?.songs ?? []
+        for group in await groups {
+            results += group.tracks.map { Track(platformRef: $0) }
+        }
+        guard !Task.isCancelled else { return }
+        show(results, title: "搜索结果")
+    }
+
+    private func loadNeteaseLiked() async {
+        guard let playlist = account.likedSongsPlaylist else {
+            errorMessage = String(localized: "未登录网易云音乐")
+            return
+        }
+        await loadNeteasePlaylist(playlist, title: "我喜欢的音乐")
+    }
+
+    private func loadNeteasePlaylist(_ playlist: PlaylistSummary,
+                                     title: LocalizedStringKey? = nil) async {
+        beginLoading()
+        defer { isLoading = false }
+        let content = PlaylistContent(playlistID: playlist.id)
+        await content.load(summary: playlist)
+        show(content.tracks,
+             title: title ?? LocalizedStringKey(playlist.name))
+    }
+
+    private func loadPlatformLiked(qq: Bool) async {
+        beginLoading()
+        defer { isLoading = false }
+        do {
+            let ref: PlatformPlaylistRef?
+            if qq {
+                ref = QQMusicClient.likedPlaylist(
+                    in: try await QQMusicClient.userPlaylists())
+            } else {
+                ref = SodaMusicClient.likedPlaylist(
+                    in: try await SodaMusicClient.userPlaylists())
+            }
+            guard let ref else {
+                errorMessage = String(localized: "未找到我喜欢的音乐歌单")
+                tracks = []
+                return
+            }
+            let result = try await AggregatePlatformService
+                .playlistDetail(ref: ref)
+            show(result.tracks.map { Track(platformRef: $0) },
+                 title: "我喜欢的音乐")
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+            tracks = []
         }
     }
 }
