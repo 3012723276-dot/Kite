@@ -71,23 +71,35 @@ struct SettingsView: View {
 
             if settings.enableUnblock {
                 Section {
-                    ForEach(AudioSourceID.allCases, id: \.self) { source in
-                        Toggle(source.displayName, isOn: Binding(
-                            get: { settings.enabledAudioSourceIDs.contains(source) },
-                            set: { isEnabled in
-                                if isEnabled {
-                                    settings.enabledAudioSourceIDs.insert(source)
-                                } else {
-                                    settings.enabledAudioSourceIDs.remove(source)
-                                }
+                    Toggle(AudioSourceID.pyncmd.displayName, isOn: Binding(
+                        get: { settings.enabledAudioSourceIDs.contains(.pyncmd) },
+                        set: { isEnabled in
+                            if isEnabled {
+                                settings.enabledAudioSourceIDs.insert(.pyncmd)
+                            } else {
+                                settings.enabledAudioSourceIDs.remove(.pyncmd)
                             }
-                        ))
-                        .tint(.green)
-                    }
-                    // Kuwo is the last source in AudioSourceID.allCases,
-                    // so this footnote sits directly under the Kuwo row,
-                    // in the same caption style as the gray-song-unlock
-                    // footnote above. It is not a footnote for that row.
+                        }
+                    ))
+                    .tint(.green)
+                    // Kugou and Kuwo share one switch: both search
+                    // providers are enabled or disabled together.
+                    Toggle("酷狗/酷我音乐", isOn: Binding(
+                        get: {
+                            settings.enabledAudioSourceIDs.contains(.kugou)
+                                && settings.enabledAudioSourceIDs.contains(.kuwo)
+                        },
+                        set: { isEnabled in
+                            if isEnabled {
+                                settings.enabledAudioSourceIDs.insert(.kugou)
+                                settings.enabledAudioSourceIDs.insert(.kuwo)
+                            } else {
+                                settings.enabledAudioSourceIDs.remove(.kugou)
+                                settings.enabledAudioSourceIDs.remove(.kuwo)
+                            }
+                        }
+                    ))
+                    .tint(.green)
                     Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -15,6 +15,7 @@
 
 ### Improved
 
+- Kugou and Kuwo audio sources now share one switch in Settings.
 - Onboarding icons are now white and the Continue button is blue; the About page icon, multi-platform shelf icons, QQ Music badges and Play All, the selected category chip, and the Library login icon changed from red to blue.
 
 ---
@@ -25,6 +26,7 @@
 
 ### 改进
 
+- 设置里酷狗与酷我音源合并为一个开关。
 - 新手引导图标改为白色、「继续」按钮改为蓝色；关于页图标、多平台货架图标、QQ 音乐徽标与「播放全部」、精选页选中分类、资料库登录图标由红色改为蓝色。
 
 ## iOS 0.1.7-Beta6 - 2026-12-24
