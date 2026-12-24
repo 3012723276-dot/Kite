@@ -126,6 +126,22 @@ struct SettingsView: View {
                         }
                     ))
                     .tint(.green)
+                    // Locked on: greyed, tapping explains instead
+                    // of switching off.
+                    ForEach([AudioSourceID.qqmusic, .qishui], id: \.self) { source in
+                        Toggle(source.displayName, isOn: .constant(true))
+                            .tint(.green)
+                            .disabled(true)
+                            .overlay(alignment: .trailing) {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.trailing, 52)
+                            }
+                    }
+                    Text("QQ音乐与汽水音乐音源固定开启：取链失败时按播放源顺序用这两家找替代链接")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -301,7 +301,7 @@ final class QQQRLoginClient {
             ("client_id", Self.thirdPartyAppID),
             ("redirect_uri",
              "https://y.qq.com/portal/wx_redirect.html"
-                + "?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F"),
+                + "?login_type=1&surl=https://y.qq.com/"),
             ("scope", "get_user_info,get_app_friends"),
             ("state", "state"),
             ("switch", ""),
@@ -316,8 +316,12 @@ final class QQQRLoginClient {
         request.httpBody = form.map {
             "\($0.0)=\(Self.formEncode($0.1))"
         }.joined(separator: "&").data(using: .utf8)
+        // Explicit Cookie header: harvested cookies may be scoped
+        // to ptlogin hosts and never reach graph.qq.com via jar.
+        request.setValue(Self.cookieHeader(from: currentCookieFields()),
+                         forHTTPHeaderField: "Cookie")
         let (data, response) = try await perform(
-            request, referer: "https://graph.qq.com/",
+            request, referer: Self.ptloginReferer,
             stopRedirects: true)
         if let location = response.value(
             forHTTPHeaderField: "Location"),
@@ -342,7 +346,7 @@ final class QQQRLoginClient {
             .init(name: "client_id", value: Self.thirdPartyAppID),
             .init(name: "redirect_uri",
                   value: "https://y.qq.com/portal/wx_redirect.html"
-                    + "?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F"),
+                    + "?login_type=1&surl=https://y.qq.com/"),
             .init(name: "scope", value: "get_user_info,get_app_friends"),
             .init(name: "state", value: "state"),
         ]
@@ -365,36 +369,32 @@ final class QQQRLoginClient {
     /// via musicu (the same call the web player makes after the
     /// wx_redirect landing).
     private func exchangeCode(_ code: String) async throws -> [String: String] {
-        let uin = currentCookieFields()["uin"]
-            .map { $0.hasPrefix("o") ? String($0.dropFirst()) : $0 } ?? "0"
-        // The web player has shipped both `req` and `req_1`
-        // envelopes for this module; try both before giving up.
-        for envelope in ["req", "req_1"] {
-            var request = URLRequest(
-                url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
-            request.httpMethod = "POST"
-            request.setValue("application/json",
-                             forHTTPHeaderField: "Content-Type")
-            let body: [String: Any] = [
-                "comm": ["uin": Int(uin) ?? 0, "format": "json",
-                         "ct": 24, "cv": 4747474,
-                         "g_tk": Int(Self.gTK(
-                            currentCookieFields()["p_skey"] ?? ""))],
-                envelope: ["module": "music.login.LoginServer",
-                           "method": "QQConnectLogin",
-                           "param": ["code": code]],
-            ]
-            request.httpBody = try JSONSerialization.data(
-                withJSONObject: body)
-            guard let (data, _) = try? await perform(request) else {
-                continue
-            }
-            if let fields = Self.parseCredential(data) {
-                return fields
-            }
-            await logFailure(
-                "QQ扫码登录：QQConnectLogin(\(envelope)) 未返回 musickey，code=\(Self.responseCodes(data))")
+        // QQ Connect web code trades via QQConnectLogin.LoginServer
+        // / QQLogin (verified against public implementations and
+        // live schema probe 2026-12-24; the previous
+        // music.login.LoginServer/QQConnectLogin pairing is the
+        // WeChat module with this method name and returns no
+        // musickey). comm carries tmeLoginType=2 (QQ).
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "comm": ["g_tk": 5381, "platform": "yqq", "ct": 24,
+                     "cv": 0, "tmeLoginType": 2],
+            "req": ["module": "QQConnectLogin.LoginServer",
+                    "method": "QQLogin",
+                    "param": ["code": code]],
+        ]
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: body)
+        let (data, _) = try await perform(request)
+        if let fields = Self.parseCredential(data) {
+            return fields
         }
+        await logFailure(
+            "QQ扫码登录：QQLogin 未返回 musickey，code=\(Self.responseCodes(data))")
         throw LoginError.stageFailed("exchange")
     }
 
@@ -553,7 +553,9 @@ final class QQQRLoginClient {
         "qm_keyst", "qqmusic_key", "qqmusic_uin", "login_type",
         "tmeLoginType", "pt_oauth_token", "psrf_qqopenid", "psrf_qqunionid",
         "psrf_qqaccess_token", "psrf_qqrefresh_token",
-        "wxopenid", "wxunionid", "wxskey",
+        "wxopenid", "wxunionid", "wxskey", "euin",
+        "qm_str_musicid", "qm_refresh_key",
+        "psrf_access_token_expiresAt", "psrf_musickey_createtime",
     ]
 
     nonisolated static func qqCookieFields(
@@ -640,9 +642,23 @@ final class QQQRLoginClient {
                                     ? text : "o\(text)"
                             }
                         case "refresh_key":
+                            found["qm_refresh_key"] = text
+                        case "refresh_token":
                             found["psrf_qqrefresh_token"] = text
                         case "access_token":
                             found["psrf_qqaccess_token"] = text
+                        case "openid":
+                            found["psrf_qqopenid"] = text
+                        case "unionid":
+                            found["psrf_qqunionid"] = text
+                        case "encryptuin", "euin":
+                            found["euin"] = text
+                        case "expired_at", "expiredat":
+                            found["psrf_access_token_expiresAt"] = text
+                        case "musickeycreatetime":
+                            found["psrf_musickey_createtime"] = text
+                        case "str_musicid":
+                            found["qm_str_musicid"] = text
                         default: break
                         }
                     }
@@ -656,6 +672,15 @@ final class QQQRLoginClient {
         guard let key = found["qm_keyst"] else { return nil }
         found["qqmusic_key"] = key
         found["login_type"] = "1"
+        found["tmeLoginType"] = "2"
+        if let uin = found["uin"] {
+            let digits = uin.hasPrefix("o")
+                ? String(uin.dropFirst()) : uin
+            found["qqmusic_uin"] = digits
+            if found["qm_str_musicid"] == nil {
+                found["qm_str_musicid"] = digits
+            }
+        }
         return found
     }
 

@@ -78,6 +78,7 @@ enum AggregateSearchSource: String, CaseIterable, Identifiable {
     var includeQQ: Bool { self == .qq || self == .all }
     var includeSoda: Bool { self == .soda || self == .all }
     var includePlugins: Bool { self == .plugins || self == .all }
+    var includeNetease: Bool { self == .all }
 }
 
 struct SearchView: View {
@@ -160,7 +161,8 @@ struct SearchView: View {
                     query: searchText,
                     includeQQ: source.includeQQ,
                     includeSoda: source.includeSoda,
-                    includePlugins: source.includePlugins)
+                    includePlugins: source.includePlugins,
+                    includeNetease: source.includeNetease)
             }
         }
         #endif

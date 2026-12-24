@@ -102,6 +102,7 @@ struct AggregateSearchView: View {
     var includeQQ: Bool
     var includeSoda: Bool = false
     var includePlugins: Bool
+    var includeNetease: Bool = false
 
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var pluginManager = PluginManager.shared
@@ -115,7 +116,7 @@ struct AggregateSearchView: View {
     @State private var generation = 0
 
     private var cacheKey: String {
-        "\(query)|\(includeQQ)|\(includeSoda)|\(includePlugins)"
+        "\(query)|\(includeNetease)|\(includeQQ)|\(includeSoda)|\(includePlugins)"
     }
 
     private var hasSearchPlugins: Bool {
@@ -140,7 +141,7 @@ struct AggregateSearchView: View {
             }
             .padding(.top, 12)
         }
-        .task(id: "\(query)|\(includeQQ)|\(includeSoda)|\(includePlugins)") {
+        .task(id: cacheKey) {
             await load()
         }
     }
@@ -194,6 +195,28 @@ struct AggregateSearchView: View {
                     .font(.subheadline)
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
+            }
+
+            if !group.nativePlaylists.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(group.nativePlaylists) { playlist in
+                            NavigationLink(value: Destination.playlist(playlist.id)) {
+                                CoverCardBody(
+                                    coverURL: playlist.coverURL?.resizedImageURL(384),
+                                    title: playlist.name,
+                                    subtitle: String(localized: "\(playlist.trackCount) 首"))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
+            }
+
+            if !group.nativeTracks.isEmpty {
+                TrackListView(tracks: group.nativeTracks)
+                    .padding(.horizontal, Theme.Layout.contentInset - 10)
             }
 
             if !group.playlists.isEmpty {
@@ -254,7 +277,9 @@ struct AggregateSearchView: View {
         isLoading = true
         let result = await AggregatePlatformService.search(
             keyword: trimmed, includeQQ: includeQQ,
-            includeSoda: includeSoda, includePlugins: includePlugins)
+            includeSoda: includeSoda, includePlugins: includePlugins,
+            includeNetease: includeNetease,
+            order: SettingsManager.shared.playbackSourceOrder)
         // A newer switch superseded this load, or the task was
         // cancelled by switching away: drop the result silently
         // instead of painting another source's content or an

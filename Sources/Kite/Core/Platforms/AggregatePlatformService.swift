@@ -13,10 +13,18 @@ struct PlatformResultGroup: Identifiable {
     var displayName: String
     var tracks: [PlatformTrackRef] = []
     var playlists: [PlatformPlaylistRef] = []
+    /// NetEase native results (aggregate search): kept as real
+    /// `Track`s so playback/scrobbling stay on the native path
+    /// instead of masquerading as a platform ref.
+    var nativeTracks: [Track] = []
+    var nativePlaylists: [PlaylistSummary] = []
     var errorMessage: String?
 
     var id: String { platformID }
-    var isEmpty: Bool { tracks.isEmpty && playlists.isEmpty }
+    var isEmpty: Bool {
+        tracks.isEmpty && playlists.isEmpty
+            && nativeTracks.isEmpty && nativePlaylists.isEmpty
+    }
 }
 
 enum AggregatePlatformService {
@@ -66,10 +74,37 @@ enum AggregatePlatformService {
     /// hung platform (Beta11: QQ's dead endpoint) cannot stall
     /// switching to the others. Cancellation is silent — a
     /// superseded search never surfaces as an error group.
+    /// Group order for aggregate search: the user's playback-source
+    /// order (插件 last among its slot), NetEase included — Beta12's
+    /// aggregate omitted NetEase entirely.
+    static func orderedGroups(
+        _ groups: [PlatformResultGroup],
+        order: [PlaybackSourceID]) -> [PlatformResultGroup] {
+        func rank(_ group: PlatformResultGroup) -> Int {
+            let source: PlaybackSourceID
+            switch group.platformID {
+            case "netease": source = .netease
+            case QQMusicClient.platformID: source = .qqmusic
+            case SodaMusicClient.platformID: source = .qishui
+            default: source = .plugin
+            }
+            return order.firstIndex(of: source) ?? order.count
+        }
+        return groups.enumerated()
+            .sorted { (rank($0.element), $0.offset)
+                < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+
     @MainActor
     static func search(keyword: String, includeQQ: Bool,
                        includeSoda: Bool = false,
-                       includePlugins: Bool) async -> [PlatformResultGroup] {
+                       includePlugins: Bool,
+                       includeNetease: Bool = false,
+                       order: [PlaybackSourceID] = PlaybackSourceID.allCases)
+        async -> [PlatformResultGroup] {
+        async let netease: PlatformResultGroup? = includeNetease
+            ? await neteaseGroup(keyword: keyword) : nil
         async let qq: PlatformResultGroup? = includeQQ
             ? await sourceGroup(
                 platformID: QQMusicClient.platformID,
@@ -85,10 +120,38 @@ enum AggregatePlatformService {
         async let plugins: [PlatformResultGroup] = includePlugins
             ? await pluginGroups(keyword: keyword) : []
         var groups: [PlatformResultGroup] = []
+        if let group = await netease { groups.append(group) }
         if let group = await qq { groups.append(group) }
         if let group = await soda { groups.append(group) }
         groups += await plugins
-        return groups
+        return includeNetease ? orderedGroups(groups, order: order) : groups
+    }
+
+    @MainActor
+    private static func neteaseGroup(keyword: String) async
+        -> PlatformResultGroup {
+        var group = PlatformResultGroup(
+            platformID: "netease",
+            displayName: String(localized: "网易云音乐"))
+        do {
+            let songs = try await withTimeout(seconds: 8) {
+                try await NeteaseAPI.search(keyword, type: .songs, limit: 30)
+            }
+            group.nativeTracks = songs.songs ?? []
+            if let playlists = try? await withTimeout(seconds: 8, {
+                try await NeteaseAPI.search(
+                    keyword, type: .playlists, limit: 12)
+            }) {
+                group.nativePlaylists = playlists.playlists ?? []
+            }
+        } catch is CancellationError {
+            // silent, like other sources
+        } catch {
+            if (error as? URLError)?.code != .cancelled {
+                group.errorMessage = error.localizedDescription
+            }
+        }
+        return group
     }
 
     @MainActor
@@ -154,6 +217,10 @@ enum AggregatePlatformService {
     @MainActor
     static func playlistDetail(ref: PlatformPlaylistRef) async throws -> PlatformPlaylistResult {
         if ref.platformID == QQMusicClient.platformID {
+            if ref.playlistID.hasPrefix("album:") {
+                return try await QQMusicClient.albumDetail(
+                    mid: String(ref.playlistID.dropFirst(6)))
+            }
             if ref.playlistID.hasPrefix("top:") {
                 return try await QQMusicClient.toplistDetail(
                     id: String(ref.playlistID.dropFirst(4)))

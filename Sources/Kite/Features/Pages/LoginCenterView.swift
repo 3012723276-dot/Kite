@@ -310,45 +310,124 @@ struct QishuiLoginView: View {
     @State private var detectedLogin = false
     @State private var saveError: String?
     @State private var saving = false
+    @State private var useWebFallback = false
+    @State private var qrImage: UIImage?
+    @State private var qrToken: String?
+    @State private var qrStatus = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "请自备两台设备，点页面里的登录，用另一台设备的汽水音乐 App 扫码（不是抖音扫）。登录后点右上角「保存登录态」。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
+            if useWebFallback {
+                Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "网页端登录：用另一台设备的抖音扫码，登录后点右上角「保存登录态」。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                QishuiWebView(onNavigationFinished: checkCookies,
+                              onLoadFailed: { saveError = $0 })
+            } else {
+                Spacer()
+                if let qrImage {
+                    Image(uiImage: qrImage)
+                        .resizable()
+                        .interpolation(.none)
+                        .frame(width: 220, height: 220)
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                } else {
+                    ProgressView()
+                        .frame(width: 220, height: 220)
+                }
+                Text("请自备两台设备，用另一台设备的汽水音乐 App 扫码登录")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 16)
+                    .padding(.horizontal, 32)
+                if !qrStatus.isEmpty {
+                    Text(qrStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                }
+                Button("刷新二维码") { Task { await loadQR() } }
+                    .padding(.top, 16)
+                Button("改用网页端登录") { useWebFallback = true }
+                    .font(.caption)
+                    .padding(.top, 8)
+                Spacer()
+            }
             if let saveError {
                 Text(saveError)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            QishuiWebView(onNavigationFinished: checkCookies,
-                          onLoadFailed: { saveError = $0 })
         }
         .navigationTitle("汽水音乐登录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(saving ? "保存中…" : "保存登录态") {
-                    save()
+            if useWebFallback {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "保存中…" : "保存登录态") {
+                        save()
+                    }
+                    .disabled(saving)
+                    .tint(Theme.specifiedBlue)
                 }
-                .disabled(saving)
-                .tint(Theme.specifiedBlue)
             }
         }
-        .onAppear { checkCookies() }
+        .task {
+            if !useWebFallback { await loadQR() }
+        }
+        .task(id: qrToken) {
+            guard let token = qrToken, !useWebFallback else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let status = try? await SodaMusicClient
+                    .carQRStatus(token: token) else { continue }
+                switch status {
+                case .waiting: break
+                case .scanned:
+                    qrStatus = String(localized: "已扫码，请在手机上确认")
+                case .expired, .refused:
+                    qrStatus = String(localized: "二维码已失效，正在刷新…")
+                    await loadQR()
+                    return
+                case .confirmed(let code):
+                    qrStatus = String(localized: "已确认，正在保存登录态…")
+                    do {
+                        let header = try await SodaMusicClient
+                            .carExchange(authCode: code)
+                        try platformAccounts.saveQishuiCookie(header)
+                        dismiss()
+                    } catch {
+                        saveError = String(localized:
+                            "扫码成功但保存登录态失败，请改用网页端登录")
+                    }
+                    return
+                }
+            }
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                checkCookies()
+                if useWebFallback { checkCookies() }
             }
+        }
+    }
+
+    private func loadQR() async {
+        qrStatus = ""
+        do {
+            let qr = try await SodaMusicClient.carQRCode()
+            qrImage = UIImage(data: qr.imageData)
+            qrToken = qr.token
+        } catch {
+            qrStatus = String(localized: "二维码获取失败，点刷新重试或改用网页端登录")
         }
     }
 
@@ -415,7 +494,7 @@ private struct QishuiWebView: UIViewRepresentable {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0 Safari/537.36"
-        if let url = URL(string: "https://www.qishui.com/") {
+        if let url = URL(string: "https://sso.douyin.com/?aid=386088&service=https%3A%2F%2Fwww.qishui.com") {
             webView.load(URLRequest(url: url))
         }
         return webView

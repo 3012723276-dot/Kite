@@ -33,7 +33,7 @@ enum SodaMusicClient {
                     "汽水搜索暂不可用：接口未返回数据，可能需要先登录汽水音乐账号后重试")
             case .noPlayableURL:
                 return String(localized:
-                    "汽水音乐未能提供播放地址（可能需要登录或会员）")
+                    "汽水音乐未能提供播放地址：接口未返回数据（需要签名或登录态失效），请重新扫码登录后重试")
             case .roamingUnavailable:
                 return String(localized:
                     "汽水漫游暂不可用：接口未返回推荐歌曲，可能需要先登录汽水音乐账号后重试")
@@ -85,25 +85,296 @@ enum SodaMusicClient {
     /// Two-stage Luna playback: `track_v2` returns a player-info URL,
     /// whose payload carries the actual audio stream URL.
     static func playbackURL(ref: PlatformTrackRef) async throws -> URL {
-        var components = URLComponents(
-            string: "https://api.qishui.com/luna/pc/track_v2")!
-        components.queryItems = baseQueryItems() + [
-            .init(name: "track_id", value: ref.trackID),
-            .init(name: "media_type", value: "track"),
-            .init(name: "queue_type", value: ""),
+        // track_v2 answers native requests with an empty body
+        // (signature gating, verified 2026-12-24), so the web JS
+        // channel goes first, native second, and a second
+        // candidate shape last. Every stage logs why it failed.
+        var reasons: [String] = []
+        if let car = await carPlaybackURL(trackID: ref.trackID) {
+            return car
+        }
+        reasons.append("车机通道无播放信息")
+        for path in ["pc/track_v2", "track_v2"] {
+            var components = URLComponents(
+                string: "https://api.qishui.com/luna/\(path)")!
+            components.queryItems = baseQueryItems() + [
+                .init(name: "track_id", value: ref.trackID),
+                .init(name: "media_type", value: "track"),
+                .init(name: "queue_type", value: ""),
+            ]
+            guard let url = components.url else { continue }
+            let data: Data
+            do {
+                data = try await fetchPreferringWeb(url)
+            } catch {
+                reasons.append("\(path): \(error.localizedDescription)")
+                continue
+            }
+            if let direct = parsePlayableURL(data) { return direct }
+            guard let playerInfo = parsePlayerInfoURL(data) else {
+                reasons.append("\(path): 无播放信息（\(data.count) 字节）")
+                continue
+            }
+            do {
+                let infoData = try await fetchPreferringWeb(playerInfo)
+                if let url = parsePlayableURL(infoData) { return url }
+                reasons.append("\(path): 播放信息无音频地址")
+            } catch {
+                reasons.append(
+                    "\(path) player-info: \(error.localizedDescription)")
+            }
+        }
+        let loggedIn = PlatformAccountStore.storedQishuiCookie != nil
+        await logFailure(
+            "汽水播放解析失败（已登录=\(loggedIn)）："
+                + reasons.joined(separator: "；"))
+        throw ClientError.noPlayableURL
+    }
+
+    // MARK: - Car (Luna open platform) channel
+    //
+    // Interface shapes referenced from public third-party
+    // implementations (Folia AGPL / qishui-music-api MIT,
+    // checked 2026-12-24; reimplemented, no code copied).
+    // QR generation verified live 2026-12-24. This channel
+    // needs no a_bogus signing and no cookie.
+
+    static var carDeviceID: String {
+        let key = "qishuiCarDeviceID"
+        if let saved = UserDefaults.standard.string(forKey: key) {
+            return saved
+        }
+        let digits = (0..<19).map { _ in String(Int.random(in: 0...9)) }
+            .joined()
+        UserDefaults.standard.set(digits, forKey: key)
+        return digits
+    }
+
+    static func carQueryItems() -> [URLQueryItem] {
+        let device = carDeviceID
+        return [
+            .init(name: "aid", value: "765213"),
+            .init(name: "app_id", value: "765213"),
+            .init(name: "app_name", value: "byte_autoservice_lite"),
+            .init(name: "version_code", value: "100010"),
+            .init(name: "version_name", value: "1.0.10"),
+            .init(name: "channel", value: "bydSong"),
+            .init(name: "sdk_aid", value: "753999"),
+            .init(name: "caller_name", value: "luna_open_sdk"),
+            .init(name: "sdk_version_code", value: "100000100"),
+            .init(name: "sdk_version_name", value: "0.0.1"),
+            .init(name: "sdk_channel", value: "Test"),
+            .init(name: "vehicle_type", value: "BYD"),
+            .init(name: "device_brand", value: "BYD"),
+            .init(name: "device_type", value: "BYD"),
+            .init(name: "device_platform", value: "android"),
+            .init(name: "resolution", value: "1920x1080"),
+            .init(name: "os_version", value: "13"),
+            .init(name: "ac", value: "wifi"),
+            .init(name: "device_id", value: device),
+            .init(name: "did", value: device),
+            .init(name: "iid", value: device),
+            .init(name: "vehicle_id", value: "qishui-\(device)"),
+            .init(name: "_timestamp",
+                  value: String(Int(Date().timeIntervalSince1970))),
+            .init(name: "_nonce", value: String(Int.random(in: 0...65535))),
         ]
-        let data = try await fetchWithWebFallback(components.url!)
-        if let direct = parsePlayableURL(data) { return direct }
-        guard let playerInfo = parsePlayerInfoURL(data) else {
-            await logFailure("汽水播放解析失败：track_v2 未返回播放信息")
-            throw ClientError.noPlayableURL
+    }
+
+    private static func carOAuthItems() -> [URLQueryItem] {
+        [
+            .init(name: "aid", value: "1128"),
+            .init(name: "client_key", value: "aw4bbxfujo741d09"),
+            .init(name: "scope",
+                  value: "user_info,luna.openapi.platform.interaction,"
+                    + "luna.openapi.platform.me_tab,"
+                    + "luna.commerce.openapi_platform.vip_info"),
+            .init(name: "state", value: ""),
+            .init(name: "next", value: ""),
+            .init(name: "jump_type", value: "native"),
+            .init(name: "optional_scope_check", value: ""),
+            .init(name: "optional_scope_uncheck", value: ""),
+            .init(name: "customize_params",
+                  value: "{\"source\":\"pc_auth\","
+                    + "\"not_skip_confirm\":\"true\"}"),
+            .init(name: "source_from", value: "native"),
+            .init(name: "device_platform", value: "android"),
+            // md5("com.luna.music.car")
+            .init(name: "app_identity",
+                  value: "82a0737a3f8d93d9958c8a7938bbc365"),
+            .init(name: "signature",
+                  value: "cf9024ea72d9c71813238b13ea107a3d"),
+        ]
+    }
+
+    struct CarQRCode {
+        var token: String
+        var imageData: Data
+    }
+
+    static func carQRCode() async throws -> CarQRCode {
+        var components = URLComponents(
+            string: "https://open.douyin.com/oauth/get_qrcode/")!
+        components.queryItems = carOAuthItems()
+        let data = try await fetch(components.url!)
+        guard let parsed = parseCarQRCode(data) else {
+            throw ClientError.badResponse
         }
-        let infoData = try await fetch(playerInfo)
-        guard let url = parsePlayableURL(infoData) else {
-            await logFailure("汽水播放解析失败：播放信息里没有音频地址")
-            throw ClientError.noPlayableURL
+        return parsed
+    }
+
+    static func parseCarQRCode(_ data: Data) -> CarQRCode? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any],
+              (inner["error_code"] as? NSNumber)?.intValue == 0,
+              let token = inner["token"] as? String,
+              let b64 = inner["qrcode"] as? String,
+              let image = Data(base64Encoded: b64) else { return nil }
+        return CarQRCode(token: token, imageData: image)
+    }
+
+    enum CarQRStatus {
+        case waiting, scanned, confirmed(String), expired, refused
+    }
+
+    static func carQRStatus(token: String) async throws -> CarQRStatus {
+        var components = URLComponents(
+            string: "https://open.douyin.com/oauth/check_qrcode/")!
+        components.queryItems = carOAuthItems() + [
+            .init(name: "token", value: token),
+            .init(name: "timestamp",
+                  value: String(Int64(Date().timeIntervalSince1970 * 1000))),
+        ]
+        let data = try await fetch(components.url!)
+        return parseCarQRStatus(data)
+    }
+
+    static func parseCarQRStatus(_ data: Data) -> CarQRStatus {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any] else {
+            return .waiting
         }
-        return url
+        switch inner["status"] as? String {
+        case "scanned": return .scanned
+        case "confirmed":
+            if let code = (inner["code"] as? String)
+                ?? (inner["auth_code"] as? String) {
+                return .confirmed(code)
+            }
+            return .waiting
+        case "expired": return .expired
+        case "refused": return .refused
+        default: return .waiting
+        }
+    }
+
+    /// auth_code -> access_code/open_id, stored as luna_* fields
+    /// alongside (or instead of) the web session cookie.
+    static func carExchange(authCode: String) async throws -> String {
+        var components = URLComponents(
+            string: "https://open.qishui.com/api/luna/v1/platform/"
+                + "access/code/get/")!
+        components.queryItems = carQueryItems() + [
+            .init(name: "auth_code", value: authCode),
+        ]
+        let data = try await fetch(components.url!)
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { throw ClientError.badResponse }
+        func find(_ node: Any, _ key: String) -> String? {
+            if let dict = node as? [String: Any] {
+                if let value = dict[key] as? String, !value.isEmpty {
+                    return value
+                }
+                for value in dict.values {
+                    if let hit = find(value, key) { return hit }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let hit = find(value, key) { return hit }
+                }
+            }
+            return nil
+        }
+        guard let access = find(root, "access_code") else {
+            throw ClientError.badResponse
+        }
+        var fields = ["luna_access_code": access]
+        if let openID = find(root, "open_id") ?? find(root, "open_uid") {
+            fields["luna_open_id"] = openID
+        }
+        return fields.keys.sorted()
+            .map { "\($0)=\(fields[$0] ?? "")" }
+            .joined(separator: "; ")
+    }
+
+    static func carPlaybackURL(trackID: String) async -> URL? {
+        var tokenComponents = URLComponents(
+            string: "https://open.qishui.com/api/luna/v1/platform/"
+                + "client/token/get/")!
+        tokenComponents.queryItems = carQueryItems() + [
+            .init(name: "trigger_type", value: "cold_start"),
+        ]
+        guard let tokenData = try? await fetch(tokenComponents.url!),
+              let tokenRoot = try? JSONSerialization.jsonObject(
+                with: tokenData) as? [String: Any],
+              let token = tokenRoot["client_token"] as? String
+        else { return nil }
+        var components = URLComponents(
+            string: "https://open.douyin.com/api/luna/v1/platform/"
+                + "media/mget/")!
+        components.queryItems = carQueryItems()
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "access-token")
+        request.setValue("LunaOpenSDK/1.0.10",
+                         forHTTPHeaderField: "User-Agent")
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
+        var common: [String: Any] = [:]
+        if let userID = fields["luna_open_id"] {
+            common["user_id"] = userID
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "media_list": [["id": trackID, "type": "track"]],
+            "card_context": [String: Any](),
+            "common_params": common,
+        ])
+        guard let data = try? await fetch(request) else { return nil }
+        return parseCarPlayableURL(data)
+    }
+
+    /// Plain (unencrypted) main_url inside player_info, full
+    /// before preview; encrypted entries are skipped.
+    static func parseCarPlayableURL(_ data: Data) -> URL? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var full: URL?
+        var preview: URL?
+        func walk(_ node: Any, inPreview: Bool) {
+            if let dict = node as? [String: Any] {
+                let encrypted = dict["encrypt_info"] != nil
+                    || dict["spade_a"] != nil
+                if !encrypted,
+                   let raw = (dict["main_url"] as? String)
+                    ?? (dict["MainPlayUrl"] as? String),
+                   let url = URL(string: raw),
+                   url.scheme?.hasPrefix("http") == true {
+                    if inPreview { if preview == nil { preview = url } }
+                    else if full == nil { full = url }
+                }
+                for (key, value) in dict {
+                    walk(value, inPreview: inPreview || key == "preview")
+                }
+            } else if let array = node as? [Any] {
+                array.forEach { walk($0, inPreview: inPreview) }
+            }
+        }
+        walk(root, inPreview: false)
+        return full ?? preview
     }
 
     // MARK: - Comments (best-effort)
@@ -583,11 +854,13 @@ enum SodaMusicClient {
             url: URL(string: "https://www.qishui.com/")!)
         request.timeoutInterval = 10
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        request.setValue(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                + "AppleWebKit/537.36 (KHTML, like Gecko) "
-                + "Chrome/120.0 Safari/537.36",
-            forHTTPHeaderField: "User-Agent")
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/120.0 Safari/537.36",
+                forHTTPHeaderField: "User-Agent")
+        }
         guard let (_, response) = try? await URLSession.shared
                 .data(for: request),
               let http = response as? HTTPURLResponse,
@@ -651,11 +924,13 @@ enum SodaMusicClient {
         request.timeoutInterval = 10 // Beta9: fail faster on a hung platform request
         request.setValue("https://qishui.douyin.com/",
                          forHTTPHeaderField: "Referer")
-        request.setValue(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                + "AppleWebKit/537.36 (KHTML, like Gecko) "
-                + "Chrome/120.0 Safari/537.36",
-            forHTTPHeaderField: "User-Agent")
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/120.0 Safari/537.36",
+                forHTTPHeaderField: "User-Agent")
+        }
         if let cookie = PlatformAccountStore.storedQishuiCookie {
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
         }

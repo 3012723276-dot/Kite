@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Stage 5: built-in QQ Music platform, reimplemented against QQ's public
 /// web endpoints (the same shapes the y.qq.com web player uses). Parsing
@@ -20,7 +21,7 @@ enum QQMusicClient {
     static var gTK: Int32 {
         let fields = PlatformAccountStore.cookieFields(
             PlatformAccountStore.storedQQCookie ?? "")
-        for key in ["p_skey", "qm_keyst", "qqmusic_key", "skey"] {
+        for key in ["qm_keyst", "qqmusic_key", "p_skey", "skey"] {
             if let value = fields[key] { return QQQRLoginClient.gTK(value) }
         }
         return 5381
@@ -77,7 +78,13 @@ enum QQMusicClient {
                 "QQ音乐搜索结果为空（is_filter=\(musicuSearchFilter(data) ?? 0)），改用智能提示兜底")
             if var fallback = try? await smartboxSearch(keyword: keyword),
                !fallback.tracks.isEmpty {
-                fallback.playlists = result.playlists
+                // smartbox rows lack media_mid/album/duration/cover:
+                // enrich each via song detail (verified live
+                // 2026-12-24) so playback and rows are complete.
+                fallback.tracks = await enrichedTracks(fallback.tracks)
+                if fallback.playlists.isEmpty {
+                    fallback.playlists = result.playlists
+                }
                 result = fallback
             }
         }
@@ -88,19 +95,22 @@ enum QQMusicClient {
                                 pageSize: Int = 20) async throws -> [PlatformPlaylistRef] {
         let data = try await musicuSearch(keyword: keyword,
                                           page: page + 1,
-                                          pageSize: pageSize)
+                                          pageSize: pageSize,
+                                          searchType: 3)
         return try parseMusicuSearch(data).playlists
     }
 
+    /// Encrypted ag-1 channel (musics.fcg): the plaintext
+    /// musicu.fcg search is risk-filtered empty (is_filter < 0)
+    /// with or without a cookie — verified live 2026-12-24 —
+    /// while the web player's encrypted channel answers normally.
+    /// Envelope carries only req_1 (a comm block gets it
+    /// filtered); body is AES-128-GCM, reply XOR-obfuscated.
+    /// Constants are the public web player's, reimplemented.
     private static func musicuSearch(keyword: String, page: Int,
-                                     pageSize: Int) async throws -> Data {
-        var request = URLRequest(
-            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json",
-                         forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "comm": musicuComm(),
+                                     pageSize: Int,
+                                     searchType: Int = 0) async throws -> Data {
+        let plain = try JSONSerialization.data(withJSONObject: [
             "req_1": [
                 "module": "music.search.SearchCgiService",
                 "method": "DoSearchForQQMusicDesktop",
@@ -108,14 +118,79 @@ enum QQMusicClient {
                     "remoteplace": "txt.mqq.all",
                     "searchid": String(Int64(
                         Date().timeIntervalSince1970 * 1000)),
-                    "search_type": 0,
+                    "search_type": searchType,
                     "query": keyword,
                     "page_num": page,
                     "num_per_page": pageSize,
                 ],
             ],
         ])
-        return try await fetch(request)
+        let millis = Int64(Date().timeIntervalSince1970 * 1000)
+        var components = URLComponents(
+            string: "https://u.y.qq.com/cgi-bin/musics.fcg")!
+        components.queryItems = [
+            .init(name: "_", value: String(millis)),
+            .init(name: "encoding", value: "ag-1"),
+            .init(name: "sign", value: Self.ag1Sign(plain)),
+        ]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/octet-stream",
+                         forHTTPHeaderField: "Accept")
+        request.setValue("https://y.qq.com", forHTTPHeaderField: "Origin")
+        request.httpBody = try Self.ag1Encrypt(plain)
+        let data = try await fetch(request)
+        // Plain JSON replies (errors) pass through; encrypted
+        // replies decrypt to the same JSON shape.
+        if (try? JSONSerialization.jsonObject(with: data)) != nil {
+            return data
+        }
+        return Self.ag1Decrypt(data)
+    }
+
+    static func ag1Sign(_ plain: Data) -> String {
+        let hex = Insecure.SHA1.hash(data: plain)
+            .map { String(format: "%02X", $0) }.joined()
+        let chars = Array(hex)
+        func pick(_ indices: [Int]) -> String {
+            // Index 40 falls off the 40-char hex digest; the web
+            // player's JS yields undefined there and join drops it.
+            String(indices.compactMap {
+                $0 < chars.count ? chars[$0] : nil
+            })
+        }
+        let part1 = pick([23, 14, 6, 36, 16, 40, 7, 19])
+        let part2 = pick([16, 1, 32, 12, 19, 27, 8, 5])
+        let mask: [UInt8] = [89, 39, 179, 150, 218, 82, 58, 252, 177,
+                             52, 186, 123, 120, 64, 242, 133, 143,
+                             161, 121, 179]
+        let digest = Array(Insecure.SHA1.hash(data: plain))
+        let xored = Data(zip(digest, mask).map { $0 ^ $1 })
+        let b64 = xored.base64EncodedString()
+            .filter { !"/+=".contains($0) }
+        return ("zzc" + part1 + b64 + part2).lowercased()
+    }
+
+    static func ag1Encrypt(_ plain: Data) throws -> Data {
+        let key = SymmetricKey(data: Data([
+            0xbd, 0x30, 0x5f, 0x10, 0xd0, 0xff, 0x74, 0xb6,
+            0xef, 0x54, 0xda, 0xb8, 0x35, 0xb5, 0xe1, 0xcf,
+        ]))
+        let sealed = try AES.GCM.seal(plain, using: key)
+        guard let combined = sealed.combined else {
+            throw ClientError.badResponse
+        }
+        return Data(combined.base64EncodedString().utf8)
+    }
+
+    static func ag1Decrypt(_ data: Data) -> Data {
+        let key: [UInt8] = [122, 63, 140, 29, 94, 155, 47, 10, 108,
+                            77, 126, 139, 31, 58, 92, 157, 14, 43,
+                            111, 74, 129]
+        return Data(data.enumerated().map {
+            $0.element ^ key[$0.offset % key.count]
+        })
     }
 
     private static func smartboxSearch(keyword: String) async throws
@@ -228,6 +303,15 @@ enum QQMusicClient {
     }
 
     static func playbackURL(ref: PlatformTrackRef, quality: String) async throws -> URL {
+        // smartbox-sourced refs may still lack media_mid (older
+        // queues/favorites): complete from song detail first,
+        // otherwise vkey filenames are built from the wrong mid
+        // and QQ refuses playback.
+        var ref = ref
+        if ref.extra?["mediaMid"] == nil,
+           let full = await songDetail(mid: ref.trackID) {
+            ref = full
+        }
         let mediaMid = ref.extra?["mediaMid"] ?? ref.trackID
         let filenames = vkeyFilenames(mediaMid: mediaMid, quality: quality)
         // Beta9 切歌加速：the quality ladder is requested
@@ -615,7 +699,8 @@ enum QQMusicClient {
         guard let mid = string(song, ["mid", "songmid"]) else { return nil }
         let singers = array(song["singer"]).compactMap { string($0, ["name"]) }
         let album = dict(song["album"])
-        let albumMid = string(album, ["mid"]) ?? string(song, ["albummid"])
+        let albumMid = string(album, ["pmid", "mid"])
+            ?? string(song, ["albummid"])
         let file = dict(song["file"])
         var extra: [String: String] = [:]
         if let songID = string(song, ["id", "songid"]) { extra["songID"] = songID }
@@ -668,7 +753,19 @@ enum QQMusicClient {
         let body = dict(dict(req["data"])["body"])
         let tracks = array(dict(body["song"])["list"])
             .compactMap(trackRef(from:))
-        let playlists = array(dict(body["songlist"])["list"])
+        let albums = array(dict(body["album"])["list"])
+            .compactMap { item -> PlatformPlaylistRef? in
+                guard let mid = string(item, ["albumMID", "albumMid", "mid"])
+                else { return nil }
+                return PlatformPlaylistRef(
+                    platformID: platformID,
+                    playlistID: "album:\(mid)",
+                    title: string(item, ["albumName", "name", "title"]) ?? "",
+                    coverURL: "https://y.gtimg.cn/music/photo_new/"
+                        + "T002R300x300M000\(mid).jpg",
+                    trackCount: int(item, ["song_count", "songnum"]))
+            }
+        let playlists = albums + array(dict(body["songlist"])["list"])
             .compactMap { item -> PlatformPlaylistRef? in
                 guard let id = string(item, ["dissid", "tid", "id"])
                 else { return nil }
@@ -713,7 +810,126 @@ enum QQMusicClient {
                     album: nil, durationMS: nil, coverURL: nil,
                     extra: extra.isEmpty ? nil : extra)
             }
-        return PlatformSearchResult(tracks: tracks)
+        let albums = array(dict(dict(root["data"])["album"])["itemlist"])
+            .compactMap { item -> PlatformPlaylistRef? in
+                guard let mid = string(item, ["mid"]) else { return nil }
+                return PlatformPlaylistRef(
+                    platformID: platformID,
+                    playlistID: "album:\(mid)",
+                    title: string(item, ["name"]) ?? "",
+                    coverURL: string(item, ["pic"]).map {
+                        $0.replacingOccurrences(
+                            of: "http://", with: "https://")
+                    },
+                    trackCount: nil)
+            }
+        return PlatformSearchResult(tracks: tracks, playlists: albums)
+    }
+
+    /// Full song object via musicu song detail; nil on any failure.
+    static func songDetail(mid: String) async -> PlatformTrackRef? {
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "comm": musicuComm(),
+            "req_1": [
+                "module": "music.pf_song_detail_svr",
+                "method": "get_song_detail_yqq",
+                "param": ["song_mid": mid],
+            ],
+        ])
+        guard let data = try? await fetch(request) else { return nil }
+        return parseSongDetail(data)
+    }
+
+    static func parseSongDetail(_ data: Data) -> PlatformTrackRef? {
+        guard let root = try? jsonObject(data) else { return nil }
+        let info = dict(dict(dict(root["req_1"])["data"])["track_info"])
+        return info.isEmpty ? nil : trackRef(from: info)
+    }
+
+    /// Fills missing media_mid/album/duration/cover in one
+    /// CgiGetTrackInfo batch (verified live 2026-12-24; types
+    /// must match mids in length), preserving order; failures
+    /// keep the original refs.
+    static func enrichedTracks(
+        _ tracks: [PlatformTrackRef]) async -> [PlatformTrackRef] {
+        let needy = tracks.filter {
+            $0.extra?["mediaMid"] == nil || $0.coverURL == nil
+        }
+        guard !needy.isEmpty else { return tracks }
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "comm": musicuComm(),
+            "req_1": [
+                "module": "music.trackInfo.UniformRuleCtrl",
+                "method": "CgiGetTrackInfo",
+                "param": [
+                    "ids": [Int](),
+                    "mids": needy.map(\.trackID),
+                    "types": Array(repeating: 0, count: needy.count),
+                    "scene": 0, "modify_stamp": [Int](),
+                    "ctx": 0, "client": 1,
+                ],
+            ],
+        ])
+        guard let data = try? await fetch(request),
+              let full = parseTrackInfoBatch(data) else { return tracks }
+        let byMid = Dictionary(
+            full.map { ($0.trackID, $0) },
+            uniquingKeysWith: { first, _ in first })
+        return tracks.map { track in
+            guard var merged = byMid[track.trackID] else { return track }
+            if merged.title.isEmpty { merged.title = track.title }
+            if merged.artist.isEmpty { merged.artist = track.artist }
+            return merged
+        }
+    }
+
+    static func parseTrackInfoBatch(_ data: Data) -> [PlatformTrackRef]? {
+        guard let root = try? jsonObject(data) else { return nil }
+        let list = array(dict(dict(root["req_1"])["data"])["tracks"])
+        let tracks = list.compactMap(trackRef(from:))
+        return tracks.isEmpty ? nil : tracks
+    }
+
+    /// Album detail (search album cards, playlistID "album:<mid>").
+    static func albumDetail(mid: String) async throws
+        -> PlatformPlaylistResult {
+        var components = URLComponents(
+            string: "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg")!
+        components.queryItems = [
+            .init(name: "albummid", value: mid),
+            .init(name: "format", value: "json"),
+            .init(name: "g_tk", value: String(gTK)),
+            .init(name: "platform", value: "yqq.json"),
+            .init(name: "needNewCode", value: "0"),
+        ]
+        return try parseAlbumDetail(try await fetch(components.url!),
+                                    mid: mid)
+    }
+
+    static func parseAlbumDetail(_ data: Data, mid: String) throws
+        -> PlatformPlaylistResult {
+        let root = try jsonObject(data)
+        let album = dict(root["data"])
+        guard !album.isEmpty else { throw ClientError.badResponse }
+        let tracks = array(album["list"]).compactMap(trackRef(from:))
+        return PlatformPlaylistResult(
+            playlist: PlatformPlaylistRef(
+                platformID: platformID, playlistID: "album:\(mid)",
+                title: string(album, ["name"]) ?? "",
+                coverURL: "https://y.gtimg.cn/music/photo_new/"
+                    + "T002R300x300M000\(mid).jpg",
+                trackCount: int(album, ["total_song_num"]) ?? tracks.count),
+            tracks: tracks)
     }
 
     static func parsePlaylistDetail(_ data: Data,

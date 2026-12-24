@@ -172,6 +172,7 @@ final class PlatformAccountStore: ObservableObject {
         let fields = cookieFields(cookie)
         return fields["sessionid"] != nil || fields["sessionid_ss"] != nil
             || fields["sid_tt"] != nil
+            || fields["luna_access_code"] != nil
     }
 
     /// Filters web-view cookies down to the Douyin/汽水 session set and

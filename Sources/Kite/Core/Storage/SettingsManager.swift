@@ -289,6 +289,11 @@ final class SettingsManager: ObservableObject {
     /// Built-in third-party sources eligible for gray-track resolution.
     @Published var enabledAudioSourceIDs: Set<AudioSourceID> {
         didSet {
+            // Locked sources can never be switched off.
+            if !AudioSourceID.locked.isSubset(of: enabledAudioSourceIDs) {
+                enabledAudioSourceIDs.formUnion(AudioSourceID.locked)
+                return
+            }
             UserDefaults.standard.set(
                 enabledAudioSourceIDs.map(\.rawValue).sorted(),
                 forKey: Keys.unblockSources
@@ -527,6 +532,7 @@ final class SettingsManager: ObservableObject {
             .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init))
+                .union(AudioSourceID.locked)
         } else {
             enabledAudioSourceIDs = Set(AudioSourceID.allCases)
         }

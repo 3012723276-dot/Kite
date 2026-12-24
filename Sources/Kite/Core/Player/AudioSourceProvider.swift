@@ -4,12 +4,23 @@ enum AudioSourceID: String, CaseIterable, Hashable {
     case pyncmd
     case kugou
     case kuwo
+    case qqmusic
+    case qishui
+
+    /// QQ音乐/汽水音乐 are locked on (Beta13): their switches in
+    /// Settings are greyed out and the set always contains them,
+    /// so a failed native resolve always tries them (in
+    /// playback-source order) as fallback.
+    static let locked: Set<AudioSourceID> = [.qqmusic, .qishui]
+    var isLocked: Bool { Self.locked.contains(self) }
 
     var displayName: String {
         switch self {
         case .pyncmd: return "pyncmd"
         case .kugou: return AppLanguageBundle.localizedString("酷狗音乐")
         case .kuwo: return AppLanguageBundle.localizedString("酷我音乐")
+        case .qqmusic: return AppLanguageBundle.localizedString("QQ音乐")
+        case .qishui: return AppLanguageBundle.localizedString("汽水音乐")
         }
     }
 }

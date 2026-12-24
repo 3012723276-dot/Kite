@@ -7,6 +7,34 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta13 - 2026-12-24
+
+### Added
+
+- Soda Music sign-in is now a native QR code in Kite (scan with the Soda Music app on a second device, status polled in-app), with web sign-in kept as a fallback; the old qishui.com page is a download landing page and can no longer sign in.
+- Settings → Audio Sources gains QQ Music and Soda Music switches, locked on: when a stream URL cannot be resolved, both are tried as fallbacks in playback source order.
+- Aggregate search includes NetEase Cloud Music again, grouped in playback source order, with native playback and playlist navigation.
+
+### Fixed
+
+- QQ Music QR sign-in exchange used the wrong musicu module/method pairing, so it never received the qm_keyst session and playlists/liked songs answered code 1000; it now trades the QQ Connect code through QQConnectLogin.LoginServer/QQLogin and stores the full credential set.
+- QQ Music search returns full results again (cover, duration, album, playlists) through the web player's encrypted ag-1 channel — the plaintext channel risk-filters search empty with or without a cookie — and search results play: missing media_mid and friends are batch-filled from track detail before resolving.
+- Soda Music playback tries the Luna open-platform (car) channel for a plain stream URL before the signature-gated track_v2, and failures now say why (signing required or sign-in expired) instead of a generic unavailable.
+
+---
+
+### 新增
+
+- 汽水音乐登录改成 Kite 内原生二维码（用另一台设备的汽水音乐 App 扫码，状态在 App 内轮询），网页端登录保留为备选；原来的 qishui.com 已是下载落地页，登不了。
+- 设置音源新增 QQ音乐、汽水音乐两个开关，锁定打开：播放取链失败时按播放源顺序用这两家找替代链接兜底。
+- 聚合搜索重新包含网易云音乐，按播放源顺序分组，播放与歌单跳转走原生路径。
+
+### 修复
+
+- QQ音乐扫码换证的 musicu module/method 配对写错，一直拿不到 qm_keyst 登录态，歌单/我喜欢因此报 code 1000；现改走 QQConnectLogin.LoginServer/QQLogin 换证并保存完整凭证。
+- QQ音乐搜索恢复完整结果（封面、时长、专辑、歌单）：明文通道对搜索做风控过滤（带不带 cookie 都空），改走网页播放器的 ag-1 加密通道；搜索结果点播放也修好，缺失的 media_mid 等字段播放前批量查详情补全。
+- 汽水音乐播放先走 Luna 开放平台（车机）通道拿明文播放地址，再试需要签名的 track_v2；失败时明确说明原因（需要签名或登录态失效），不再只报无法播放。
+
 ## iOS 0.1.7-Beta12 - 2026-12-24
 
 ### Fixed

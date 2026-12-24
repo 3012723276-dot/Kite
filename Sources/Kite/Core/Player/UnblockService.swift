@@ -30,6 +30,30 @@ enum UnblockService {
         // the lower-priority sources remain available for the
         // failure fall-through exactly as before.
         var attempts: [(AudioSourceID, Task<ResolvedAudioSource?, Never>)] = []
+        // Locked QQ音乐/汽水音乐 fallback first, in the user's
+        // playback-source order (Beta13).
+        let order = PlaybackSourceID.normalizedOrder(
+            UserDefaults.standard.stringArray(
+                forKey: SettingsManager.Keys.playbackSourceOrder) ?? [])
+        for source in order {
+            let id: AudioSourceID?
+            switch source {
+            case .qqmusic: id = .qqmusic
+            case .qishui: id = .qishui
+            default: id = nil
+            }
+            guard let id, enabledSources.contains(id),
+                  !attemptedSources.contains(id) else { continue }
+            attempts.append((id, Task {
+                do {
+                    return try await platformFallback(track, source: id)
+                } catch {
+                    logFailure(source: id, operation: "resolve",
+                               error: error)
+                    return nil
+                }
+            }))
+        }
         if enabledSources.contains(.pyncmd), !attemptedSources.contains(.pyncmd) {
             attempts.append((.pyncmd, Task {
                 do {
@@ -105,6 +129,45 @@ enum UnblockService {
             lock.unlock()
             pending?.resume(returning: value)
         }
+    }
+
+    /// Same song on QQ音乐/汽水音乐 via strict playback-source
+    /// matching, then that platform's own stream URL.
+    private static func platformFallback(
+        _ track: Track, source: AudioSourceID
+    ) async throws -> ResolvedAudioSource? {
+        // Already that platform's track: nothing to fall back to.
+        if let ref = track.platformRef,
+           (source == .qqmusic
+               && ref.platformID == QQMusicClient.platformID)
+            || (source == .qishui
+               && ref.platformID == SodaMusicClient.platformID) {
+            return nil
+        }
+        let keyword = AudioSourceTrackMatcher.keyword(for: track)
+        let result = source == .qqmusic
+            ? try await QQMusicClient.searchSongs(keyword: keyword)
+            : try await SodaMusicClient.searchSongs(keyword: keyword)
+        let wanted = PlaybackSourceMatcher.Candidate(
+            title: track.name, artist: track.artistNames,
+            durationMS: track.durationMS)
+        let candidates = result.tracks.map {
+            PlaybackSourceMatcher.Candidate(
+                title: $0.title, artist: $0.artist,
+                durationMS: $0.durationMS ?? 0)
+        }
+        guard let index = PlaybackSourceMatcher.bestIndex(
+                wanted: wanted, candidates: candidates)
+        else { return nil }
+        let ref = result.tracks[index]
+        let url = source == .qqmusic
+            ? try await QQMusicClient.playbackURL(
+                ref: ref,
+                quality: UserDefaults.standard.string(
+                    forKey: SettingsManager.Keys.quality) ?? "standard")
+            : try await SodaMusicClient.playbackURL(ref: ref)
+        return ResolvedAudioSource(
+            id: source, displayName: source.displayName, url: url)
     }
 
     private static func pyncmd(_ track: Track) async throws -> ResolvedAudioSource {
