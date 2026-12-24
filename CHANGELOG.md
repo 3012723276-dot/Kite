@@ -30,6 +30,7 @@
 ### Improved
 
 - Audio sources are ordered QQ Music, Soda Music, pyncmd, then Kugou/Kuwo — both the Settings switch list and the stream-URL fallback priority follow this fixed order.
+- Local playlist detail's play-all and add-songs buttons shrink to NetEase playlist capsule size (13pt label, capsule background) instead of the large system bordered buttons.
 
 ---
 
@@ -54,6 +55,7 @@
 ### 改进
 
 - 音源顺序改为 QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐：设置开关排列与取链兜底优先级都按这个固定顺序。
+- 本地歌单详情的「播放全部」和「添加歌曲」按钮做小，改成和网易云歌单胶囊差不多大（13 号字、胶囊底），不再用系统大号按钮。
 
 ## iOS 0.1.7-Beta13 - 2026-12-24
 

@@ -765,6 +765,8 @@ struct LocalPlaylistDetailView: View {
                 }
                 Spacer(minLength: 0)
             }
+            // 与网易云歌单头图区同尺寸的胶囊按钮（字号 13、上下 9），
+            // 不再用系统 borderedProminent 的大号按钮。
             HStack(spacing: 10) {
                 Button {
                     player.play(tracks: playlist.tracks, source: .none,
@@ -772,14 +774,17 @@ struct LocalPlaylistDetailView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
-                        Text("播放全部")
+                        Text("播放全部 (\(playlist.entries.count))")
                     }
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 9)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .shadow(color: Theme.accent.opacity(0.3),
+                            radius: 6, y: 2)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
+                .buttonStyle(.pressable)
                 .disabled(playlist.entries.isEmpty)
                 Button {
                     showAddSongs = true
@@ -788,12 +793,13 @@ struct LocalPlaylistDetailView: View {
                         Image(systemName: "plus")
                         Text("添加歌曲")
                     }
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 4)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.vertical, 9)
+                    .padding(.horizontal, 14)
+                    .background(.primary.opacity(0.06), in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .tint(Theme.accent)
+                .buttonStyle(.pressable)
             }
         }
         .padding(.vertical, 6)
