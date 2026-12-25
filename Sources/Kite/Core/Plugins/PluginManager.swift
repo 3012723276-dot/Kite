@@ -51,8 +51,10 @@ final class PluginManager: ObservableObject {
                 atPath: directory.appendingPathComponent($0.fileName).path) }
         // Beta26: seed the eight bundled lx sources once (default
         // directory only, so tests with a temp directory stay clean).
-        // Seeded disabled; each has its own switch in 查看音源.
-        if isDefaultDirectory { seedBundledAudioSourcesIfNeeded() }
+        if isDefaultDirectory {
+            seedBundledAudioSourcesIfNeeded()
+            enableBundledAudioSourcesOnce()
+        }
     }
 
     private func seedBundledAudioSourcesIfNeeded() {
@@ -63,6 +65,19 @@ final class PluginManager: ObservableObject {
             guard let script = entry.script else { continue }
             _ = try? install(script: script, idOverride: entry.id,
                              nameOverride: entry.name)
+        }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    /// Beta28 (user request): bundled plugin sources default
+    /// ON, manual off afterwards. One-time migration so an
+    /// existing install (seeded disabled in Beta26/27) flips
+    /// on once and later manual toggles stick.
+    private func enableBundledAudioSourcesOnce() {
+        let key = "settings.bundledAudioSourcesDefaultOnBeta28"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        for entry in BundledAudioSources.all {
+            setEnabled(true, pluginID: entry.id)
         }
         UserDefaults.standard.set(true, forKey: key)
     }

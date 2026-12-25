@@ -7,6 +7,20 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta28 - 2026-12-25
+
+### Fixed
+- Soda Music PC QR sign-in: the QR now encodes `qrcode_index_url` verbatim — decoding the official passport response's own QR image showed that is its exact content. Beta27 rendered an invented `scan_login` deep link instead; scanning it invalidated the token and polling answered `error_code=7` with no reaction in the app. A dead token (error 7) now auto-refreshes the QR instead of polling forever.
+
+### Changed
+- The eight bundled plugin audio sources and 酷狗/酷我音乐 now default ON (one-time flip for existing installs); turn any of them off manually in 查看音源 and it stays off.
+
+### 修复
+- 汽水音乐 PC 扫码登录：二维码改为编码 `qrcode_index_url` 原链接——把官方 passport 响应自带的二维码图解码后确认，里面就是这个链接。Beta27 自己拼了个 `scan_login` 专用链接，扫完 token 就废了，轮询一直回 `error_code=7`、App 里没反应。token 废了（error 7）现在自动刷新二维码，不再死等。
+
+### 变更
+- 新加的八个插件音源和酷狗/酷我音乐默认开启（老安装一次性打开）；在查看音源里手动关掉后保持关闭。
+
 ## iOS 0.1.7-Beta27 - 2026-12-25
 
 ### Fixed

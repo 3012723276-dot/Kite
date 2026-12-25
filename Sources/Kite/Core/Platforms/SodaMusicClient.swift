@@ -427,8 +427,9 @@ enum SodaMusicClient {
     // passport get_qrcode with PC params returns error_code 0
     // + token + qrcode_index_url on bff-pc.qishui.com, and
     // check_qrconnect answers status=new. The QR shown is
-    // the PC scan_login deep link (scanned with the Soda
-    // Music app, not Douyin), rendered locally. Confirmation
+    // qrcode_index_url verbatim (Beta28; Beta27's invented
+    // scan_login link scanned to error_code=7), rendered
+    // locally and scanned with the Soda Music app. Confirmation
     // sets a real PC session (sessionid) — the identity the
     // car ticket never was: car mget stayed risk-gated
     // (risk_result=2, no player_info) and every channel only
@@ -571,25 +572,21 @@ enum SodaMusicClient {
         var scanURL: URL
     }
 
-    /// qrcode_index_url -> the PC client's scan_login deep
-    /// link the Soda Music app recognises. The generic SDK
-    /// URL in the response leads into a different flow.
+    /// The QR content is qrcode_index_url verbatim: decoding
+    /// the official response's own QR image 2026-12-25 gave
+    /// exactly that sdk-next URL. Beta27 instead rendered an
+    /// invented scan_login deep link; scanning it left the
+    /// token invalid and polling answered error_code=7.
     static func pcScanURL(qrcodeIndexURL: String) -> URL? {
-        guard let index = URLComponents(string: qrcodeIndexURL),
-              index.host == "bff-pc.qishui.com",
-              let token = index.queryItems?
-                  .first(where: { $0.name == "token" })?.value,
-              !token.isEmpty
+        guard let url = URL(string: qrcodeIndexURL),
+              url.scheme == "https",
+              url.host == "bff-pc.qishui.com",
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                  .queryItems?
+                  .contains(where: { $0.name == "token"
+                      && !($0.value ?? "").isEmpty }) == true
         else { return nil }
-        var scan = URLComponents(
-            string: "https://bff-pc.qishui.com/light/invoke/"
-                + "scan_login")!
-        scan.queryItems = [
-            .init(name: "token", value: token),
-            .init(name: "os", value: "Windows"),
-            .init(name: "computer_name", value: "Pinely"),
-        ]
-        return scan.url
+        return url
     }
 
     static func parsePCQRCode(_ data: Data) -> PCQRCode? {
@@ -766,7 +763,10 @@ enum SodaMusicClient {
                     return .failed(String(localized:
                         "汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试"))
                 }
-                if code == 2 { return .expired }
+                // 7: token invalid (Beta27 scan_login scan
+                // poisoned it) — refresh instead of polling
+                // a dead token forever.
+                if code == 2 || code == 7 { return .expired }
             }
             return .waiting
         }

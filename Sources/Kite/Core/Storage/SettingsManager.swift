@@ -562,6 +562,16 @@ final class SettingsManager: ObservableObject {
         } else {
             enabledAudioSourceIDs = Set(AudioSourceID.allCases)
         }
+        // Beta28 (user request): plugin sources and 酷狗/酷我音乐
+        // default ON, manual off afterwards. One-time flip so
+        // existing installs turn on once; later toggles stick.
+        if !defaults.bool(
+            forKey: "settings.audioSourcesDefaultOnBeta28") {
+            enablePluginAudioSources = true
+            enabledAudioSourceIDs.formUnion([.kugou, .kuwo])
+            defaults.set(true,
+                         forKey: "settings.audioSourcesDefaultOnBeta28")
+        }
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         #if os(macOS)

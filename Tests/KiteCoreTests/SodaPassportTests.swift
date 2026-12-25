@@ -108,10 +108,12 @@ struct SodaPassportTests {
         let qr = SodaMusicClient.parsePCQRCode(Data(
             #"{"data":{"error_code":0,"token":"tok123","qrcode_index_url":"https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=scan456"}}"#.utf8))
         #expect(qr?.token == "tok123")
-        #expect(qr?.scanURL.absoluteString.contains(
-            "/light/invoke/scan_login") == true)
-        #expect(qr?.scanURL.absoluteString.contains(
-            "token=scan456") == true)
+        // Beta28: QR content is qrcode_index_url verbatim
+        // (decoded from the official QR image); Beta27's
+        // invented scan_login link scanned to error_code=7.
+        #expect(qr?.scanURL.absoluteString ==
+            "https://bff-pc.qishui.com/ucenter_web/app/"
+            + "sdk-next?token=scan456")
         #expect(SodaMusicClient.pcScanURL(
             qrcodeIndexURL: "https://evil.example/?token=x")
             == nil)

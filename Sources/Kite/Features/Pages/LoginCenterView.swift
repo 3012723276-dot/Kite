@@ -363,7 +363,7 @@ struct QQQRLoginView: View {
 
 #if os(iOS)
 /// Soda sign-in. Beta27: 汽水扫码 is the PC client QR
-/// (scan_login deep link, scanned with the Soda Music app,
+/// (qrcode_index_url verbatim, scanned with the Soda Music app,
 /// yields a real PC session) replacing the car OAuth QR —
 /// the car ticket never got full tracks (risk-gated mget,
 /// preview-only search). 网页登录 stays as the web page
@@ -606,9 +606,8 @@ struct QishuiLoginView: View {
         }
     }
 
-    /// Renders the PC scan_login deep link locally — the
-    /// passport response image points at the generic SDK
-    /// flow, not the Soda app scan entry.
+    /// Renders qrcode_index_url locally — byte-identical
+    /// content to the passport response's own QR image.
     private static func qrImage(for url: URL) -> UIImage? {
         let filter = CIFilter(name: "CIQRCodeGenerator")
         filter?.setValue(Data(url.absoluteString.utf8),
