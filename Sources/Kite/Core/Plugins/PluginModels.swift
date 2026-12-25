@@ -39,7 +39,7 @@ enum PluginOrigin: String, Codable, Hashable {
 
     var displayName: String {
         switch self {
-        case .kitePlugin: return String(localized: "Kite 插件")
+        case .kitePlugin: return String(localized: "Pinely 插件")
         case .lxCustomSource: return String(localized: "自定义音源脚本")
         }
     }

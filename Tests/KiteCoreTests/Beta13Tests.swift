@@ -49,5 +49,6 @@ struct Beta13Tests {
     @Test func lockedAudioSources() {
         #expect(AudioSourceID.locked.contains(.qqmusic))
         #expect(AudioSourceID.locked.contains(.qishui))
+        #expect(AudioSourceID.locked.contains(.pyncmd))
     }
 }

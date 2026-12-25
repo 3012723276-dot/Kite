@@ -14,11 +14,13 @@ enum AudioSourceID: String, CaseIterable, Hashable {
         .qqmusic, .qishui, .pyncmd, .kugou, .kuwo,
     ]
 
-    /// QQ音乐/汽水音乐 are locked on (Beta13): their switches in
+    /// QQ音乐/汽水音乐/pyncmd are locked on: their switches in
     /// Settings are greyed out and the set always contains them,
     /// so a failed native resolve always tries them first
-    /// (see `priorityOrder`) as fallback.
-    static let locked: Set<AudioSourceID> = [.qqmusic, .qishui]
+    /// (see `priorityOrder`) as fallback. pyncmd supplies
+    /// NetEase VIP tracks, so without it non-VIP accounts
+    /// cannot play them — it must stay on.
+    static let locked: Set<AudioSourceID> = [.qqmusic, .qishui, .pyncmd]
     var isLocked: Bool { Self.locked.contains(self) }
 
     var displayName: String {

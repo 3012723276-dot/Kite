@@ -1,4 +1,4 @@
-/* Kite — English localization. Keys are the Simplified Chinese source strings. */
+/* Pinely — English localization. Keys are the Simplified Chinese source strings. */
 
 /* Sidebar & navigation */
 "推荐" = "Home";
@@ -462,8 +462,8 @@
 "可用" = "Available";
 "正在计算存储空间…" = "Calculating storage…";
 "暂时无法读取设备容量" = "Device capacity is unavailable";
-"Kite 占用" = "Kite Storage";
-"已统计的 Kite 占用" = "Measured Kite Storage";
+"Pinely 占用" = "Pinely Storage";
+"已统计的 Pinely 占用" = "Measured Pinely Storage";
 "部分存储信息不可用" = "Some storage information is unavailable";
 "其他账号的下载占用 %@。" = "Other accounts’ downloads use %@.";
 "应用数据" = "App Data";
@@ -527,7 +527,7 @@
 "同步目录不可用" = "Sync folder unavailable";
 "等待 iCloud 下载" = "Waiting for iCloud download";
 "同步数据损坏" = "Sync data is damaged";
-"同步数据需要更新版本的 Kite" = "Sync data requires a newer version of Kite";
+"同步数据需要更新版本的 Pinely" = "Sync data requires a newer version of Pinely";
 "接续需要登录同一网易云账号" = "Sign in to the same NetEase account to continue playback";
 "iCloud 账号已更改" = "iCloud account changed";
 "语言" = "Language";
@@ -553,7 +553,7 @@
 "我的音乐" = "My Music";
 "搜索" = "Search";
 "打开正在播放" = "Open Now Playing";
-"已保存到「文件」App ▸ 我的 iPhone ▸ Kite。用下方按钮直接导入签名工具（全能签 / ESign 等），或在「文件」里手动打开。" = "Saved to the Files app ▸ On My iPhone ▸ Kite. Use the button below to import it into a signing tool (ESign, etc.), or open it manually in Files.";
+"已保存到「文件」App ▸ 我的 iPhone ▸ Pinely。用下方按钮直接导入签名工具（全能签 / ESign 等），或在「文件」里手动打开。" = "Saved to the Files app ▸ On My iPhone ▸ Pinely. Use the button below to import it into a signing tool (ESign, etc.), or open it manually in Files.";
 
 "专辑简介" = "Album Intro";
 "歌单简介" = "Playlist Intro";
@@ -563,7 +563,7 @@
 /* Stage 1: about, run log, onboarding, library */
 "资料库" = "Library";
 "新手引导" = "Getting Started";
-"关于 Kite" = "About Kite";
+"关于 Pinely" = "About Pinely";
 "运行日志" = "Run Log";
 "版本" = "Version";
 "版本号" = "Version";
@@ -591,8 +591,8 @@
 "跳过" = "Skip";
 "继续" = "Continue";
 "开始使用" = "Get Started";
-"欢迎使用 Kite" = "Welcome to Kite";
-"原生 SwiftUI 网易云音乐客户端。登录后，你喜欢的音乐、歌单与每日推荐都会同步到这里。" = "A native SwiftUI NetEase Cloud Music client. Sign in to sync your liked songs, playlists and daily recommendations.";
+"欢迎使用 Pinely" = "Welcome to Pinely";
+"松下听歌。原生 SwiftUI 多平台音乐客户端，网易云音乐、QQ音乐、汽水音乐的歌单与喜欢的音乐都在这里。" = "Listen under the pine. A native SwiftUI multi-platform music client — NetEase Cloud Music, QQ Music and Soda Music playlists and liked songs, all in one place.";
 "资料库与离线下载" = "Library and Offline Downloads";
 "在「我的」里找到喜欢的音乐、最近播放、收藏与音乐云盘；下载的歌曲可离线播放，边播边缓存。" = "Find liked songs, recents, collections and your cloud disk in Library. Downloaded songs play offline, and streaming caches as you listen.";
 "逐字歌词与播放页" = "Word-by-Word Lyrics and Player";
@@ -671,7 +671,7 @@
 "兼容 lx-music 风格的自定义音源脚本（.js）：导入后在此查看其声明的音源与音质，启用后参与灰色歌曲解析。脚本声明的音质会按当前播放音质向下匹配。" = "lx-music style custom-source scripts (.js): after importing, see the sources and qualities a script declares here; once enabled it joins unavailable-song resolution, with declared qualities matched down to your playback quality.";
 "未启用" = "Not Enabled";
 "正在读取脚本声明…" = "Reading script declaration…";
-"Kite 插件" = "Kite Plugin";
+"Pinely 插件" = "Pinely Plugin";
 "自定义音源脚本" = "Custom Source Script";
 "评论" = "Comments";
 "删除" = "Delete";
@@ -802,8 +802,8 @@
 "创建并添加" = "Create & Add";
 "已添加到「%@」" = "Added to \"%@\"";
 "这首歌已经在「%@」里了" = "This song is already in \"%@\"";
-"这不是 Kite 本地歌单备份文件" = "This is not a Kite local playlist backup file";
-"备份文件版本 %lld 不受支持，请更新 Kite 后再导入" = "Backup version %lld is not supported — update Kite and try again";
+"这不是 Pinely 本地歌单备份文件" = "This is not a Pinely local playlist backup file";
+"备份文件版本 %lld 不受支持，请更新 Pinely 后再导入" = "Backup version %lld is not supported — update Pinely and try again";
 "备份文件里的歌单没有名称" = "The playlist in the backup file has no name";
 "备份文件里没有可恢复的歌曲" = "The backup file has no restorable songs";
 "%@（导入）" = "%@ (Imported)";
@@ -863,7 +863,7 @@
 "平台同步" = "Synced from platform";
 "本机统计" = "On-device stats";
 "未登录 · 去登录" = "Not signed in · Sign in";
-"平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Kite 本机统计。" = "Synced listening time is estimated as plays × track length; platforms that cannot sync show Kite's on-device stats.";
+"平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Pinely 本机统计。" = "Synced listening time is estimated as plays × track length; platforms that cannot sync show Pinely's on-device stats.";
 "时长按播放次数 × 歌曲长度估算" = "Listening time estimated as plays × track length";
 "%lld 次播放 · %lld 首歌曲" = "%lld plays · %lld songs";
 "在这个平台播放一些音乐，报告会从这里开始统计" = "Play some music on this platform and the report will start counting here";
@@ -957,7 +957,7 @@
 "4秒" = "4s";
 "5秒" = "5s";
 "平台同步 + 本机统计" = "Synced + on-device stats";
-"平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐只显示平台同步（Kite 播放已计入），QQ音乐和汽水音乐再加上 Kite 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。" = "Synced listening time is estimated as plays × track length; NetEase shows synced data only (Kite playback already counts there), while QQ Music and Soda Music also add Kite's on-device stats — the total is the sum of both, and on-device plays that already synced may be counted twice; platforms that cannot sync show on-device stats only.";
+"平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐只显示平台同步（Pinely 播放已计入），QQ音乐和汽水音乐再加上 Pinely 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。" = "Synced listening time is estimated as plays × track length; NetEase shows synced data only (Pinely playback already counts there), while QQ Music and Soda Music also add Pinely's on-device stats — the total is the sum of both, and on-device plays that already synced may be counted twice; platforms that cannot sync show on-device stats only.";
 "平台同步 %@ · %lld 次" = "Synced %@ · %lld plays";
 "本机统计 %@ · %lld 次" = "On-device %@ · %lld plays";
 "合计为两者相加；本机播放若已同步到平台可能重复计算。平台同步时长按播放次数 × 歌曲长度估算" = "Total is the sum of both; on-device plays that already synced may be counted twice. Synced time is estimated as plays × track length.";
@@ -970,7 +970,7 @@
 
 "把这台设备上的本机听歌记录导出成备份文件，换设备后在新设备导入即可合并；重复导入同一文件不会重复计算。" = "Export this device's on-device listening history as a backup file and import it on a new device to merge; importing the same file twice does not double-count.";
 
-"这不是 Kite 本机听歌统计备份文件" = "This is not a Kite on-device listening stats backup";
+"这不是 Pinely 本机听歌统计备份文件" = "This is not a Pinely on-device listening stats backup";
 
 "备份文件里没有听歌记录" = "The backup contains no listening history";
 
@@ -981,3 +981,7 @@
 "歌手加载失败" = "Failed to load artist";
 
 "%lld 张专辑" = "%lld albums";
+
+"QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接" = "QQ Music, Soda Music and pyncmd sources are always on: when a link fails, alternatives are tried in QQ Music, Soda Music, pyncmd, Kugou/Kuwo order";
+
+"pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关" = "pyncmd supplies NetEase VIP tracks: without a NetEase VIP membership it is what lets you play VIP songs, so it is locked on";

@@ -11,11 +11,14 @@
 
 ### Added
 
+- The app is now called Pinely （松下听歌）: new pine-tree icon on cream, display name and About/onboarding copy updated, and the README introduction rewritten from scratch in both English and Simplified Chinese for the multi-platform client (the old NetEase-only macOS introduction, upstream download links and screenshots are gone). Internal identifiers, bundle id, on-device data paths and backup file formats are unchanged, so sign-in state, playlists and statistics carry over.
 - QQ Music and Soda Music search now have the same category tabs as NetEase （综合/单曲/歌手/专辑/歌单）: 综合 shows track preview plus artist/album/playlist shelves, each tab pages its own kind, and tapping an artist opens their page. Verified live 2026-12-25 (QQ search_type 0/1/2/3; Soda search/all + artist/album/playlist). Aggregate and plugin search stay grouped. Soda album/artist pages read the artist/album tracks from search, filtered to that artist/album, since no unsigned detail endpoint answers.
 - The bottom mini player now collapses to the small inline bar by itself after a configurable idle time with no tap on it (Settings → Appearance → 播放条自动收起， between 显示会员标识 and 点击封面打开专辑： 2s/3s/4s/5s/关闭， default 5s), instead of only shrinking on scroll down. Tapping the collapsed bar expands it again. Note: iOS offers no API to minimise the system tab bar itself programmatically, so in portrait the tab bar stays expanded and only the player bar shrinks.
 - iPhone landscape playlist detail (NetEase/QQ Music/Soda Music, liked lists included) now shows its tracks as a Cover Flow, same wall as the playlist flow: swipe through track covers, tap a side cover to centre it, tap the centred cover to play from that track. Portrait keeps the list; local playlist detail is unchanged.
 - On-device listening statistics can now be exported as a .kitestats backup file from the listening report and imported on another device; import merges by event id, so importing the same file twice does not double-count.
 - Listening report: QQ Music and Soda Music with synced data now also add Kite's on-device statistics on top, labelled 平台同步 + 本机统计； NetEase shows synced data only, since Kite playback already increments its play count and duration (verified on device), so adding local would double-count. the platform detail page breaks the total into its synced and on-device parts and notes that on-device plays which already synced may be counted twice (the synced aggregate has no per-play timestamps to deduplicate against). Platforms without sync still show on-device statistics only.
+
+- Settings cleanup: the audio-quality picker is gone from Settings (quality is still switchable from the player menu), pyncmd is now locked on like QQ Music/Soda Music with a short note explaining it supplies NetEase VIP tracks so non-VIP accounts can still play them, and the Japanese/Korean/Traditional Chinese translations are completed (80 missing strings each, now matching English). The old Settings account section (current account / sign out) was already removed in Beta15 and stays gone.
 
 ### Fixed
 
@@ -32,11 +35,14 @@
 
 ### 新增
 
+- 软件改名 Pinely（松下听歌）：新图标为米白底黑色松树，显示名与关于/新手引导文案更新，README 简介中英双版推倒重写、按多平台客户端重新介绍（旧的网易云单平台 Mac 简介、上游下载链接和截图全部删除）。内部标识、Bundle ID、本机数据路径与备份文件格式不变，登录态、歌单和统计不受影响。
 - QQ音乐和汽水音乐搜索现在和网易云一样有综合/单曲/歌手/专辑/歌单分类：综合是单曲预览加歌手/专辑/歌单货架，各分类页单独翻页，点歌手进歌手页。2026-12-25 实测接口（QQ search_type 0/1/2/3；汽水 search/all 与 artist/album/playlist）。聚合和插件搜索保持分组。汽水专辑/歌手页因无免签名详情接口，用搜索里该歌手/专辑的歌曲过滤显示。
 - 底部播放条不点它、闲置一段时间后自动收起成小条，不再只靠下滑才变小；时间在设置→外观→播放条自动收起（显示会员标识和点击封面打开专辑中间）可选 2秒/3秒/4秒/5秒/关闭，默认 5秒。点收起的小条可展开。注：iOS 没给程序触发系统底栏收起的接口，所以竖屏底栏本身不收，只收播放条。
 - iPhone 横屏点开歌单（网易云/QQ音乐/汽水音乐，含我喜欢）时，里面的歌曲也显示成 Cover Flow，同歌单墙样式：滑动翻歌曲封面，点旁边封面居中，点中间封面从那首开始播放。竖屏保持列表；本地歌单详情不变。
 - 本机听歌统计可在听歌报告页导出成 .kitestats 备份文件，换设备后导入合并；按记录 id 去重，重复导入同一文件不会重复计算。
 - 听歌报告：QQ音乐和汽水音乐有平台同步时再加上 Kite 本机统计，标签为「平台同步 + 本机统计」；网易云音乐只显示平台同步，因为 Kite 播放已实测会同步增加其播放次数和时长，再加本机统计会重复计算。点进平台详情能看到平台同步与本机统计各自的时长和次数，并注明本机播放若已同步到平台可能重复计算（平台同步是聚合数、没有逐次时间，无法去重）。同步不到的平台仍只显示本机统计。
+
+- 设置清理：设置里的音质选择删除（播放页菜单里仍可切换音质）；pyncmd 同 QQ音乐/汽水音乐锁定开启、不能关，并加了简单解释（它是补网易云会员歌曲的，没开通会员靠它才能听会员歌）；日文/韩文/繁体中文翻译补全（各缺 80 条，现与英文对齐）。设置里旧的账号栏（当前账号/退出登录）Beta15 已删除，保持没有。
 
 ### 修复
 

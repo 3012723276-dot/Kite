@@ -21,12 +21,12 @@ struct AboutView: View {
         Form {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "paperplane.fill")
+                    Image(systemName: "tree.fill")
                         .font(.system(size: 40))
                         .foregroundStyle(Theme.updateBlue)
-                    Text("Kite")
+                    Text("Pinely")
                         .font(.title2.weight(.semibold))
-                    Text("网易云音乐第三方客户端 · 数据来自网易云音乐")
+                    Text("松下听歌 · 网易云音乐 / QQ音乐 / 汽水音乐第三方客户端")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -53,7 +53,7 @@ struct AboutView: View {
                     }
                 }
                 LabeledContent("开源许可证", value: "LGPL-3.0-only")
-                Text("本项目以 LGPL-3.0-only 协议开源，随附 GPL-3.0 文本；音乐数据与版权归网易云音乐及各音源平台所有")
+                Text("Pinely 以 LGPL-3.0-only 协议开源，随附 GPL-3.0 文本；音乐数据与版权归网易云音乐、QQ音乐、汽水音乐及各音源平台所有")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

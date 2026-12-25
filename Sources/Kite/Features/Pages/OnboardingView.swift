@@ -19,9 +19,9 @@ struct OnboardingView: View {
     private let pages: [Page] = [
         Page(
             id: 0,
-            icon: "paperplane.fill",
-            title: "欢迎使用 Kite",
-            message: "原生 SwiftUI 网易云音乐客户端。登录后，你喜欢的音乐、歌单与每日推荐都会同步到这里。"
+            icon: "tree.fill",
+            title: "欢迎使用 Pinely",
+            message: "松下听歌。原生 SwiftUI 多平台音乐客户端，网易云音乐、QQ音乐、汽水音乐的歌单与喜欢的音乐都在这里。"
         ),
         Page(
             id: 1,

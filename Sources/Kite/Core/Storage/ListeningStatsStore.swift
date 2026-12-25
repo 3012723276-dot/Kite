@@ -407,9 +407,9 @@ struct ListeningStatsBackup: Codable {
         var errorDescription: String? {
             switch self {
             case .notABackup:
-                return String(localized: "这不是 Kite 本机听歌统计备份文件")
+                return String(localized: "这不是 Pinely 本机听歌统计备份文件")
             case .unsupportedVersion(let version):
-                return String(localized: "备份文件版本 \(version) 不受支持，请更新 Kite 后再导入")
+                return String(localized: "备份文件版本 \(version) 不受支持，请更新 Pinely 后再导入")
             case .empty:
                 return String(localized: "备份文件里没有听歌记录")
             }

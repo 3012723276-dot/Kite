@@ -5,7 +5,6 @@ import Combine
 
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsManager
-    @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -48,35 +47,6 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Section("播放") {
-                #if os(iOS)
-                // Beta8: tiers and names follow the effective 播放源
-                // (manual pin, else head of 播放源顺序）.
-                Picker("音质", selection: Binding(
-                    get: {
-                        settings.effectivePlaybackSource.selectedTier(
-                            for: settings.audioQuality)
-                    },
-                    set: { settings.audioQuality = $0 }
-                )) {
-                    ForEach(settings.effectivePlaybackSource.qualityTiers) { quality in
-                        Text(settings.effectivePlaybackSource
-                            .qualityName(quality)).tag(quality)
-                            .foregroundStyle(quality == settings.effectivePlaybackSource.selectedTier(for: settings.audioQuality) ? .primary : .secondary)
-                    }
-                }
-                .tint(.secondary)
-                #else
-                Picker("音质", selection: $settings.audioQuality) {
-                    ForEach(PlaybackSourceID.netease.qualityTiers) { quality in
-                        Text(quality.displayName).tag(quality)
-                            .foregroundStyle(quality == settings.audioQuality ? .primary : .secondary)
-                    }
-                }
-                .tint(.secondary)
-                #endif
-                Text("无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("灰色歌曲解锁", isOn: $settings.enableUnblock)
                     .tint(.green)
                 Text("无版权或下架歌曲将从已启用音源中匹配播放")
@@ -100,22 +70,11 @@ struct SettingsView: View {
                     // Order matches fallback priority: QQ音乐,
                     // 汽水音乐, pyncmd, 酷狗/酷我音乐.
                     // Fixed on: cannot be switched off, no lock icon.
-                    ForEach([AudioSourceID.qqmusic, .qishui], id: \.self) { source in
+                    ForEach([AudioSourceID.qqmusic, .qishui, .pyncmd], id: \.self) { source in
                         Toggle(source.displayName, isOn: .constant(true))
                             .tint(.green)
                             .disabled(true)
                     }
-                    Toggle(AudioSourceID.pyncmd.displayName, isOn: Binding(
-                        get: { settings.enabledAudioSourceIDs.contains(.pyncmd) },
-                        set: { isEnabled in
-                            if isEnabled {
-                                settings.enabledAudioSourceIDs.insert(.pyncmd)
-                            } else {
-                                settings.enabledAudioSourceIDs.remove(.pyncmd)
-                            }
-                        }
-                    ))
-                    .tint(.green)
                     // Kugou and Kuwo share one switch: both search
                     // providers are enabled or disabled together.
                     Toggle("酷狗/酷我音乐", isOn: Binding(
@@ -134,7 +93,10 @@ struct SettingsView: View {
                         }
                     ))
                     .tint(.green)
-                    Text("QQ音乐与汽水音乐音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接")
+                    Text("QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")
@@ -326,12 +288,12 @@ struct SettingsView: View {
             #endif
 
             Section("关于") {
-                LabeledContent("Kite", value: appVersion)
+                LabeledContent("Pinely", value: appVersion)
                 #if os(iOS)
                 NavigationLink {
                     AboutView()
                 } label: {
-                    Label("关于 Kite", systemImage: "info.circle")
+                    Label("关于 Pinely", systemImage: "info.circle")
                 }
                 NavigationLink {
                     RunLogView()

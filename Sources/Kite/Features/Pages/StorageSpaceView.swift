@@ -37,7 +37,7 @@ struct StorageSpaceView: View {
             }
 
             Section {
-                LabeledContent(model.snapshot?.partial == true ? AppLanguageBundle.localizedString("已统计的 Kite 占用") : AppLanguageBundle.localizedString("Kite 占用")) {
+                LabeledContent(model.snapshot?.partial == true ? AppLanguageBundle.localizedString("已统计的 Pinely 占用") : AppLanguageBundle.localizedString("Pinely 占用")) {
                     Text(model.snapshot.map { format($0.appBytes) } ?? "—")
                         .font(.body.weight(.semibold)).monospacedDigit()
                 }

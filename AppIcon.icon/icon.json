@@ -4,13 +4,13 @@
     {
       "layers" : [
         {
-          "image-name" : "ChatGPT Image Aug 16, 2026, 03_05_19 AM.png",
-          "name" : "ChatGPT Image Aug 16, 2026, 03_05_19 AM",
+          "image-name" : "Pinely.png",
+          "name" : "Pinely",
           "position" : {
-            "scale" : 1.4,
+            "scale" : 1,
             "translation-in-points" : [
               0,
-              34.15625
+              0
             ]
           }
         }
