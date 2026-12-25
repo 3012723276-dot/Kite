@@ -1022,8 +1022,8 @@
 
 "平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐和 QQ音乐只显示平台同步（Pinely 播放已计入），汽水音乐再加上 Pinely 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。" = "Synced duration is estimated as plays × track length; NetEase and QQ Music show platform sync only (Pinely playback already counts), Soda Music adds Pinely local statistics on top so synced local plays may double-count; platforms that cannot sync show local statistics only.";
 
-"汽水扫码负责播放：请自备两台设备，用另一台设备的抖音 App 扫码（车机授权票据）。没扫这一步，汽水音乐的歌放不了；歌单同步请再用「网页登录」补一次。" = "Soda scan is for playback: use two devices and scan with the Douyin app on the other device (car authorization ticket). Without this step Soda Music songs will not play; use Web Sign-In afterwards to sync playlists.";
+"汽水扫码：请自备两台设备，用另一台设备的抖音 App 扫码（车机授权票据，汽水音乐播放靠它）；歌单同步请再用「网页登录」补一次。" = "Soda scan: use two devices and scan with the Douyin app on the other device (car authorization ticket; Soda Music playback relies on it). Use Web Sign-In afterwards to sync playlists.";
 
-"已检测到汽水登录态，点右上角「保存登录态」。网页登录只负责加载和同步歌单，不加入播放源、放不了歌；要放歌请先用「汽水扫码」。" = "Soda login detected — tap Save Login State at top right. Web sign-in only loads and syncs playlists; it is not a playback source and cannot play songs. Use Soda Scan first to play.";
+"已检测到汽水登录态，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。" = "Soda login detected — tap Save Login State at top right. After saving, playlists sync and the web login also takes part in playback stream resolution.";
 
-"网页端登录：在网页里完成登录后，点右上角「保存登录态」。网页登录只负责加载和同步歌单，不加入播放源、放不了歌；要放歌请先用「汽水扫码」。" = "Web sign-in: finish signing in on the web page, then tap Save Login State at top right. Web sign-in only loads and syncs playlists; it is not a playback source and cannot play songs. Use Soda Scan first to play.";
+"网页端登录：在网页里完成登录后，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。" = "Web sign-in: finish signing in on the web page, then tap Save Login State at top right. After saving, playlists sync and the web login also takes part in playback stream resolution.";

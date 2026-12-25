@@ -303,25 +303,36 @@ enum SodaMusicClient {
             }
             components.queryItems = items
             guard let url = components.url else { continue }
-            // Beta21: 网页登录只负责加载歌单，不加入播放源
-            // （真机确认：单独汽水扫码能放，叠加保存网页
-            // 登录态后放不了）。h5/pc 取链一律匿名，不带
-            // 网页 session、不走 SodaWebBridge。
             let data: Data
             do {
-                data = try await fetchAnonymous(url)
+                data = try await fetchWithWebFallback(url)
             } catch {
                 reasons.append("\(path): \(error.localizedDescription)")
                 continue
             }
             if let direct = parsePlayableURL(data) { return direct }
-            let playerInfo = parsePlayerInfoURL(data)
+            var playerInfo = parsePlayerInfoURL(data)
+            if playerInfo == nil {
+                // Beta19: a stale web-login cookie can poison
+                // an otherwise anonymous-playable track (200 +
+                // status_code error body). Retry once with no
+                // cookie at all before giving up on this path.
+                if let anon = try? await fetchAnonymous(url) {
+                    if let direct = parsePlayableURL(anon) {
+                        return direct
+                    }
+                    playerInfo = parsePlayerInfoURL(anon)
+                    if playerInfo != nil {
+                        reasons.append("\(path): 带登录 cookie 失败，匿名重试拿到播放信息")
+                    }
+                }
+            }
             guard let playerInfo else {
                 reasons.append("\(path): 无播放信息（\(data.count) 字节，status_code \(statusCode(data).map(String.init) ?? "无")）")
                 continue
             }
             do {
-                let infoData = try await fetchAnonymous(playerInfo)
+                let infoData = try await fetchWithWebFallback(playerInfo)
                 if let url = parsePlayableURL(infoData) { return url }
                 reasons.append("\(path): 播放信息无音频地址")
             } catch {
@@ -329,10 +340,9 @@ enum SodaMusicClient {
                     "\(path) player-info: \(error.localizedDescription)")
             }
         }
-        let hasCar = !PlatformAccountStore
-            .storedQishuiCarFields.isEmpty
+        let loggedIn = PlatformAccountStore.storedQishuiCookie != nil
         await logFailure(
-            "汽水播放解析失败（有车机票据=\(hasCar)）："
+            "汽水播放解析失败（已登录=\(loggedIn)）："
                 + reasons.joined(separator: "；"))
         throw ClientError.noPlayableURL
     }
@@ -877,32 +887,20 @@ enum SodaMusicClient {
         return Data(pem.utf8).base64EncodedString()
     }
 
-    /// Cookie-free session for every playback request.
-    /// `URLSession.shared` auto-attaches cookies earlier web
-    /// requests stored, which is exactly how the web login
-    /// leaked into the car channel; an ephemeral session
-    /// with no cookie storage cannot.
-    private static let playbackSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        return URLSession(configuration: config)
-    }()
-
     /// Car-channel transport: no cookie, no Referer, car UA.
-    /// The web session cookie must never ride along here.
+    /// The web session cookie must never ride along here —
+    /// a stale web cookie is exactly what made anonymous-
+    /// playable tracks fail for web-login accounts.
     static func fetchCar(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
         var request = request
         request.timeoutInterval = 15
-        request.httpShouldHandleCookies = false
         request.setValue("LunaOpenSDK/1.0.10",
                          forHTTPHeaderField: "User-Agent")
         request.setValue(nil, forHTTPHeaderField: "Cookie")
         request.setValue(nil, forHTTPHeaderField: "Referer")
-        let (data, response) = try await playbackSession.data(
+        let (data, response) = try await URLSession.shared.data(
             for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ClientError.badResponse
@@ -938,7 +936,6 @@ enum SodaMusicClient {
             guard let url = components.url else { continue }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
-            request.httpShouldHandleCookies = false
             request.setValue("application/json",
                              forHTTPHeaderField: "Content-Type")
             request.setValue(accessCode, forHTTPHeaderField: "access-token")
@@ -1008,9 +1005,8 @@ enum SodaMusicClient {
                                mediaType: String = "track",
                                title: String = "",
                                artist: String = "") async -> URL? {
-        // Separation: playback reads the car ticket only;
-        // the web session (playlist sync) never enters here.
-        let fields = PlatformAccountStore.storedQishuiCarFields
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
         var credential = CarCredential(fields: fields)
         var userID = credential?.userID ?? fields["luna_user_id"]
         if let current = credential {
@@ -1527,19 +1523,23 @@ enum SodaMusicClient {
             isFirstRequest: counts.total == 1,
             queuedTrackIDs: lastRoamingBatchIDs)
         var reasons: [String] = []
-        // Beta21 漫游真机一首播不了：PC feed 带网页 session
-        // 请求回异常（接口返回异常），且 PC id 进车机 mget
-        // 常无 player_info。车机 feed 优先（client_token +
-        // luna_user_id，曲目是车机原生 id、能直接取链）；
-        // 网页登录只管歌单，绝不进漫游/播放源。PC feed
-        // 匿名兜底。
-        if !PlatformAccountStore.storedQishuiCarFields.isEmpty,
+        // Beta21 漫游真机一首播不了：PC feed 请求回异常，
+        // 且 PC id 进车机 mget 常无 player_info。有车机票据
+        // 时车机 feed 优先（client_token + luna_user_id，
+        // 曲目是车机原生 id、能直接取链）；PC feed 带网页
+        // 登录态兜底（网页登录照常参与播放，不做分离）。
+        let hasCarTicket = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
+            .keys.contains { $0.hasPrefix("luna_") }
+        if hasCarTicket,
            let tracks = await carRoamingTracks(body: body),
            !tracks.isEmpty {
             rememberRoamingBatch(tracks)
             return tracks
         }
-        reasons.append("车机 feed/song-tab 无歌曲")
+        if hasCarTicket {
+            reasons.append("车机 feed/song-tab 无歌曲")
+        }
         var components = URLComponents(
             string: "https://api.qishui.com/luna/pc/feed/song-tab")!
         components.queryItems = baseQueryItems()
@@ -1548,12 +1548,10 @@ enum SodaMusicClient {
             request.httpMethod = "POST"
             request.setValue("application/json",
                              forHTTPHeaderField: "Content-Type")
-            request.setValue("https://www.qishui.com/",
-                             forHTTPHeaderField: "Referer")
             request.httpBody = try? JSONSerialization.data(
                 withJSONObject: body)
             do {
-                let data = try await fetchAnonymous(request)
+                let data = try await fetchWithWebFallback(request)
                 if let tracks = parseRoaming(data), !tracks.isEmpty {
                     rememberRoamingBatch(tracks)
                     return tracks
@@ -1567,11 +1565,14 @@ enum SodaMusicClient {
             }
         }
         // No car ticket: anonymous car feed as last resort.
-        if PlatformAccountStore.storedQishuiCarFields.isEmpty,
+        if !hasCarTicket,
            let tracks = await carRoamingTracks(body: body),
            !tracks.isEmpty {
             rememberRoamingBatch(tracks)
             return tracks
+        }
+        if !hasCarTicket {
+            reasons.append("车机 feed/song-tab 无歌曲")
         }
         await logFailure(
             "汽水漫游不可用 mode=\(mode.rawValue)："
@@ -1662,7 +1663,8 @@ enum SodaMusicClient {
               let token = tokenRoot["client_token"] as? String
         else { return nil }
         var payload = body
-        let fields = PlatformAccountStore.storedQishuiCarFields
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
         // common_params.user_id is the account id from
         // /me/info/ (luna_user_id), NOT luna_open_id — the
         // open id made the feed answer like a stranger.
@@ -2433,28 +2435,16 @@ enum SodaMusicClient {
     /// Cookie-free GET for the h5 playback paths: same web
     /// shape, but the stored session never rides along.
     private static func fetchAnonymous(_ url: URL) async throws -> Data {
-        try await fetchAnonymous(URLRequest(url: url))
-    }
-
-    private static func fetchAnonymous(
-        _ request: URLRequest
-    ) async throws -> Data {
-        var request = request
+        var request = URLRequest(url: url)
         request.timeoutInterval = 10
-        request.httpShouldHandleCookies = false
-        request.setValue(nil, forHTTPHeaderField: "Cookie")
-        if request.value(forHTTPHeaderField: "Referer") == nil {
-            request.setValue("https://qishui.douyin.com/",
-                             forHTTPHeaderField: "Referer")
-        }
-        if request.value(forHTTPHeaderField: "User-Agent") == nil {
-            request.setValue(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    + "Chrome/120.0 Safari/537.36",
-                forHTTPHeaderField: "User-Agent")
-        }
-        let (data, response) = try await playbackSession.data(
+        request.setValue("https://qishui.douyin.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(
             for: request)
         if let http = response as? HTTPURLResponse,
            !(200..<300).contains(http.statusCode) {
@@ -2485,14 +2475,11 @@ enum SodaMusicClient {
     /// Rotates the stored session against the Luna web client
     /// and merges any refreshed cookies back into the Keychain.
     static func refreshSession() async {
-        // Web session only: the car ticket is not a cookie
-        // and must never be sent to the web client.
-        guard let cookie = PlatformAccountStore.storedQishuiWebCookie
+        guard let cookie = PlatformAccountStore.storedQishuiCookie
         else { return }
         var request = URLRequest(
             url: URL(string: "https://www.qishui.com/")!)
         request.timeoutInterval = 10
-        request.httpShouldHandleCookies = false
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(
@@ -2508,9 +2495,7 @@ enum SodaMusicClient {
         let fields = QQQRLoginClient.setCookieFields(
             from: http.allHeaderFields, url: url)
         var refreshed: [String: String] = [:]
-        for field in fields
-        where !field.value.isEmpty
-            && !field.name.hasPrefix("luna_") {
+        for field in fields where !field.value.isEmpty {
             refreshed[field.name] = field.value
         }
         if !refreshed.isEmpty {
@@ -2563,7 +2548,6 @@ enum SodaMusicClient {
 
     private static func fetch(_ request: URLRequest) async throws -> Data {
         var request = request
-        request.httpShouldHandleCookies = false
         request.timeoutInterval = 10 // Beta9: fail faster on a hung platform request
         request.setValue("https://qishui.douyin.com/",
                          forHTTPHeaderField: "Referer")
@@ -2574,12 +2558,18 @@ enum SodaMusicClient {
                     + "Chrome/120.0 Safari/537.36",
                 forHTTPHeaderField: "User-Agent")
         }
-        // Account/playlist transport: web session only.
-        // luna_* car fields are the playback ticket, not
-        // cookies — never send them as a Cookie header.
-        // Playback paths do not use this transport at all.
-        if let cookie = PlatformAccountStore.storedQishuiWebCookie {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        if let cookie = PlatformAccountStore.storedQishuiCookie {
+            // luna_* fields are the car ticket credential, not
+            // cookies — never send them as a Cookie header.
+            let session = PlatformAccountStore.cookieFields(cookie)
+                .filter { !$0.key.hasPrefix("luna_") }
+            if !session.isEmpty {
+                request.setValue(
+                    session.keys.sorted()
+                        .map { "\($0)=\(session[$0] ?? "")" }
+                        .joined(separator: "; "),
+                    forHTTPHeaderField: "Cookie")
+            }
         }
         do {
             let (data, response) = try await URLSession.shared.data(

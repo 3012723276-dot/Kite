@@ -11,10 +11,9 @@
 
 ### Fixed
 
-- Soda Music car playback aligned with the car protocol: media/mget is a public read (client_token + string user_id, no ticket signing, no cookie), user_id is re-read exactly from /me/info/ data.my_info.id before playing with ticket renewal on failure, the car device id is a valid 19-digit number, and playlist ids with no player_info retry via car-catalogue search. Beta20 on-device log: ticket + user_id present yet mget returned no player_info and the ticket-signed attempt answered 28001003.
-- Soda Music roaming: car feed first (client_token + luna_user_id, car-native track ids that resolve directly), PC feed anonymous as fallback; web session never joins roaming/playback. The car feed previously sent luna_open_id as user_id.
-- Soda sign-in tips spell out the split: Soda QR is for playback, web sign-in only loads/syncs playlists and is not a playback source.
-- Soda Music web sign-in now only loads playlists and never joins the playback source (web session must never pollute the car playback channel). The car ticket and web session are kept apart: playback reads the car ticket only over a cookie-free session, h5/pc stream resolution is anonymous, and saving one login half never touches the other.
+- Soda Music car playback aligned item-by-item with qishui-music-api: media/mget is a public client_token read with common_params.user_id (no ticket signing), user_id is re-read from data.my_info.id exactly and the credential is renewed (access/code/refresh + new ticket) when it has expired, the car device id is a valid 19-digit number, and if a playlist id issues no player_info the car catalogue is searched by title+artist for the car-native id.
+- Soda Music roaming: car feed first when a car ticket is stored (client_token + luna_user_id, car-native track ids that resolve directly; the feed previously sent luna_open_id as user_id), PC feed with the web login as fallback, anonymous car feed last. Web login is not separated from playback.
+- Soda sign-in tips spell out each mode: Soda QR is the car ticket playback relies on, web sign-in syncs playlists and its login state also takes part in playback stream resolution.
 - QQ Music listening report no longer adds local statistics on top of platform sync (Pinely plays already report back); only Soda Music still adds local.
 
 ### Improved
@@ -26,10 +25,9 @@
 
 ### 修复
 
-- 汽水音乐车机播放按车机协议对齐：media/mget 是公开读（client_token + 字符串 user_id，不做票据签名、不带 cookie），播放前从 /me/info/ 精确读 data.my_info.id 刷新 user_id、失败走票据续期，车机 device_id 改合法 19 位，歌单 id 无 player_info 时改车机曲库搜索 id 重试。Beta20 真机日志：有票据有 user_id 却无 player_info，票据签名那路回 28001003。
-- 汽水音乐漫游：车机 feed 优先（client_token + luna_user_id，车机原生曲目 id 可直接取链），PC feed 匿名兜底；网页 session 不进漫游/播放源。车机 feed 此前拿 luna_open_id 当 user_id。
-- 汽水音乐登录提示写明分工：汽水扫码负责播放，网页登录只加载/同步歌单、不加入播放源。
-- 汽水音乐网页登录只负责加载歌单，不加入播放源（网页 session 绝不能污染车机播放通道）。车机票据与网页 session 严格分开：播放只读车机票据且走无 cookie 会话，h5/pc 取链一律匿名，保存任一登录半边都不动另一半。
+- 汽水音乐车机播放对照 qishui-music-api 逐项对齐：media/mget 是 client_token 公开读 + common_params.user_id（不带票据签名），user_id 精确取 data.my_info.id 并在播放前刷新，票据过期走 access/code/refresh 续期，车机 device_id 改合法 19 位，歌单 id 拿不到播放信息时按歌名+歌手搜车机曲库换车机 id 重试。
+- 汽水音乐漫游：有车机票据时车机 feed 优先（client_token + luna_user_id，车机原生曲目 id 可直接取链；此前拿 luna_open_id 当 user_id），PC feed 带网页登录态兜底，无票据时匿名车机 feed 垫底。网页登录不与播放分离。
+- 汽水音乐登录提示写明两种方式：汽水扫码是播放靠的车机票据，网页登录同步歌单且登录态也会参与播放取链。
 - QQ音乐听歌报告平台同步时不再加本机统计（Pinely 播放已上报回 QQ音乐）；只有汽水音乐还加本机。
 
 ### 改进

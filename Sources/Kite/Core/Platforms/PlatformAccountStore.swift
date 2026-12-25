@@ -341,63 +341,6 @@ final class PlatformAccountStore: ObservableObject {
         activeAccount(qishuiAccounts(), platform: "qishui")?.cookie
     }
 
-    /// Beta21 (真机确认): 汽水扫码单独登录能放歌，叠加网页
-    /// 登录「保存登录态」后就放不了。两份登录态从此分工：
-    /// `luna_*` 车机票据只管播放，网页 session 只管加载
-    /// 歌单/账号资料，绝不进播放源。字段按前缀拆分是唯一
-    /// 的分界，播放链只准读 car 字段，歌单链只准读 web。
-    nonisolated static func qishuiCarFields(
-        _ cookie: String
-    ) -> [String: String] {
-        cookieFields(cookie).filter { $0.key.hasPrefix("luna_") }
-    }
-
-    nonisolated static func qishuiWebFields(
-        _ cookie: String
-    ) -> [String: String] {
-        cookieFields(cookie).filter { !$0.key.hasPrefix("luna_") }
-    }
-
-    nonisolated static var storedQishuiCarFields: [String: String] {
-        qishuiCarFields(storedQishuiCookie ?? "")
-    }
-
-    /// Web session as a Cookie header (playlist/account only);
-    /// nil when only the car credential is stored.
-    nonisolated static var storedQishuiWebCookie: String? {
-        let fields = qishuiWebFields(storedQishuiCookie ?? "")
-        guard !fields.isEmpty else { return nil }
-        return fields.keys.sorted()
-            .map { "\($0)=\(fields[$0] ?? "")" }
-            .joined(separator: "; ")
-    }
-
-    /// Merges a fresh login header over the stored one keeping
-    /// the two halves apart: a web save replaces every web
-    /// field and keeps the car ticket untouched; a car save
-    /// replaces every `luna_*` field and keeps the web session
-    /// (playlist sync) untouched. Same-kind fields from the
-    /// old login never survive, so a stale uid_tt/sessionid
-    /// cannot mix into the new login.
-    nonisolated static func mergedQishuiLogin(
-        existing: String, newHeader: String
-    ) -> String {
-        let newFields = cookieFields(newHeader)
-        let newIsCar = newFields.keys.contains {
-            $0.hasPrefix("luna_")
-        } && newFields["sessionid"] == nil
-            && newFields["sessionid_ss"] == nil
-        var fields = newIsCar
-            ? qishuiWebFields(existing)
-            : qishuiCarFields(existing)
-        for (key, value) in newFields where !value.isEmpty {
-            fields[key] = value
-        }
-        return fields.keys.sorted()
-            .map { "\($0)=\(fields[$0] ?? "")" }
-            .joined(separator: "; ")
-    }
-
     /// Saves the session cookie captured from the 汽水 web sign-in.
     /// For now this only preserves the login state; scene playlists
     /// still come from the existing NetEase/QQ shelves.

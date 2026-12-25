@@ -41,7 +41,7 @@ enum SodaWebBridge {
         // Re-inject on every call: the cached web view outlives
         // re-sign-ins, and stale cookies made playlist sync keep
         // failing with the old session (Beta14).
-        if let cookie = PlatformAccountStore.storedQishuiWebCookie {
+        if let cookie = PlatformAccountStore.storedQishuiCookie {
             await injectCookies(cookie,
                                 into: view.configuration.websiteDataStore)
         }
@@ -92,7 +92,7 @@ enum SodaWebBridge {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0 Safari/537.36"
-        if let cookie = PlatformAccountStore.storedQishuiWebCookie {
+        if let cookie = PlatformAccountStore.storedQishuiCookie {
             await injectCookies(cookie, into: configuration.websiteDataStore)
         }
         // Same-origin blank page on the API host: fetch then needs
@@ -114,7 +114,7 @@ enum SodaWebBridge {
             guard parts.count == 2 else { continue }
             let name = parts[0].trimmingCharacters(in: .whitespaces)
             let value = parts[1].trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, !name.hasPrefix("luna_") else { continue }
+            guard !name.isEmpty else { continue }
             for domain in [".qishui.com", ".douyin.com"] {
                 if let cookie = HTTPCookie(properties: [
                     .name: name, .value: value, .domain: domain,
