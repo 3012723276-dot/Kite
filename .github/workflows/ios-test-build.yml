@@ -1,6 +1,6 @@
 name: iOS Test IPA Build
 
-# TEMPORARY test-only workflow on test/0.1.7-beta16
+# TEMPORARY test-only workflow on test/0.1.7-beta17
 # It builds an unsigned IPA and uploads it as a workflow artifact.
 # It deliberately does NOT create a GitHub release, tag, or touch main.
 # Push trigger is included only because GitHub's web UI cannot run a
@@ -12,9 +12,9 @@ on:
       version:
         description: "Test version, e.g. 0.1.6 (without the leading v)"
         required: true
-        default: "0.1.7-Beta16"
+        default: "0.1.7-Beta17"
   push:
-    branches: [test/0.1.7-beta16]
+    branches: [test/0.1.7-beta17]
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Derive version
         run: |
           VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then VERSION="0.1.7-Beta16"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.1.7-Beta17"; fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
       - name: Build unsigned iOS app
@@ -36,7 +36,6 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/ios-dd" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             build
       - name: Copy localization tables into app
