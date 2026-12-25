@@ -10,12 +10,17 @@ struct RecentsView: View {
         let track: Track
         let plays: Int?
         let platformID: String
+        var playedAt: Date? = nil
         var id: Int { track.id }
     }
 
     @EnvironmentObject private var settings: SettingsManager
     @State private var records: [RecentRow] = []
-    @State private var week = false
+    private enum Mode: String, CaseIterable, Identifiable {
+        case latest, week, all
+        var id: String { rawValue }
+    }
+    @State private var mode: Mode = .latest
     @State private var isLoading = true
 
     @EnvironmentObject private var account: AccountStore
@@ -25,13 +30,14 @@ struct RecentsView: View {
         TrackListScrollView(trackIDs: records.map { $0.track.id }, style: .compact, spacing: 16) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Picker("", selection: $week) {
-                        Text("所有时间").tag(false)
-                        Text("最近一周").tag(true)
+                    Picker("", selection: $mode) {
+                        Text("最新播放").tag(Mode.latest)
+                        Text("最近一周").tag(Mode.week)
+                        Text("所有时间").tag(Mode.all)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 200)
+                    .frame(width: 260)
 
                     Spacer()
 
@@ -68,7 +74,7 @@ struct RecentsView: View {
             PlayerClearanceSpacer()
         }
         .navigationTitle(AppLanguageBundle.localizedString("最近播放"))
-        .task(id: week) {
+        .task(id: mode) {
             await load()
         }
     }
@@ -108,11 +114,63 @@ struct RecentsView: View {
 
     /// Three platforms concurrently; a platform that is signed
     /// out or cannot answer contributes no rows instead of
-    /// failing the page. Counted rows sort by plays descending,
-    /// uncounted Soda rows keep their returned order after them.
+    /// failing the page. 最新播放 aggregates 网易云/QQ音乐/
+    /// 汽水音乐 by actual play time: QQ rows carry lastTime,
+    /// Soda rows carry played-at / latest-first order, and
+    /// NetEase (no timestamped recent API) comes from this
+    /// device's listening events, which also cover Pinely plays
+    /// not yet synced back. 最近一周/所有时间 keep the counted
+    /// ranking. Counts are never invented.
     private func load() async {
         isLoading = records.isEmpty
-        let week = self.week
+        let mode = self.mode
+        if mode == .latest {
+            async let qq: [RecentRow] = {
+                let rows = (try? await QQMusicClient.latestPlays()) ?? []
+                return rows.map {
+                    RecentRow(track: Track(platformRef: $0.ref),
+                              plays: $0.plays,
+                              platformID: $0.ref.platformID,
+                              playedAt: $0.playedAt)
+                }
+            }()
+            async let soda: [RecentRow] = {
+                let rows = (try? await SodaMusicClient.latestPlays()) ?? []
+                return rows.map {
+                    RecentRow(track: Track(platformRef: $0.ref),
+                              plays: $0.plays,
+                              platformID: $0.ref.platformID,
+                              playedAt: $0.playedAt)
+                }
+            }()
+            let local: [RecentRow] = await MainActor.run {
+                ListeningStatsStore.shared.events
+                    .sorted { $0.date > $1.date }
+                    .compactMap { event in
+                        guard ["netease", "qqmusic", "qishui"]
+                            .contains(event.platformKey),
+                              let track = event.restoredTrack
+                        else { return nil }
+                        return RecentRow(track: track, plays: nil,
+                                         platformID: event.platformKey,
+                                         playedAt: event.date)
+                    }
+            }
+            let merged = await qq + soda + local
+            var seen = Set<Int>()
+            records = merged.enumerated().sorted { a, b in
+                switch (a.element.playedAt, b.element.playedAt) {
+                case let (x?, y?):
+                    return x == y ? a.offset < b.offset : x > y
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return a.offset < b.offset
+                }
+            }.map(\.element).filter { seen.insert($0.track.id).inserted }
+            isLoading = false
+            return
+        }
+        let week = mode == .week
         let uid = account.profile?.userId
         async let netease: [RecentRow] = {
             guard let uid,

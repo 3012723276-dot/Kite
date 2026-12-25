@@ -1741,6 +1741,36 @@ enum SodaMusicClient {
             .map { ($0.ref, $0.plays) }
     }
 
+    /// Latest plays first, keeping played-at when present.
+    static func latestPlays() async throws
+        -> [(ref: PlatformTrackRef, plays: Int?, playedAt: Date?)] {
+        guard PlatformAccountStore.storedQishuiCookie != nil else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/me/recently-played")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "cursor", value: "0"),
+            .init(name: "count", value: "100"),
+        ]
+        guard let url = components.url else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        let data = try await fetchPreferringWeb(url)
+        let rows = parseRecentPlays(data)
+        guard !rows.isEmpty else {
+            throw ClientError.playlistSyncUnavailable
+        }
+        return rows.enumerated().sorted { a, b in
+            switch (a.element.playedAt, b.element.playedAt) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
     /// Recent-play rows in payload order, deduped; count and
     /// played-at only when explicitly present.
     static func parseRecentPlays(

@@ -223,6 +223,12 @@ struct SupportAuthorView: View {
                 Spacer()
             }
             .listRowBackground(Color.clear)
+            Button {
+                saveToPhotos(imageName: imageName)
+            } label: {
+                Label("保存到相册", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
         } footer: {
             Text(caption)
         }

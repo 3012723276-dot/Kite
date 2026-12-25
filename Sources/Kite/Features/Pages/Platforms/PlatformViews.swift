@@ -186,7 +186,7 @@ struct AggregateSearchView: View {
                         Label("去插件页安装", systemImage: "puzzlepiece.extension")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.updateBlue)
+                    .tint(.blue)
                 }
             }
             Button("重试") {

@@ -1060,6 +1060,63 @@ enum QQMusicClient {
             .map { ($0.ref, $0.plays) }
     }
 
+    /// Latest plays first: PlayRecentlyRead rows carry `lastTime`
+    /// (epoch seconds); rows without it keep payload order after
+    /// timestamped rows. Counts only when present.
+    static func latestPlays() async throws
+        -> [(ref: PlatformTrackRef, plays: Int?, playedAt: Date?)] {
+        guard PlatformAccountStore.storedQQUin != nil else {
+            throw ClientError.badResponse
+        }
+        let data = try await musicu(
+            module: "music.musicasset.PlayRecentlyRead",
+            method: "GetPlayRecentlyInfo",
+            param: ["requestCnt": 2500, "type": 2,
+                    "updateTime": 0, "lastTime": 0])
+        let rows = parseLatestPlays(data)
+        guard !rows.isEmpty else { throw ClientError.badResponse }
+        return rows
+    }
+
+    static func parseLatestPlays(
+        _ data: Data
+    ) -> [(ref: PlatformTrackRef, plays: Int?, playedAt: Date?)] {
+        guard let root = try? jsonObject(data) else { return [] }
+        var rows: [(ref: PlatformTrackRef, plays: Int?, playedAt: Date?)] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let track = dict["track"] as? [String: Any],
+                   let ref = trackRef(from: track),
+                   seen.insert(ref.trackID).inserted {
+                    let plays = int(dict, ["listenCnt", "listen_cnt"])
+                    let stamp = int(dict, ["lastTime", "last_time",
+                                           "updateTime", "playTime"])
+                    rows.append((ref, plays.flatMap { $0 > 0 ? $0 : nil },
+                                 stamp.flatMap { $0 > 0
+                                    ? Date(timeIntervalSince1970:
+                                        $0 > 10_000_000_000
+                                            ? Double($0) / 1000
+                                            : Double($0))
+                                    : nil }))
+                    return
+                }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value) }
+            }
+        }
+        walk(root)
+        return rows.enumerated().sorted { a, b in
+            switch (a.element.playedAt, b.element.playedAt) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
     /// Parser for both shapes: recent-play `songList[]`
     /// ({track, listenCnt, lastTime}) and ListenReport `rank[]`
     /// ({track, listenCnt}). Only rows with an explicit positive
