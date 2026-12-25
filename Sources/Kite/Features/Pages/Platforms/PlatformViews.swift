@@ -475,19 +475,11 @@ struct PlatformPlaylistView: View {
                 }
             } else if tracks.isEmpty {
                 EmptyStateView(icon: "music.note.list", title: "歌单里还没有歌曲")
-            }
-            #if os(iOS)
-            else if showsTrackCoverFlow {
+            } else if showsTrackCoverFlow {
                 // Beta17: iPhone landscape shows the tracks as a
                 // Cover Flow, same wall as the playlist flow.
-                TrackCoverFlowView(
-                    tracks: tracks.map { Track(platformRef: $0) }
-                ) { index in
-                    play(tracks[index])
-                }
-            }
-            #endif
-            else {
+                trackCoverFlow
+            } else {
                 List {
                     Section {
                         playlistHeader
@@ -542,6 +534,21 @@ struct PlatformPlaylistView: View {
         settings.coverFlowEnabled && verticalSizeClass == .compact
         #else
         false
+        #endif
+    }
+
+    // Kept out of the if/else chain above: Swift does not allow
+    // #if to split a chain, and TrackCoverFlowView is iOS-only.
+    @ViewBuilder
+    private var trackCoverFlow: some View {
+        #if os(iOS)
+        TrackCoverFlowView(
+            tracks: tracks.map { Track(platformRef: $0) }
+        ) { index in
+            play(tracks[index])
+        }
+        #else
+        EmptyView()
         #endif
     }
 

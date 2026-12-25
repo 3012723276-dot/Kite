@@ -985,3 +985,37 @@
 "QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接" = "QQ Music, Soda Music and pyncmd sources are always on: when a link fails, alternatives are tried in QQ Music, Soda Music, pyncmd, Kugou/Kuwo order";
 
 "pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关" = "pyncmd supplies NetEase VIP tracks: without a NetEase VIP membership it is what lets you play VIP songs, so it is locked on";
+
+/* Support / bug report */
+"支持 / 赞赏" = "Support / Donate";
+"反馈 Bug" = "Report a Bug";
+"微信" = "WeChat";
+"支付宝" = "Alipay";
+"赞赏方式" = "Donation method";
+"Pinely 开源免费。如果它对你有帮助，欢迎自愿赞赏，支持后续开发。" = "Pinely is free and open source. If it helps you, voluntary donations support further development.";
+"微信扫一扫赞赏，长按图片可保存到相册" = "Scan with WeChat to donate; long-press to save to Photos";
+"USDT (TRON) 扫一扫，长按图片可保存到相册" = "Scan to send USDT (TRON); long-press to save to Photos";
+"收款地址" = "Receiving address";
+"复制地址" = "Copy address";
+"地址已复制" = "Address copied";
+"仅支持接收 TRON 资产" = "TRON assets only";
+"输入支付宝红包口令" = "Enter Alipay red-packet code";
+"备注（可选）" = "Note (optional)";
+"提交支付宝口令" = "Submit Alipay code";
+"口令会通过免费后端转发到作者邮箱，作者收到后自行领取。" = "The code is forwarded to the author's mailbox via a free backend for claiming.";
+"保存到相册" = "Save to Photos";
+"已保存到相册" = "Saved to Photos";
+"已提交，感谢支持！" = "Submitted — thank you!";
+"提示" = "Notice";
+"好" = "OK";
+"手机型号" = "Device model";
+"手机系统版本" = "System version";
+"联系方式（选填）" = "Contact (optional)";
+"QQ / 微信 / TG，方便联系复现" = "QQ / WeChat / TG, so we can follow up";
+"Bug 详细描述（必填）" = "Bug details (required)";
+"请描述具体异常现象与操作步骤（例如：在哪个页面、开启了什么功能后出现）" = "Describe what went wrong and the steps (e.g. which page, which feature was on)";
+"添加图片 / 视频" = "Add photos / videos";
+"添加文件 / 调试包" = "Add files / debug package";
+"上传截图 / 录屏 / 文件（必传至少 1 张截图，最多 6 个）" = "Screenshots / recordings / files (at least 1 screenshot, up to 6)";
+"提交反馈" = "Submit report";
+"反馈已提交，感谢！" = "Report submitted — thank you!";

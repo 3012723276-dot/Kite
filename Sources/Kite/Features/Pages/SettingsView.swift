@@ -386,6 +386,32 @@ struct SettingsView: View {
                         Platform.copyToPasteboard(string: "kite090127@gmail.com")
                     }
                 }
+                #if os(iOS)
+                NavigationLink {
+                    BugReportView()
+                } label: {
+                    HStack {
+                        Text("反馈 Bug")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                NavigationLink {
+                    SupportAuthorView()
+                } label: {
+                    HStack {
+                        Text("支持 / 赞赏")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                #endif
             }
         }
         .formStyle(.grouped)

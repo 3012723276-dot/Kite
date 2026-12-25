@@ -20,6 +20,8 @@
 
 - Settings cleanup: the audio-quality picker is gone from Settings (quality is still switchable from the player menu), pyncmd is now locked on like QQ Music/Soda Music with a short note explaining it supplies NetEase VIP tracks so non-VIP accounts can still play them, and the Japanese/Korean/Traditional Chinese translations are completed (80 missing strings each, now matching English). The old Settings account section (current account / sign out) was already removed in Beta15 and stays gone.
 
+- Settings → 联系作者 gains 反馈 Bug and 支持 / 赞赏 after Email: support is a 微信/支付宝/USDT segmented page (WeChat and USDT QR codes long-press to save to Photos, USDT address copyable, Alipay takes a red-packet code + note form), and the bug form auto-detects the user's device model and system version (read-only) with contact, description and up to 6 screenshot/file attachments. Both submit through the free FormSubmit relay to the author's mailbox — no server of our own; the first submission needs the author's one-time activation click in that mailbox.
+
 ### Fixed
 
 - QQ/Soda play counts and duration never synced to the platforms (NetEase does, via its weblog scrobble): QQ musicu writes now carry the full comm + authst identity (the stripped comm read fine but writes were silently dropped) and are verified by reading listenCnt back before counting as done, the listening-time XML now carries the real uid; Soda reporting drops the pc/action catch-all (200 with no status_code even anonymous) for the real auth-gated POST me/recently-played, checks status_code, logs every outcome, verifies via recently-played read-back, and retries from an outbox instead of swallowing failures.
@@ -43,6 +45,8 @@
 - 听歌报告：QQ音乐和汽水音乐有平台同步时再加上 Kite 本机统计，标签为「平台同步 + 本机统计」；网易云音乐只显示平台同步，因为 Kite 播放已实测会同步增加其播放次数和时长，再加本机统计会重复计算。点进平台详情能看到平台同步与本机统计各自的时长和次数，并注明本机播放若已同步到平台可能重复计算（平台同步是聚合数、没有逐次时间，无法去重）。同步不到的平台仍只显示本机统计。
 
 - 设置清理：设置里的音质选择删除（播放页菜单里仍可切换音质）；pyncmd 同 QQ音乐/汽水音乐锁定开启、不能关，并加了简单解释（它是补网易云会员歌曲的，没开通会员靠它才能听会员歌）；日文/韩文/繁体中文翻译补全（各缺 80 条，现与英文对齐）。设置里旧的账号栏（当前账号/退出登录）Beta15 已删除，保持没有。
+
+- 设置→联系作者在 Email 后新增反馈 Bug 和支持 / 赞赏：赞赏页是微信/支付宝/USDT 三段切换（微信与 USDT 收款码长按保存到相册、USDT 地址可复制、支付宝是红包口令+备注填表），反馈表单自动识别使用者设备型号与系统版本（不可改），含联系方式、详细描述和最多 6 个截图/文件附件。两者都走免费 FormSubmit 后端转发到作者邮箱、无自有服务器；首次提交需作者在该邮箱点一次激活确认。
 
 ### 修复
 
