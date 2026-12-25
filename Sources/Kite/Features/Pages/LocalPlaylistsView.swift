@@ -662,6 +662,8 @@ struct LocalPlaylistDetailView: View {
     let playlistID: UUID
 
     @EnvironmentObject private var player: PlayerService
+    @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
     @State private var showEditor = false
     @State private var showAddSongs = false
@@ -669,9 +671,69 @@ struct LocalPlaylistDetailView: View {
 
     private var playlist: LocalAggregatePlaylist? { store.playlist(id: playlistID) }
 
+    /// Beta21: landscape local playlist tracks use the same
+    /// Cover Flow as 我喜欢/平台歌单 (was still a list).
+    private var showsTrackCoverFlow: Bool {
+        settings.coverFlowEnabled && verticalSizeClass == .compact
+    }
+
     var body: some View {
         Group {
             if let playlist {
+                Group {
+                    if showsTrackCoverFlow, !playlist.entries.isEmpty {
+                        TrackCoverFlowView(tracks: playlist.tracks) { index in
+                            player.play(tracks: playlist.tracks,
+                                        source: .none,
+                                        startAt: playlist.tracks[index],
+                                        preserveTrackSources: true)
+                        }
+                    } else {
+                        trackList(playlist)
+                    }
+                }
+                .navigationTitle(playlist.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !showsTrackCoverFlow {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            EditButton()
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button {
+                                showEditor = true
+                            } label: {
+                                Label("编辑歌单", systemImage: "pencil")
+                            }
+                            if let exportURL {
+                                ShareLink(item: exportURL) {
+                                    Label("导出备份文件", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("更多操作")
+                    }
+                }
+                .sheet(isPresented: $showEditor) {
+                    LocalPlaylistEditorSheet(existing: playlist)
+                }
+                .sheet(isPresented: $showAddSongs) {
+                    AddSongsToLocalPlaylistSheet(playlistID: playlistID)
+                }
+                .task(id: playlist.updatedAt) {
+                    prepareExport(playlist)
+                }
+            } else {
+                EmptyStateView(icon: "music.note.list", title: "歌单已删除")
+            }
+        }
+    }
+
+    private func trackList(_ playlist: LocalAggregatePlaylist) -> some View {
                 List {
                     Section {
                         header(playlist)
@@ -713,42 +775,6 @@ struct LocalPlaylistDetailView: View {
                     }
                 }
                 .listStyle(.plain)
-                .navigationTitle(playlist.name)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        EditButton()
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button {
-                                showEditor = true
-                            } label: {
-                                Label("编辑歌单", systemImage: "pencil")
-                            }
-                            if let exportURL {
-                                ShareLink(item: exportURL) {
-                                    Label("导出备份文件", systemImage: "square.and.arrow.up")
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("更多操作")
-                    }
-                }
-                .sheet(isPresented: $showEditor) {
-                    LocalPlaylistEditorSheet(existing: playlist)
-                }
-                .sheet(isPresented: $showAddSongs) {
-                    AddSongsToLocalPlaylistSheet(playlistID: playlistID)
-                }
-                .task(id: playlist.updatedAt) {
-                    prepareExport(playlist)
-                }
-            } else {
-                EmptyStateView(icon: "music.note.list", title: "歌单已删除")
-            }
-        }
     }
 
     private func header(_ playlist: LocalAggregatePlaylist) -> some View {

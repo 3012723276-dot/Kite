@@ -2,55 +2,9 @@ import Foundation
 import Testing
 @testable import KiteCore
 
-/// Beta17: Soda passport QR generation. Beta16 failed on
-/// device with 二维码获取失败 — probed 2026-12-25: aid
-/// 386088 (luna_pc) returns error_code 4031 "版本过低" on
-/// every host, and Douyin web aid 6383 also 4031s until the
-/// passport_jssdk_* params are present, then returns
-/// error_code 0 + token + QR image.
-@Suite("Beta17: Soda passport QR / QQ created playlists")
+/// Beta17: QQ created playlists.
+@Suite("Beta17: QQ created playlists")
 struct Beta17Tests {
-    @Test func passportQueryCarriesJSSDKParams() {
-        let session = SodaMusicClient.PassportQRSession(
-            host: "login.douyin.com", pathPrefix: "/passport/web/",
-            aid: "6383", appName: "douyin_web",
-            service: "https://www.douyin.com")
-        session.fingerprint = "fp-test"
-        let items = Dictionary(
-            uniqueKeysWithValues: SodaMusicClient
-                .passportQueryItems(session: session)
-                .map { ($0.name, $0.value ?? "") })
-        #expect(items["passport_jssdk_version"] == "3.4.4")
-        #expect(items["passport_jssdk_type"] == "normal")
-        #expect(items["is_from_ttaccountsdk"] == "1")
-        #expect(items["is_from_iesaccountsaas"] == "1")
-        #expect(items["account_sdk_source"] == "web")
-        #expect(items["device_platform"] == "web_app")
-        #expect(items["aid"] == "6383")
-        session.urlSession.finishTasksAndInvalidate()
-    }
-
-    @Test func versionGateDescriptionSurfaces() throws {
-        // The exact Beta16 failure envelope shape.
-        let json = """
-        {"data":{"captcha":"","desc_url":"",
-                 "description":"当前版本过低，需要 2.8.8 及以上版本",
-                 "error_code":4031},"message":"error"}
-        """
-        let payload = try #require(
-            SodaMusicClient.parsePassportQRCode(Data(json.utf8)))
-        #expect(payload.errorCode == 4031)
-        #expect(payload.token == nil)
-        #expect(payload.description?.contains("2.8.8") == true)
-    }
-
-    @Test func riskBlockedPollStatus() {
-        let payload = SodaMusicClient.parsePassportQRStatus(
-            Data(#"{"data":{"error_code":4031}}"#.utf8))
-        #expect(payload.errorCode == 4031)
-        #expect(payload.status == nil)
-    }
-
     @Test func qqMydissEncryptedCreatorNeverDemotes() throws {
         // Beta16 device shape: creator block carries only
         // encrypted uins. Extracting their digits and comparing

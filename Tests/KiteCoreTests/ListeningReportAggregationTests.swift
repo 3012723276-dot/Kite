@@ -75,8 +75,8 @@ struct ListeningReportAggregationTests {
     }
 
     @Test func combineAddsLocalOnTopOfSyncedAndKeepsSignedOutRows() {
-        // QQ音乐: synced (5 plays, est. 900 s) + local (1 play,
-        // 200 s) add up, labelled as both, breakdown kept.
+        // Beta21 QQ音乐: synced stands alone (Pinely plays
+        // report back), local is NOT added on top.
         let local = ListeningStatsStore.aggregateByPlatform(
             events: [event(trackID: 1, name: "A", seconds: 200,
                            platform: "qqmusic")],
@@ -91,18 +91,18 @@ struct ListeningReportAggregationTests {
             signedIn: ["qqmusic"])
         #expect(combined.map(\.platform)
                 == ["netease", "qqmusic", "qishui"])
-        #expect(combined[1].source == .syncedPlusLocal)
-        #expect(combined[1].report.playCount == 6)
-        #expect(combined[1].report.totalSeconds == 1100)
+        #expect(combined[1].source == .synced)
+        #expect(combined[1].report.playCount == 5)
+        #expect(combined[1].report.totalSeconds == 900)
         #expect(combined[1].syncedReport?.playCount == 5)
-        #expect(combined[1].localReport?.playCount == 1)
-        #expect(combined[1].report.distinctTracks == 2)
+        #expect(combined[1].localReport == nil)
+        #expect(combined[1].report.distinctTracks == 1)
         #expect(combined[0].isSignedIn == false)
         #expect(combined[0].report.playCount == 0)
 
         let total = ListeningReportSync.total(combined)
-        #expect(total.playCount == 6)
-        #expect(total.totalSeconds == 1100)
+        #expect(total.playCount == 5)
+        #expect(total.totalSeconds == 900)
         #expect(total.topTracks.first?.trackID == 9)
         #expect(total.topArtists.first?.name == "乙")
     }
@@ -136,32 +136,32 @@ struct ListeningReportAggregationTests {
     }
 
     @Test func combineMergesSameTrackAndSyncedOnlyStaysSynced() {
-        // Same track on both sides (QQ音乐): plays/seconds sum in
+        // Same track on both sides (汽水音乐): plays/seconds sum in
         // the ranked list, distinct count does not double it.
         let local = ListeningStatsStore.aggregateByPlatform(
             events: [event(trackID: 9, name: "S", seconds: 180,
-                           platform: "qqmusic"),
+                           platform: "qishui"),
                      event(trackID: 9, name: "S", seconds: 180,
-                           platform: "qqmusic")],
+                           platform: "qishui")],
             period: .all, now: now, calendar: calendar)
         let synced = ListeningReportSync.syncedReport(
             rows: [(Track(restoredID: 9, name: "S", artistNames: "乙",
                           albumName: "", artworkURL: nil,
                           durationMS: 180_000), 5)],
-            platform: "qqmusic")
+            platform: "qishui")
         let combined = ListeningReportSync.combine(
-            local: local, synced: ["qqmusic": synced],
-            signedIn: ["qqmusic"])
-        #expect(combined[1].report.playCount == 7)
-        #expect(combined[1].report.totalSeconds == 900 + 360)
-        #expect(combined[1].report.distinctTracks == 1)
-        #expect(combined[1].report.topTracks.first?.plays == 7)
-        #expect(combined[1].report.topTracks.first?.seconds == 1260)
+            local: local, synced: ["qishui": synced],
+            signedIn: ["qishui"])
+        #expect(combined[2].report.playCount == 7)
+        #expect(combined[2].report.totalSeconds == 900 + 360)
+        #expect(combined[2].report.distinctTracks == 1)
+        #expect(combined[2].report.topTracks.first?.plays == 7)
+        #expect(combined[2].report.topTracks.first?.seconds == 1260)
 
         // No local plays: plain synced, no breakdown faked.
         let syncedOnly = ListeningReportSync.combine(
-            local: [], synced: ["qqmusic": synced],
-            signedIn: ["qqmusic"])
+            local: [], synced: ["qishui": synced],
+            signedIn: ["qishui"])
         #expect(syncedOnly[1].source == .synced)
         #expect(syncedOnly[1].localReport == nil)
         #expect(syncedOnly[1].report.playCount == 5)

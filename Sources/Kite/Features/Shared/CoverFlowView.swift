@@ -130,7 +130,7 @@ struct CoverFlowView: View {
     private func cover(
         _ item: CoverFlowItem, index: Int, size: CGFloat, distance: Double
     ) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 4) {
             VStack(spacing: 2) {
                 artwork(item, size: size)
                 // Floor reflection: flipped copy fading out under the cover.
@@ -157,7 +157,11 @@ struct CoverFlowView: View {
             }
             .frame(width: size + 40)
             .opacity(abs(distance) < 0.5 ? 1 : 0)
+            // Beta21: labels up a touch — the platform badge
+            // capsule was getting swallowed by the bottom edge.
+            .offset(y: -6)
         }
+        .padding(.bottom, 10)
         .scaleEffect(CoverFlowMath.scale(forDistance: distance))
         .opacity(CoverFlowMath.opacity(forDistance: distance))
         .rotation3DEffect(

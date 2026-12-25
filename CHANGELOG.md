@@ -7,6 +7,30 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta21 - 2026-12-25
+
+### Fixed
+
+- Soda Music car playback aligned item-by-item with qishui-music-api: media/mget is a public client_token read with common_params.user_id (no ticket signing), user_id is re-read from data.my_info.id exactly and the credential is renewed (access/code/refresh + new ticket) when it has expired, the car device id is a valid 19-digit number, and if a playlist id issues no player_info the car catalogue is searched by title+artist for the car-native id.
+- QQ Music listening report no longer adds local statistics on top of platform sync (Pinely plays already report back); only Soda Music still adds local.
+
+### Improved
+
+- Douyin QR sign-in mode deleted; Soda sign-in is now Soda QR (car ticket) and web sign-in only.
+- Landscape local playlist tracks use Cover Flow like Liked/platform playlists, and the Cover Flow labels move up a touch so the platform badge capsule is not swallowed by the bottom edge.
+
+---
+
+### 修复
+
+- 汽水音乐车机播放对照 qishui-music-api 逐项对齐：media/mget 是 client_token 公开读 + common_params.user_id（不带票据签名），user_id 精确取 data.my_info.id 并在播放前刷新，票据过期走 access/code/refresh 续期，车机 device_id 改合法 19 位，歌单 id 拿不到播放信息时按歌名+歌手搜车机曲库换车机 id 重试。
+- QQ音乐听歌报告平台同步时不再加本机统计（Pinely 播放已上报回 QQ音乐）；只有汽水音乐还加本机。
+
+### 改进
+
+- 删掉抖音扫码登录模式；汽水音乐登录只剩汽水扫码（车机票据）和网页登录。
+- 横屏本地歌单内歌曲改 Cover Flow，和我喜欢/平台歌单一致；封面流底下小字整体上移一点，平台徽章椭圆不再被底边吞掉。
+
 ## iOS 0.1.7-Beta20 - 2026-12-25
 
 ### Fixed

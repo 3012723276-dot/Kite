@@ -102,7 +102,7 @@ struct PlatformAccountsView: View {
                     } label: {
                         Label("汽水音乐登录", systemImage: "drop.fill")
                     }
-                    Text("请自备两台设备，用另一台设备的抖音扫码登录；目前仅保存登录态")
+                    Text("汽水扫码或网页登录")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

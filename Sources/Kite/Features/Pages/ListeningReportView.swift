@@ -230,7 +230,7 @@ struct ListeningReportView: View {
             } header: {
                 Text("各平台听歌时长")
             } footer: {
-                Text("平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐只显示平台同步（Pinely 播放已计入），QQ音乐和汽水音乐再加上 Pinely 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。")
+                Text("平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐和 QQ音乐只显示平台同步（Pinely 播放已计入），汽水音乐再加上 Pinely 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。")
             }
 
             if !report.topTracks.isEmpty {

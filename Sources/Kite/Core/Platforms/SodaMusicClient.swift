@@ -280,7 +280,9 @@ enum SodaMusicClient {
         // `track` entities and resolve only under their own type.
         let mediaType = ref.extra?["mediaType"] ?? "track"
         if let car = await carPlaybackURL(trackID: ref.trackID,
-                                          mediaType: mediaType) {
+                                          mediaType: mediaType,
+                                          title: ref.title,
+                                          artist: ref.artist) {
             return car
         }
         reasons.append("车机通道无播放信息")
@@ -355,13 +357,27 @@ enum SodaMusicClient {
 
     static var carDeviceID: String {
         let key = "qishuiCarDeviceID"
-        if let saved = UserDefaults.standard.string(forKey: key) {
+        if let saved = UserDefaults.standard.string(forKey: key),
+           isValidCarDeviceID(saved) {
             return saved
         }
-        let digits = (0..<19).map { _ in String(Int.random(in: 0...9)) }
-            .joined()
+        // Beta21 (对照 qishui-music-api protocol.cjs): the car
+        // device id is a 19-digit number starting 1-9
+        // (1e18..<1e19). Beta19 generated any 19 digits, so a
+        // leading zero made an 18-digit id the car service may
+        // treat as a different/invalid device and answer mget
+        // without player_info. Regenerate once if invalid;
+        // the next 汽水扫码 rebinds the credential to it.
+        let digits = String(Int.random(in: 1...9))
+            + (0..<18).map { _ in String(Int.random(in: 0...9)) }
+                .joined()
         UserDefaults.standard.set(digits, forKey: key)
         return digits
+    }
+
+    static func isValidCarDeviceID(_ value: String) -> Bool {
+        value.count == 19 && value.first != "0"
+            && value.allSatisfy(\.isNumber)
     }
 
     static func carQueryItems() -> [URLQueryItem] {
@@ -702,8 +718,28 @@ enum SodaMusicClient {
         ]
     }
 
-    /// `/me/info/` with the ticket credential -> account id
-    /// (`my_info.id`), the `user_id` car playback needs.
+    /// `/me/info/` with the ticket credential -> account id,
+    /// the `user_id` car playback needs. Beta21: read exactly
+    /// `data.my_info.id` like qishui-music-api auth.cjs
+    /// getUser — Beta19 recursively hunted any nested
+    /// `my_info` in unordered dictionary order, which can
+    /// pick a different entity's id; a wrong user_id makes
+    /// media/mget answer err_no=0 with no player_info at all
+    /// (Beta20 真机日志 shape). Body is `{common_params:{}}`
+    /// on first fetch (the package sends no user_id until it
+    /// knows it).
+    static func parseCarMeUserID(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              ((root["err_no"] as? NSNumber)?.intValue ?? 0) == 0,
+              let inner = root["data"] as? [String: Any],
+              let info = inner["my_info"] as? [String: Any]
+        else { return nil }
+        if let id = info["id"] as? String, !id.isEmpty { return id }
+        if let id = info["id"] as? NSNumber { return id.stringValue }
+        return nil
+    }
+
     static func carMeUserID(
         credential: CarCredential
     ) async -> String? {
@@ -721,34 +757,70 @@ enum SodaMusicClient {
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        var common: [String: Any] = [:]
-        if let userID = credential.userID {
-            common["user_id"] = userID
-        }
         request.httpBody = try? JSONSerialization.data(
-            withJSONObject: ["common_params": common])
-        guard let (data, _) = try? await fetchCar(request),
-              let root = try? JSONSerialization.jsonObject(with: data)
+            withJSONObject: ["common_params": [String: Any]()])
+        guard let (data, _) = try? await fetchCar(request)
         else { return nil }
-        func findMyInfo(_ node: Any) -> [String: Any]? {
-            if let dict = node as? [String: Any] {
-                if let info = dict["my_info"] as? [String: Any] {
-                    return info
-                }
-                for value in dict.values {
-                    if let hit = findMyInfo(value) { return hit }
-                }
-            } else if let array = node as? [Any] {
-                for value in array {
-                    if let hit = findMyInfo(value) { return hit }
-                }
-            }
+        if let id = parseCarMeUserID(data) { return id }
+        let errNo = (try? JSONSerialization.jsonObject(with: data)
+            as? [String: Any])?["err_no"] as? NSNumber
+        await logFailure(
+            "汽水车机 /me/info/ 没返回账号 id（err_no="
+            + "\(errNo?.intValue.description ?? "无")，\(data.count)字节）")
+        return nil
+    }
+
+    /// Beta21 credential renewal, mirroring qishui-music-api
+    /// renew(): access/code/refresh -> get_access_ticket with
+    /// the stored guard cert -> /me/info/ must return the same
+    /// account. Beta20 真机日志 showed the ticket attempt
+    /// answering err_no=28001003 (the package's auth-required
+    /// code) — the stored ticket was dead and nothing ever
+    /// renewed it. Returns the refreshed credential and
+    /// persists it into the active account slot.
+    static func renewCarCredential(
+        fields: [String: String], existing: CarCredential
+    ) async -> CarCredential? {
+        guard let access = fields["luna_access_code"] else {
             return nil
         }
-        guard let info = findMyInfo(root) else { return nil }
-        if let id = info["id"] as? String, !id.isEmpty { return id }
-        if let id = info["id"] as? NSNumber { return id.stringValue }
-        return nil
+        var components = URLComponents(
+            string: "https://open.qishui.com/api/luna/v1/platform/"
+                + "access/code/refresh/")!
+        components.queryItems = carQueryItems() + [
+            .init(name: "access_code", value: access),
+        ]
+        guard let (data, _) = try? await fetchCar(
+                URLRequest(url: components.url!)),
+              let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any]
+        else { return nil }
+        let inner = (root["data"] as? [String: Any]) ?? root
+        func text(_ key: String) -> String? {
+            if let value = inner[key] as? String, !value.isEmpty {
+                return value
+            }
+            return (inner[key] as? NSNumber)?.stringValue
+        }
+        guard let refreshed = text("access_code") else { return nil }
+        let openID = text("open_id") ?? text("open_uid")
+            ?? fields["luna_open_id"] ?? ""
+        guard let credential = try? await carTicket(
+                accessCode: refreshed, openID: openID,
+                existing: existing),
+              let userID = await carMeUserID(credential: credential)
+        else { return nil }
+        var updated = credential
+        updated.userID = userID
+        var persist = updated.fields
+        persist["luna_access_code"] = refreshed
+        if !openID.isEmpty { persist["luna_open_id"] = openID }
+        if let expires = text("expires_time") {
+            persist["luna_expires_at"] = expires
+        }
+        PlatformAccountStore.updateQishuiCookie(refreshed: persist)
+        await logFailure("汽水车机票据已续期，账号 id 已刷新")
+        return updated
     }
 
     /// PKCS#10 CSR (subject CN=bd-ticket-guard) for the
@@ -910,639 +982,54 @@ enum SodaMusicClient {
         return [:]
     }
 
-    // MARK: - Passport QR sign-in (real Luna session)
-    //
-    // Beta16真修: the car OAuth flow above only yields
-    // luna_access_code/open_id, which Luna account endpoints
-    // reject (pc/me -> status_code 1000016, 真机日志
-    // 2026-12-24) — so 我喜欢/歌单同步 can never work from a
-    // car login alone, and the guessed access_code->session
-    // trade in `exchangeSession` has no published endpoint.
-    // The passport web QR flow is the one that ends holding a
-    // real session: public shapes (guowenye/qishui-api design
-    // doc 2026-05-10, 52pojie Douyin-PC cookie experiment,
-    // levyxdev/douyin-cli issue 2026-12-16; reimplemented from
-    // the shapes, no code copied) are
-    //   GET {host}/passport/web/get_qrcode/?aid=..&service=..
-    //     -> data{token, qrcode(base64 PNG), expire_time}
-    //   GET {host}/passport/web/check_qrconnect/?token=..
-    //     -> data{status: new/scanned/confirmed/expired,
-    //        redirect_url?}; on confirmed the sessionid (plus
-    //        sid_guard/uid_tt/...) arrives via Set-Cookie,
-    //        possibly only after following redirect_url or a
-    //        check_login call. error_code 2046 = the phone
-    //        must pass an identity check first.
-    // Same-origin passport hosts are tried in order (to dodge the
-    // sso.douyin.com risk gate); aid 386088 is Luna PC, the
-    // last candidate is Douyin web (aid 6383) whose passport
-    // session is the same account system. Cookies live in a
-    // per-login jar (never URLSession.shared, never the stored
-    // cookie) and only cookie *names* + status/error codes
-    // are logged, never values.
-
-    /// One passport login attempt: candidate host + cookie jar.
-    final class PassportQRSession: @unchecked Sendable {
-        let host: String
-        let pathPrefix: String
-        let aid: String
-        let appName: String
-        let service: String
-        var cookies: [String: String] = [:]
-        var fingerprint: String = ""
-        var lastLoggedStatus: String?
-        let urlSession: URLSession
-        private let redirectDelegate = NoRedirectDelegate()
-
-        init(host: String, pathPrefix: String, aid: String,
-             appName: String, service: String) {
-            self.host = host
-            self.pathPrefix = pathPrefix
-            self.aid = aid
-            self.appName = appName
-            self.service = service
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.httpCookieStorage = nil
-            configuration.httpShouldSetCookies = false
-            configuration.requestCachePolicy =
-                .reloadIgnoringLocalCacheData
-            configuration.timeoutIntervalForRequest = 10
-            urlSession = URLSession(configuration: configuration,
-                                    delegate: redirectDelegate,
-                                    delegateQueue: nil)
-        }
-
-        var origin: String { "https://\(host)" }
-    }
-
-    /// Stops URLSession auto-following redirects so every hop's
-    /// Set-Cookie can be harvested by hand; an auto-followed
-    /// confirmed redirect would swallow the sessionid hop.
-    private final class NoRedirectDelegate: NSObject,
-        URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession, task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse,
-            newRequest request: URLRequest,
-            completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
-    }
-
-    struct PassportQRCode {
-        var token: String
-        var imageData: Data?
-        /// QR content to render locally when the payload carries
-        /// a URL/string instead of a base64 image.
-        var content: String?
-        var expireSeconds: Int?
-        var session: PassportQRSession
-
-        /// Which candidate channel issued this code, so the
-        /// login page can exclude exactly that channel and
-        /// re-issue on the next one when polling is
-        /// risk-blocked (4031) instead of polling it forever.
-        var candidateKey: String { "\(session.host)|\(session.aid)" }
-    }
-
-    enum PassportQRStatus {
-        case waiting
-        case scanned
-        /// Confirmed; header is nil when no sessionid arrived
-        /// even after redirect/check_login harvesting.
-        case confirmed(String?)
-        case expired
-        case refused
-        case verificationRequired
-        /// error_code 4031: risk gate refused the poll. The
-        /// server description rides along so the UI can show
-        /// why instead of a silent「扫了没反应」. Polling this
-        /// channel further is pointless — switch candidate.
-        case riskBlocked(String?)
-    }
-
-    private struct PassportCandidate {
-        var host: String
-        var pathPrefix: String
-        var aid: String
-        var appName: String
-        var service: String
-    }
-
-    // Beta17 probe (2026-12-25, unauthenticated): aid 386088
-    // (luna_pc) answers get_qrcode with error_code 4031
-    // "当前版本过低，需要 2.8.8 及以上版本" on every host —
-    // that was the Beta16 二维码获取失败. Douyin web (aid
-    // 6383) returns error_code 0 + token + QR image once the
-    // passport_jssdk_* params below are present (without
-    // them 6383 also 4031s). Same account system, so the
-    // sessionid is the one Luna account endpoints accept;
-    // 386088 candidates stay as later fallbacks.
-    //
-    // Beta18 (真机反馈): aid 6383 出码正常，但轮询
-    // check_qrconnect 被风控 4031，扫了没反应，轮询首次
-    // 4031 时登录页排除该通道重新出码（见
-    // `passportQRCode(excluding:)`）。
-    // Beta20: 番茄作家通道删掉——扫出来不是抖音/汽水，
-    // 用户明确不要。抖音扫码只剩抖音 (6383) 与汽水
-    // (386088) 通道。
-    private static let passportCandidates: [PassportCandidate] = [
-        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
-              aid: "6383", appName: "douyin_web",
-              service: "https://www.douyin.com"),
-        .init(host: "www.qishui.com", pathPrefix: "/passport/web/",
-              aid: "386088", appName: "luna_pc",
-              service: "https://www.qishui.com"),
-        .init(host: "sso.douyin.com", pathPrefix: "/",
-              aid: "386088", appName: "luna_pc",
-              service: "https://www.qishui.com"),
-        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
-              aid: "386088", appName: "luna_pc",
-              service: "https://www.qishui.com"),
-        .init(host: "www.douyin.com", pathPrefix: "/passport/web/",
-              aid: "6383", appName: "douyin_web",
-              service: "https://www.douyin.com"),
-    ]
-
-    private static let passportUserAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        + "AppleWebKit/537.36 (KHTML, like Gecko) "
-        + "Chrome/120.0 Safari/537.36"
-
-    /// Persisted web fingerprint in the public fp shape
-    /// (8_8_4_4_4_12 alphanumerics); a real s_v_web_id cookie
-    /// from the bootstrap hop wins over this when present.
-    static func makePassportFP() -> String {
-        let alphabet = Array(
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-        return [8, 8, 4, 4, 4, 12].map { length in
-            String((0..<length).map { _ in
-                alphabet[Int.random(in: 0..<alphabet.count)]
-            })
-        }.joined(separator: "_")
-    }
-
-    private static var passportFingerprint: String {
-        let key = "qishuiPassportFP"
-        if let saved = UserDefaults.standard.string(forKey: key),
-           !saved.isEmpty {
-            return saved
-        }
-        let made = makePassportFP()
-        UserDefaults.standard.set(made, forKey: key)
-        return made
-    }
-
-    static func passportQueryItems(
-        session: PassportQRSession, extra: [URLQueryItem] = []
-    ) -> [URLQueryItem] {
-        [
-            .init(name: "passport_jssdk_version", value: "3.4.4"),
-            .init(name: "passport_jssdk_type", value: "normal"),
-            .init(name: "is_from_ttaccountsdk", value: "1"),
-            .init(name: "is_from_iesaccountsaas", value: "1"),
-            .init(name: "account_sdk_source", value: "web"),
-            .init(name: "aid", value: session.aid),
-            .init(name: "app_name", value: session.appName),
-            .init(name: "device_platform", value: "web_app"),
-            .init(name: "language", value: "zh"),
-            .init(name: "account_app_language", value: "zh-CN"),
-            .init(name: "service", value: session.service),
-            .init(name: "next", value: session.service),
-            .init(name: "is_vcd", value: "1"),
-            .init(name: "fp", value: session.fingerprint),
-            .init(name: "verifyFp", value: session.fingerprint),
-            .init(name: "cookie_enabled", value: "true"),
-            .init(name: "screen_width", value: "1920"),
-            .init(name: "screen_height", value: "1080"),
-            .init(name: "browser_language", value: "zh-CN"),
-            .init(name: "browser_platform", value: "MacIntel"),
-            .init(name: "browser_name", value: "Chrome"),
-            .init(name: "browser_version", value: "120.0.0.0"),
-            .init(name: "browser_online", value: "true"),
-            .init(name: "timezone_name", value: "Asia/Shanghai"),
-            .init(name: "referer", value: session.service + "/"),
-            .init(name: "user_agent", value: passportUserAgent),
-            .init(name: "_",
-                  value: String(Int64(Date().timeIntervalSince1970
-                                      * 1000))),
-        ] + extra
-    }
-
-    /// One passport request against the login jar: sends the
-    /// jar, harvests every Set-Cookie name/value back into it,
-    /// never follows redirects (callers follow by hand).
-    private static func passportRequest(
-        session: PassportQRSession, url: URL
-    ) async throws -> (Data, HTTPURLResponse) {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue(passportUserAgent,
-                         forHTTPHeaderField: "User-Agent")
-        request.setValue(session.service + "/",
-                         forHTTPHeaderField: "Referer")
-        request.setValue("application/json, text/plain, */*",
-                         forHTTPHeaderField: "Accept")
-        if !session.cookies.isEmpty {
-            request.setValue(
-                session.cookies.keys.sorted()
-                    .map { "\($0)=\(session.cookies[$0] ?? "")" }
-                    .joined(separator: "; "),
-                forHTTPHeaderField: "Cookie")
-        }
-        let (data, response) = try await session.urlSession
-            .data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ClientError.badResponse
-        }
-        for field in QQQRLoginClient.setCookieFields(
-            from: http.allHeaderFields, url: url)
-        where !field.value.isEmpty && field.value != "deleted" {
-            session.cookies[field.name] = field.value
-        }
-        return (data, http)
-    }
-
-    /// Follows a redirect chain by hand (passport/douyin/qishui
-    /// hosts only), harvesting cookies at every hop. Returns
-    /// the last response, for logging.
-    @discardableResult
-    private static func passportFollow(
-        session: PassportQRSession, from start: URL,
-        label: String, maxHops: Int = 5
-    ) async -> HTTPURLResponse? {
-        var url: URL? = start
-        var last: HTTPURLResponse?
-        for hop in 0..<maxHops {
-            guard let current = url,
-                  current.scheme == "https",
-                  let host = current.host,
-                  ["douyin.com", "qishui.com", "iesdouyin.com",
-                   "snssdk.com"].contains(where: {
-                       host == $0 || host.hasSuffix("." + $0)
-                   }) else { break }
-            guard let (_, http) = try? await passportRequest(
-                session: session, url: current) else { break }
-            last = http
-            await logFailure(
-                "汽水passport \(label) 跳\(hop) host=\(host) "
-                + "HTTP \(http.statusCode) cookie名 "
-                + session.cookies.keys.sorted().joined(separator: ","))
-            guard (300..<400).contains(http.statusCode),
-                  let location = http.value(
-                      forHTTPHeaderField: "Location"),
-                  let next = URL(string: location,
-                                 relativeTo: current)?.absoluteURL
-            else { break }
-            url = next
-        }
-        return last
-    }
-
-    /// Fetches a passport QR code, trying each candidate host
-    /// until one returns a token plus a renderable QR.
-    /// `excluding` holds candidate keys (`host|aid`, see
-    /// `PassportQRCode.candidateKey`) whose polling was
-    /// risk-blocked (4031) — Beta18 auto-switch: the login
-    /// page re-issues excluding the blocked channel instead
-    /// of leaving the user scanning a dead code.
-    static func passportQRCode(
-        excluding: Set<String> = []
-    ) async throws -> PassportQRCode {
-        var reasons: [String] = []
-        for candidate in passportCandidates
-        where !excluding.contains("\(candidate.host)|\(candidate.aid)") {
-            let session = PassportQRSession(
-                host: candidate.host, pathPrefix: candidate.pathPrefix,
-                aid: candidate.aid, appName: candidate.appName,
-                service: candidate.service)
-            // Bootstrap hop: the service root sets ttwid /
-            // s_v_web_id / passport_csrf_token the QR calls
-            // expect to see echoed back.
-            if let root = URL(string: candidate.service + "/") {
-                await passportFollow(session: session, from: root,
-                                     label: "bootstrap", maxHops: 3)
-            }
-            session.fingerprint = session.cookies["s_v_web_id"]
-                ?? passportFingerprint
-            var components = URLComponents(
-                string: session.origin + session.pathPrefix
-                    + "get_qrcode/")!
-            components.queryItems = passportQueryItems(session: session)
-            guard let url = components.url else { continue }
-            do {
-                let (data, http) = try await passportRequest(
-                    session: session, url: url)
-                let payload = parsePassportQRCode(data)
-                await logFailure(
-                    "汽水passport二维码 host=\(candidate.host) "
-                    + "aid=\(candidate.aid) HTTP \(http.statusCode) "
-                    + "error_code \(payload?.errorCode.map(String.init) ?? "无") "
-                    + "说明=\(payload?.description ?? "无") "
-                    + "token=\(payload?.token != nil) "
-                    + "图片=\(payload?.imageData != nil) "
-                    + "内容=\(payload?.content != nil) cookie名 "
-                    + session.cookies.keys.sorted()
-                        .joined(separator: ","))
-                if let payload, let token = payload.token,
-                   payload.imageData != nil || payload.content != nil {
-                    return PassportQRCode(
-                        token: token, imageData: payload.imageData,
-                        content: payload.content,
-                        expireSeconds: payload.expireSeconds,
-                        session: session)
-                }
-                session.urlSession.finishTasksAndInvalidate()
-                reasons.append(
-                    "\(candidate.host): error_code "
-                    + "\(payload?.errorCode.map(String.init) ?? "无")")
-            } catch {
-                session.urlSession.finishTasksAndInvalidate()
-                reasons.append(
-                    "\(candidate.host): \(error.localizedDescription)")
-                await logFailure(
-                    "汽水passport二维码 host=\(candidate.host) "
-                    + "请求失败：\(error.localizedDescription)")
-            }
-        }
-        await logFailure(
-            "汽水passport二维码全部失败：" + reasons.joined(separator: "；"))
-        throw ClientError.badResponse
-    }
-
-    /// Polls check_qrconnect once. On confirmed, harvests the
-    /// session from Set-Cookie, then redirect_url, then
-    /// check_login — whichever hop actually sets sessionid.
-    static func passportQRStatus(
-        _ qr: PassportQRCode
-    ) async throws -> PassportQRStatus {
-        let session = qr.session
-        var components = URLComponents(
-            string: session.origin + session.pathPrefix
-                + "check_qrconnect/")!
-        components.queryItems = passportQueryItems(
-            session: session,
-            extra: [
-                .init(name: "token", value: qr.token),
-                .init(name: "correct_service",
-                      value: session.service),
-            ])
-        guard let url = components.url else {
-            throw ClientError.badResponse
-        }
-        let (data, http) = try await passportRequest(
-            session: session, url: url)
-        let payload = parsePassportQRStatus(data)
-        let statusKey = "\(payload.status ?? "无")/"
-            + "\(payload.errorCode.map(String.init) ?? "无")"
-        if session.lastLoggedStatus != statusKey {
-            session.lastLoggedStatus = statusKey
-            await logFailure(
-                "汽水passport扫码状态 host=\(session.host) "
-                + "HTTP \(http.statusCode) status=\(payload.status ?? "无") "
-                + "error_code \(payload.errorCode.map(String.init) ?? "无") "
-                + "cookie名 "
-                + session.cookies.keys.sorted().joined(separator: ","))
-        }
-        if payload.errorCode == 2046 {
-            return .verificationRequired
-        }
-        if payload.errorCode == 4031 {
-            // Beta18: stop here — further polls of this
-            // channel stay 4031 (aid 6383 真机实测), so the
-            // login page switches candidate and re-issues
-            // instead of silently polling a dead code.
-            await logFailure(
-                "汽水passport扫码被风控4031 host=\(session.host) "
-                + "aid=\(session.aid) 说明="
-                + "\(payload.description ?? "无")，停止轮询该通道")
-            session.urlSession.finishTasksAndInvalidate()
-            return .riskBlocked(payload.description)
-        }
-        switch payload.status {
-        case "scanned":
-            return .scanned
-        case "expired":
-            return .expired
-        case "refused", "canceled", "cancelled":
-            return .refused
-        case "confirmed":
-            if passportCookieHeader(from: session.cookies) == nil,
-               let redirect = payload.redirectURL,
-               let redirectURL = URL(string: redirect) {
-                await passportFollow(session: session,
-                                     from: redirectURL,
-                                     label: "confirmed重定向")
-            }
-            if passportCookieHeader(from: session.cookies) == nil {
-                for path in [session.pathPrefix + "check_login/",
-                             "/check_login/"] {
-                    var check = URLComponents(
-                        string: session.origin + path)!
-                    check.queryItems = passportQueryItems(
-                        session: session)
-                    guard let checkURL = check.url else { continue }
-                    await passportFollow(session: session,
-                                         from: checkURL,
-                                         label: "check_login")
-                    if passportCookieHeader(
-                        from: session.cookies) != nil { break }
-                }
-            }
-            // Let the Luna web root set/rotate its own cookies
-            // on top of the fresh passport session.
-            if passportCookieHeader(from: session.cookies) != nil,
-               let root = URL(string: "https://www.qishui.com/") {
-                await passportFollow(session: session, from: root,
-                                     label: "qishui根", maxHops: 3)
-            }
-            let header = passportCookieHeader(from: session.cookies)
-            await logFailure(
-                "汽水passport扫码确认 host=\(session.host) "
-                + "拿到sessionid=\(header != nil) cookie名 "
-                + session.cookies.keys.sorted().joined(separator: ","))
-            session.urlSession.finishTasksAndInvalidate()
-            return .confirmed(header)
-        default:
-            return .waiting
-        }
-    }
-
-    /// pc/me probe with an explicit (not yet stored) cookie:
-    /// proves the passport session is a Luna session before
-    /// saving. Names/status only in the log.
-    static func verifyPassportSession(
-        cookieHeader: String
-    ) async -> Bool {
-        var components = URLComponents(
-            string: "https://api.qishui.com/luna/pc/me")!
-        components.queryItems = baseQueryItems()
-        guard let url = components.url else { return false }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        request.setValue(passportUserAgent,
-                         forHTTPHeaderField: "User-Agent")
-        request.setValue("https://www.qishui.com/",
-                         forHTTPHeaderField: "Referer")
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        guard let (data, response) = try? await URLSession(
-                configuration: configuration).data(for: request),
-              let http = response as? HTTPURLResponse else {
-            await logFailure("汽水passport会话验证 pc/me 请求失败")
-            return false
-        }
-        let fields = PlatformAccountStore.cookieFields(cookieHeader)
-        let ok = parseUserID(data) != nil
-        await logFailure(
-            "汽水passport会话验证 pc/me HTTP \(http.statusCode) "
-            + "status_code \(statusCode(data).map(String.init) ?? "无") "
-            + "账号=\(ok) cookie名 "
-            + fields.keys.sorted().joined(separator: ","))
-        return ok
-    }
-
-    // MARK: Passport pure parsers (testable)
-
-    struct PassportQRCodePayload {
-        var token: String?
-        var imageData: Data?
-        var content: String?
-        var expireSeconds: Int?
-        var errorCode: Int?
-        var description: String?
-    }
-
-    static func parsePassportQRCode(
-        _ data: Data
-    ) -> PassportQRCodePayload? {
-        guard let root = try? JSONSerialization.jsonObject(with: data)
-                as? [String: Any] else { return nil }
-        let inner = (root["data"] as? [String: Any]) ?? root
-        var payload = PassportQRCodePayload(
-            token: nil, imageData: nil, content: nil,
-            expireSeconds: nil, errorCode: nil,
-            description: nil)
-        payload.errorCode =
-            ((inner["error_code"] as? NSNumber)
-             ?? (root["error_code"] as? NSNumber))?.intValue
-        payload.description =
-            (inner["description"] as? String)
-            ?? (root["description"] as? String)
-        payload.token = ["token", "qr_token", "qrcode_token"]
-            .compactMap { inner[$0] as? String }
-            .first { !$0.isEmpty }
-        payload.expireSeconds =
-            ["expire_time", "expire_seconds", "expires_in"]
-            .compactMap { (inner[$0] as? NSNumber)?.intValue }
-            .first
-        if let raw = inner["qrcode"] as? String, !raw.isEmpty {
-            if raw.hasPrefix("http://") || raw.hasPrefix("https://")
-                || raw.contains("://") {
-                payload.content = raw
-            } else {
-                let base64 = raw.split(separator: ",",
-                                       maxSplits: 1).last
-                    .map(String.init) ?? raw
-                if let image = Data(base64Encoded: base64),
-                   isImageData(image) {
-                    payload.imageData = image
-                } else {
-                    // Not an image: it is the QR content string.
-                    payload.content = raw
-                }
-            }
-        }
-        if payload.imageData == nil, payload.content == nil {
-            payload.content = ["qrcode_index_url", "qrcode_url",
-                               "qr_url", "content"]
-                .compactMap { inner[$0] as? String }
-                .first { !$0.isEmpty }
-        }
-        return payload
-    }
-
-    private static func isImageData(_ data: Data) -> Bool {
-        let bytes = [UInt8](data.prefix(4))
-        guard bytes.count >= 3 else { return false }
-        return (bytes[0] == 0x89 && bytes[1] == 0x50)      // PNG
-            || (bytes[0] == 0xFF && bytes[1] == 0xD8)      // JPEG
-            || (bytes[0] == 0x47 && bytes[1] == 0x49)      // GIF
-    }
-
-    struct PassportQRStatusPayload {
-        var status: String?
-        var errorCode: Int?
-        var redirectURL: String?
-        var description: String?
-    }
-
-    static func parsePassportQRStatus(
-        _ data: Data
-    ) -> PassportQRStatusPayload {
-        guard let root = try? JSONSerialization.jsonObject(with: data)
-                as? [String: Any] else {
-            return PassportQRStatusPayload(
-                status: nil, errorCode: nil, redirectURL: nil,
-                description: nil)
-        }
-        let inner = (root["data"] as? [String: Any]) ?? root
-        return PassportQRStatusPayload(
-            status: (inner["status"] as? String)?.lowercased(),
-            errorCode: ((inner["error_code"] as? NSNumber)
-                        ?? (root["error_code"] as? NSNumber))?.intValue,
-            redirectURL: ["redirect_url", "redirectUrl", "next_url"]
-                .compactMap { inner[$0] as? String }
-                .first { !$0.isEmpty },
-            description: (inner["description"] as? String)
-                ?? (root["description"] as? String))
-    }
-
-    /// Session cookie header from a harvested jar: allowlisted
-    /// passport/Luna names only, and only when a real session
-    /// id is present — luna_access_code alone is not a session
-    /// (that was the 1000016 bug).
-    static func passportCookieHeader(
-        from fields: [String: String]
-    ) -> String? {
-        let allowed: Set<String> = [
-            "sessionid", "sessionid_ss", "sid_tt", "sid_guard",
-            "uid_tt", "uid_tt_ss", "sid_ucp_v1", "ssid_ucp_v1",
-            "ttwid", "odin_tt", "passport_csrf_token",
-            "s_v_web_id", "msToken", "d_ticket", "x_tt_token",
-            "passport_auth_status", "passport_auth_status_ss",
-        ]
-        let kept = fields.filter {
-            allowed.contains($0.key) && !$0.value.isEmpty
-        }
-        guard kept["sessionid"] != nil
-                || kept["sessionid_ss"] != nil else { return nil }
-        return kept.keys.sorted()
-            .map { "\($0)=\(kept[$0] ?? "")" }
-            .joined(separator: "; ")
-    }
-
-    /// Car-channel playback. Beta19 真机日志 (2026-12-25):
-    /// ticket + user_id both present, yet media/mget answered
-    /// 9962/14498 bytes with no plaintext address — the same
-    /// size class as an anonymous mget, which carries no
-    /// player_info at all (verified live 2026-12-25). So one
-    /// fixed request shape is not enough: try, in order,
-    /// client_token + string user_id, ticket-guard signed +
-    /// string user_id, then both again with a numeric
-    /// user_id, parsing each answer (base64 main_url
-    /// included) before moving on. Every failed attempt logs
-    /// a structural summary (keys/counts only, never URLs or
-    /// credential values) so the next round is diagnosable
-    /// from the run log alone. No cookie on any attempt.
+    /// Car-channel playback. Beta20 真机日志: ticket +
+    /// user_id present, yet mget answered err_no=0, no
+    /// player_info, and the ticket-signed attempt answered
+    /// 28001003 (auth-required in qishui-music-api). Beta21
+    /// 对照该包 client.cjs/auth.cjs 逐项对齐:
+    /// 1. mget is a *public* read: client_token header +
+    ///    `common_params.user_id` (string), never ticket
+    ///    signing, never cookie — ticket headers only guard
+    ///    account endpoints (/me/info/ etc.).
+    /// 2. user_id is re-read from /me/info/ (data.my_info.id
+    ///    exactly) before playing; if that fails the
+    ///    credential is renewed (access/code/refresh + new
+    ///    ticket) like the package renew(), and the fresh
+    ///    id is persisted. A stale/wrong stored id was the
+    ///    prime suspect for err_no=0-without-player_info.
+    /// 3. Playlist track ids come from the Luna PC/web API;
+    ///    if mget still issues no player_info, search the
+    ///    car catalogue by title+artist (package search
+    ///    shape) and mget the car-native id instead.
     static func carPlaybackURL(trackID: String,
-                               mediaType: String = "track") async -> URL? {
+                               mediaType: String = "track",
+                               title: String = "",
+                               artist: String = "") async -> URL? {
         let fields = PlatformAccountStore.cookieFields(
             PlatformAccountStore.storedQishuiCookie ?? "")
-        let credential = CarCredential(fields: fields)
-        let userID = credential?.userID ?? fields["luna_user_id"]
+        var credential = CarCredential(fields: fields)
+        var userID = credential?.userID ?? fields["luna_user_id"]
+        if let current = credential {
+            if let fresh = await carMeUserID(credential: current) {
+                if fresh != userID {
+                    await logFailure(
+                        "汽水车机 user_id 已刷新（旧长度"
+                        + "\(userID?.count ?? 0)→新长度\(fresh.count)）")
+                    PlatformAccountStore.updateQishuiCookie(
+                        refreshed: ["luna_user_id": fresh])
+                }
+                userID = fresh
+                credential?.userID = fresh
+            } else if let renewed = await renewCarCredential(
+                        fields: fields, existing: current) {
+                credential = renewed
+                userID = renewed.userID
+            } else {
+                await logFailure(
+                    "汽水车机票据已失效且续期失败，请用汽水扫码"
+                    + "重新登录一次")
+            }
+        }
         if userID == nil {
             await logFailure(
                 "汽水车机播放缺账号 user_id（网页登录没有车机票据），"
@@ -1561,35 +1048,15 @@ enum SodaMusicClient {
                with: tokenData) as? [String: Any] {
             clientToken = tokenRoot["client_token"] as? String
         }
-
-        // (label, headers, user_id value) per attempt.
-        var attempts: [(String, [String: String], Any?)] = []
-        let numericID = userID.flatMap { Int64($0) }
-        if let clientToken {
-            attempts.append(("client_token+user_id字符串",
-                             ["access-token": clientToken], userID))
-        }
-        if let credential,
-           let headers = carGuardHeaders(
-               credential: credential, path: "/media/mget/") {
-            attempts.append(("票据签名+user_id字符串", headers, userID))
-        }
-        if let clientToken, let numericID {
-            attempts.append(("client_token+user_id数字",
-                             ["access-token": clientToken], numericID))
-        }
-        if let credential, let numericID,
-           let headers = carGuardHeaders(
-               credential: credential, path: "/media/mget/") {
-            attempts.append(("票据签名+user_id数字", headers, numericID))
-        }
-        if attempts.isEmpty, let clientToken {
-            attempts.append(("client_token匿名",
-                             ["access-token": clientToken], nil))
+        guard let clientToken else {
+            await logFailure("汽水车机 client_token 获取失败")
+            return nil
         }
 
         var reasons: [String] = []
-        for (label, headers, userIDValue) in attempts {
+        // One mget exactly as the package sends it.
+        func mget(_ id: String, _ type: String,
+                  label: String) async -> URL? {
             var components = URLComponents(
                 string: "https://open.douyin.com/api/luna/v1/platform/"
                     + "media/mget/")!
@@ -1598,14 +1065,13 @@ enum SodaMusicClient {
             request.httpMethod = "POST"
             request.setValue("application/json",
                              forHTTPHeaderField: "Content-Type")
-            for (key, value) in headers {
-                request.setValue(value, forHTTPHeaderField: key)
-            }
+            request.setValue(clientToken,
+                             forHTTPHeaderField: "access-token")
             var common: [String: Any] = [:]
-            if let userIDValue { common["user_id"] = userIDValue }
+            if let userID { common["user_id"] = userID }
             request.httpBody = try? JSONSerialization.data(
                 withJSONObject: [
-                    "media_list": [["id": trackID, "type": mediaType]],
+                    "media_list": [["id": id, "type": type]],
                     "card_context": [String: Any](),
                     "common_params": common,
                 ])
@@ -1615,12 +1081,9 @@ enum SodaMusicClient {
             } catch {
                 reasons.append("\(label): 请求失败 "
                     + error.localizedDescription)
-                continue
+                return nil
             }
             if let url = parseCarPlayableURL(data) { return url }
-            // No plaintext main_url: follow url_player_info
-            // (GetPlayInfo) cookie-free, wherever it nests
-            // (including inside a stringified video_model).
             if let infoURL = parseCarPlayerInfoURL(data),
                let (infoData, _) = try? await fetchCar(
                    URLRequest(url: infoURL)),
@@ -1630,11 +1093,120 @@ enum SodaMusicClient {
             }
             reasons.append("\(label): \(data.count)字节 "
                 + carMgetDiagnostics(data))
+            return nil
         }
+
+        if let url = await mget(trackID, mediaType,
+                                label: "client_token+user_id") {
+            return url
+        }
+        // Car-native id via car search (title+artist match).
+        if mediaType == "track", !title.isEmpty,
+           let carID = await carSearchTrackID(
+               title: title, artist: artist,
+               clientToken: clientToken, userID: userID),
+           carID != trackID {
+            await logFailure(
+                "汽水车机歌单 id 无播放信息，改用车机搜索 id 重试")
+            if let url = await mget(carID, "track",
+                                    label: "车机搜索id") {
+                return url
+            }
+        }
+        let idShape = userID.map {
+            "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))"
+        } ?? "无"
         await logFailure(
             "汽水车机 mget 无明文播放地址（有票据=\(credential != nil)，"
-            + "有 user_id=\(userID != nil)）：" + reasons.joined(separator: "；"))
+            + "user_id \(idShape)）：" + reasons.joined(separator: "；"))
         return nil
+    }
+
+    /// Car catalogue search (qishui-music-api catalog.cjs
+    /// search shape) -> track id whose title matches and
+    /// whose artist overlaps. Public read: client_token +
+    /// common_params.user_id, no cookie.
+    static func carSearchTrackID(
+        title: String, artist: String,
+        clientToken: String, userID: String?
+    ) async -> String? {
+        var components = URLComponents(
+            string: "https://open.douyin.com/api/luna/v1/platform/"
+                + "search/")!
+        components.queryItems = carQueryItems()
+        let searchID = UUID().uuidString.lowercased()
+        var common: [String: Any] = [:]
+        if let userID { common["user_id"] = userID }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.setValue(clientToken,
+                         forHTTPHeaderField: "access-token")
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: [
+                "q": title, "cursor": "0",
+                "search_id": searchID,
+                "from_search_id": searchID,
+                "search_method": "input",
+                "search_type": "track",
+                "search_scene": "normal",
+                "scene_name": "search",
+                "ab_param": "",
+                "last_viewed_media": [String: Any](),
+                "common_params": common,
+            ])
+        guard let (data, _) = try? await fetchCar(request)
+        else { return nil }
+        return parseCarSearchTrackID(data, title: title,
+                                     artist: artist)
+    }
+
+    static func parseCarSearchTrackID(
+        _ data: Data, title: String, artist: String
+    ) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any],
+              let groups = inner["result_groups"] as? [[String: Any]]
+        else { return nil }
+        let wantedTitle = PlaybackSourceMatcher.normalized(title)
+        let wantedArtist = PlaybackSourceMatcher.normalized(artist)
+        var fallback: String?
+        for group in groups {
+            for item in (group["data"] as? [[String: Any]]) ?? [] {
+                let entity = (item["entity"] as? [String: Any])?["track"]
+                    as? [String: Any]
+                let track = (entity?["track_entity"] as? [String: Any])
+                    ?? entity
+                guard let track else { continue }
+                let base = track["base_info"] as? [String: Any]
+                let id = (base?["id"] as? String)
+                    ?? (base?["id"] as? NSNumber)?.stringValue
+                    ?? (track["id"] as? String)
+                guard let id, !id.isEmpty else { continue }
+                let name = (base?["name"] as? String)
+                    ?? (base?["title"] as? String) ?? ""
+                guard PlaybackSourceMatcher.normalized(name)
+                        == wantedTitle else { continue }
+                if fallback == nil { fallback = id }
+                // Artist overlap when we can read it.
+                let display = track["display_info"] as? [String: Any]
+                let related = track["related_info"] as? [String: Any]
+                let artistText = [
+                    display?["artist_name"] as? String,
+                    related?["artist_name"] as? String,
+                ].compactMap { $0 }.joined(separator: " ")
+                if wantedArtist.isEmpty || artistText.isEmpty
+                    || PlaybackSourceMatcher.normalized(artistText)
+                        .contains(wantedArtist)
+                    || wantedArtist.contains(
+                        PlaybackSourceMatcher.normalized(artistText)) {
+                    return id
+                }
+            }
+        }
+        return fallback
     }
 
     /// Structural summary of an mget answer for the run log:
@@ -2202,7 +1774,7 @@ enum SodaMusicClient {
         if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
             await logFailure(
                 "汽水歌单同步：存的只有 luna_* 车机凭证、没有 sessionid，"
-                + "pc/me 必然 1000016；请到登录页用抖音 passport 扫码重新登录")
+                + "pc/me 必然 1000016；请到登录页用网页登录重新登录")
         }
         await logFailure(
             "汽水歌单同步尝试：cookie 名 \(fields.keys.sorted().joined(separator: ","))")
@@ -2665,7 +2237,7 @@ enum SodaMusicClient {
         if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
             await logFailure(
                 "汽水播放上报：无 sessionid（只有车机凭证），"
-                + "接口必回1000016，请 passport 扫码重登")
+                + "接口必回1000016，请网页登录重登")
         }
         sodaOutboxLock.lock()
         var entries = loadSodaOutbox()

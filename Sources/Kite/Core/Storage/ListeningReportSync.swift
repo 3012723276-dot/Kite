@@ -11,11 +11,13 @@ import Foundation
 /// - **Local** statistics recorded by Kite itself
 ///   (`ListeningStatsStore`, split by platform since Beta9).
 ///
-/// Beta17: QQ Music / Soda Music with synced data also add local
-/// statistics on top (plays in Kite may never reach those platform
-/// counts). NetEase does NOT: Kite playback verifiably increments
-/// NetEase play count/duration, so adding local would double-count.
-/// The QQ/汽水 row is labelled 平台同步 + 本机统计 and the detail
+/// Beta17: Soda Music with synced data also adds local
+/// statistics on top. NetEase does NOT: Kite playback verifiably
+/// increments NetEase play count/duration, so adding local would
+/// double-count. Beta21: QQ Music likewise stands alone when
+/// synced (user: 能平台同步就不用加本机统计了) — Pinely QQ plays
+/// report back to QQ, so synced already covers them. The 汽水
+/// row is labelled 平台同步 + 本机统计 and the detail
 /// page shows both parts, because the sum can double-count local
 /// plays that did sync — there is no per-play timestamp in the
 /// synced aggregate to deduplicate against, so the overlap is
@@ -76,9 +78,9 @@ enum ListeningReportSync {
             let localReport = localByPlatform[platform].flatMap {
                 $0.playCount > 0 ? $0 : nil
             }
-            // NetEase synced data already includes Kite playback
-            // (verified on device), so it stands alone; QQ/汽水 add.
-            if platform != "netease",
+            // NetEase/QQ synced data already includes Pinely
+            // playback, so it stands alone; only 汽水 adds local.
+            if platform == "qishui",
                let syncedReport, let localReport {
                 return PlatformListening(
                     platform: platform,
