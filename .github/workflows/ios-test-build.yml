@@ -1,22 +1,30 @@
 name: iOS Test IPA Build
 
-# TEMPORARY test-only workflow on test/0.1.7-beta17
+# TEMPORARY test-only workflow for 0.1.7-Beta18
 # It builds an unsigned IPA and uploads it as a workflow artifact.
 # It deliberately does NOT create a GitHub release, tag, or touch main.
 # Push trigger is included only because GitHub's web UI cannot run a
-# workflow_dispatch workflow that exists only on a non-default branch;
-# the trigger is limited to this test branch.
+# workflow_dispatch workflow that exists only on a non-default branch.
+# A newer build cancels any older in-progress build, and after a
+# successful upload only the latest build's IPA artifact is kept.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Test version, e.g. 0.1.6 (without the leading v)"
+        description: "Test version, e.g. 0.1.7-Beta18 (without the leading v)"
         required: true
-        default: "0.1.7-Beta17"
+        default: "0.1.7-Beta18"
   push:
-    branches: [test/0.1.7-beta17]
+    branches: [test/0.1.7-beta17, test/0.1.7-beta18]
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+  actions: write
+
 jobs:
   ios-test:
     runs-on: macos-26
@@ -27,7 +35,7 @@ jobs:
       - name: Derive version
         run: |
           VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then VERSION="0.1.7-Beta17"; fi
+          if [ -z "$VERSION" ]; then VERSION="0.1.7-Beta18"; fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
       - name: Build unsigned iOS app
@@ -51,8 +59,28 @@ jobs:
           (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Kite-iOS-$VERSION-test.ipa" Payload)
           ls -lh dist/
       - name: Upload test IPA artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: kite-ios-test-ipa
+          name: Pinely-${{ inputs.version || '0.1.7-Beta18' }}-unsigned-ipa
           path: dist/Kite-iOS-*.ipa
           if-no-files-found: error
+      - name: Keep only the latest build IPA artifact
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          if [ -z "$CURRENT_ARTIFACT_ID" ]; then
+            echo "Current artifact ID is empty; skipping cleanup."
+            exit 0
+          fi
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | select(.name == "kite-ios-test-ipa" or (.name | startswith("Pinely-") and endswith("-unsigned-ipa"))) | .id' |
+          while read -r artifact_id; do
+            if [ -n "$artifact_id" ] && [ "$artifact_id" != "$CURRENT_ARTIFACT_ID" ]; then
+              echo "Deleting old IPA artifact $artifact_id"
+              gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/$artifact_id" || true
+            fi
+          done
