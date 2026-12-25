@@ -184,4 +184,21 @@ struct AccountSwitcherTests {
         #expect(PlatformAccountStore.qishuiAccountID(
             "sessionid=y; uid_tt=222") == "222")
     }
+
+    @Test("Beta29 handles: QQ号 from uin, 抖音号 from profile, no fabrication")
+    func accountHandles() {
+        #expect(PlatformAccountProfileStore.qqHandle("3012723276")
+            .map { $0.contains("3012723276") } == true)
+        #expect(PlatformAccountProfileStore.qqHandle("a1b2c3") == nil)
+        let payload = """
+        {"data":{"user":{"nickname":"汽水用户","unique_id":"kite_01"}}}
+        """
+        let info = SodaMusicClient.parseAccountProfile(Data(payload.utf8))
+        #expect(info?.accountHandle?.contains("kite_01") == true)
+        // Old cached profiles without accountHandle still decode.
+        let legacy = #"{"platformID":"qqmusic","nickname":"A"}"#
+        let decoded = try? JSONDecoder().decode(
+            PlatformAccountInfo.self, from: Data(legacy.utf8))
+        #expect(decoded?.accountHandle == nil)
+    }
 }

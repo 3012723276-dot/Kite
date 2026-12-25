@@ -1030,6 +1030,7 @@ enum QQMusicClient {
                     signature: nil)
         }
         var result = info!
+        result.accountHandle = PlatformAccountProfileStore.qqHandle(uin)
         // Membership merge: vip_login_base is authoritative for
         // the badge; its absence/failure leaves membership nil.
         do {

@@ -552,26 +552,34 @@ final class SettingsManager: ObservableObject {
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
-        enablePluginAudioSources = defaults.object(
-            forKey: Keys.enablePluginAudioSources) as? Bool ?? false
         pluginSourcePriority = defaults.string(forKey: Keys.pluginSourcePriority)
             .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
+        // Beta29 fix: compute into locals and assign once. Beta28
+        // assigned, then mutated enablePluginAudioSources /
+        // enabledAudioSourceIDs before the remaining stored
+        // properties were initialized — self access during partial
+        // initialization, which Swift rejects (build error ~571).
+        var pluginSourcesOn = defaults.object(
+            forKey: Keys.enablePluginAudioSources) as? Bool ?? false
+        var sourceIDs: Set<AudioSourceID>
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
-            enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init))
+            sourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init))
                 .union(AudioSourceID.locked)
         } else {
-            enabledAudioSourceIDs = Set(AudioSourceID.allCases)
+            sourceIDs = Set(AudioSourceID.allCases)
         }
         // Beta28 (user request): plugin sources and 酷狗/酷我音乐
         // default ON, manual off afterwards. One-time flip so
         // existing installs turn on once; later toggles stick.
         if !defaults.bool(
             forKey: "settings.audioSourcesDefaultOnBeta28") {
-            enablePluginAudioSources = true
-            enabledAudioSourceIDs.formUnion([.kugou, .kuwo])
+            pluginSourcesOn = true
+            sourceIDs.formUnion([.kugou, .kuwo])
             defaults.set(true,
                          forKey: "settings.audioSourcesDefaultOnBeta28")
         }
+        enablePluginAudioSources = pluginSourcesOn
+        enabledAudioSourceIDs = sourceIDs
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         #if os(macOS)

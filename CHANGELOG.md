@@ -7,6 +7,24 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta29 - 2026-12-25
+
+### Fixed
+- SettingsManager init: the Beta28 default-on migration mutated `enablePluginAudioSources` / `enabledAudioSourceIDs` before the remaining stored properties were initialized (self access during partial initialization, build error around line 571). Values are now computed into locals and assigned once.
+
+### Changed
+- Platform accounts page lists every signed-in account per platform (not just one "signed in" row): QQ Music shows avatar + nickname with QQ号 underneath, Soda Music shows 抖音号 underneath when the profile reports it. The bottom logout buttons are gone — swipe left on an account, tap Delete, then confirm in the final dialog to delete exactly that account. Tapping an account makes it current.
+- Soda Music long-press 编辑资料: edit avatar and nickname locally on this device only; the Soda account under「我的」updates in sync and refresh never overwrites it.
+
+---
+
+### 修复
+- SettingsManager 初始化：Beta28 默认开启迁移在剩余存储属性初始化前就改 `enablePluginAudioSources` / `enabledAudioSourceIDs`，部分初始化阶段访问 self，构建在 571 行附近报错。改成先算到局部变量再一次性赋值。
+
+### 变更
+- 平台账号页把每个平台登录的账号全部列出来（不再只显示一个「已登录」）：QQ音乐显示头像和昵称、底下附 QQ号，汽水音乐底下附抖音号（资料里有才显示）。底下的退出登录按钮删了，改成左滑账号点删除、再在最终确认弹窗点确定，才删掉那一个账号。点账号可设为当前。
+- 汽水音乐长按编辑资料：头像和昵称只在本机编辑保存，「我的」里的汽水账号同步更新，刷新不会冲掉。
+
 ## iOS 0.1.7-Beta28 - 2026-12-25
 
 ### Fixed

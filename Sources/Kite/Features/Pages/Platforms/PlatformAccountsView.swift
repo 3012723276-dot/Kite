@@ -1,80 +1,62 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#endif
 
-/// Platform accounts — NetEase login state, QQ Music QR login, 汽水
-/// web sign-in (both Keychain-backed), and plugin platforms with
-/// their enablement. Plugin platforms never receive credentials; a
-/// plugin that needs an account must handle it inside its own script.
+/// Platform accounts — every signed-in account per platform
+/// (Beta29), swipe-left to delete with a final confirmation
+/// (no more bottom logout buttons), QQ avatar/nickname with
+/// QQ号/微信号 underneath, 汽水 with 抖音号 underneath and
+/// long-press local profile editing (avatar + nickname, this
+/// device only, synced to the「我的」header). Plugin platforms
+/// never receive credentials.
 struct PlatformAccountsView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
+    @ObservedObject private var profileStore = PlatformAccountProfileStore.shared
     @ObservedObject private var pluginManager = PluginManager.shared
 
     @State private var showsQQLogin = false
     @State private var showsQishuiLogin = false
-    @State private var showsNeteaseLogoutConfirm = false
-    @State private var showsQQLogoutConfirm = false
-    @State private var showsQishuiLogoutConfirm = false
+    @State private var pendingDeletion: PlatformAccountInfo?
+    @State private var editingSodaProfile = false
+
+    private func accounts(_ platformID: String) -> [PlatformAccountInfo] {
+        profileStore.accounts().filter { $0.platformID == platformID }
+    }
 
     var body: some View {
         List {
             Section("网易云音乐") {
-                if account.isLoggedIn, let profile = account.profile {
-                    HStack(spacing: 12) {
-                        CachedAsyncImage(
-                            url: profile.avatarUrl?.resizedImageURL(96),
-                            animated: false)
-                            .frame(width: 44, height: 44)
-                            .clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(profile.nickname)
-                                .font(.headline)
-                            Text(account.vipType > 0 ? "已登录 · VIP" : "已登录")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Button(role: .destructive) {
-                        showsNeteaseLogoutConfirm = true
-                    } label: {
-                        Label("退出网易云音乐账号",
-                              systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                } else {
-                    Button {
-                        openLogin()
-                    } label: {
-                        Label("登录音乐账号", systemImage: "person.crop.circle.badge.plus")
+                ForEach(accounts("netease")) { info in
+                    accountRow(info)
+                }
+                Button {
+                    openLogin()
+                } label: {
+                    Label {
+                        Text(accounts("netease").isEmpty ? LocalizedStringKey("登录音乐账号") : LocalizedStringKey("添加账号"))
+                    } icon: {
+                        Image(systemName: "person.crop.circle.badge.plus")
                     }
                 }
             }
 
             Section {
-                if platformAccounts.hasQQCookie {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 28))
-                            .foregroundStyle(Theme.updateBlue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("已登录 QQ音乐账号")
-                                .font(.headline)
-                            Text(platformAccounts.qqUin.map { "QQ号 \($0)" }
-                                 ?? String(localized: "登录态已保存到钥匙串"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                ForEach(accounts(QQMusicClient.platformID)) { info in
+                    accountRow(info)
+                }
+                Button {
+                    showsQQLogin = true
+                } label: {
+                    Label {
+                        Text(accounts(QQMusicClient.platformID).isEmpty ? LocalizedStringKey("QQ音乐扫码登录") : LocalizedStringKey("添加账号"))
+                    } icon: {
+                        Image(systemName: "qrcode")
                     }
-                    Button(role: .destructive) {
-                        showsQQLogoutConfirm = true
-                    } label: {
-                        Label("退出 QQ音乐账号", systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                } else {
-                    Button {
-                        showsQQLogin = true
-                    } label: {
-                        Label("QQ音乐扫码登录", systemImage: "qrcode")
-                    }
+                }
+                if accounts(QQMusicClient.platformID).isEmpty {
                     Text("使用 QQ 扫码登录，用于解析会员歌曲；登录态只保存在本机钥匙串，不会上传，也不会提供给插件")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -84,31 +66,26 @@ struct PlatformAccountsView: View {
             }
 
             Section {
-                if platformAccounts.hasQishuiCookie {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 28))
-                            .foregroundStyle(Theme.updateBlue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("已登录汽水音乐账号")
-                                .font(.headline)
-                            Text("登录态已保存到钥匙串")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                ForEach(accounts(SodaMusicClient.platformID)) { info in
+                    accountRow(info)
+                        .contextMenu {
+                            Button {
+                                editingSodaProfile = true
+                            } label: {
+                                Label("编辑资料", systemImage: "pencil")
+                            }
                         }
+                }
+                Button {
+                    showsQishuiLogin = true
+                } label: {
+                    Label {
+                        Text(accounts(SodaMusicClient.platformID).isEmpty ? LocalizedStringKey("汽水音乐登录") : LocalizedStringKey("添加账号"))
+                    } icon: {
+                        Image(systemName: "drop.fill")
                     }
-                    Button(role: .destructive) {
-                        showsQishuiLogoutConfirm = true
-                    } label: {
-                        Label("退出汽水音乐账号",
-                              systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                } else {
-                    Button {
-                        showsQishuiLogin = true
-                    } label: {
-                        Label("汽水音乐登录", systemImage: "drop.fill")
-                    }
+                }
+                if accounts(SodaMusicClient.platformID).isEmpty {
                     Text("汽水扫码或网页登录")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -161,6 +138,7 @@ struct PlatformAccountsView: View {
             }
         }
         .navigationTitle("平台账号")
+        .task { await profileStore.refresh() }
         .sheet(isPresented: $showsQQLogin) {
             NavigationStack { QQQRLoginView() }
         }
@@ -169,29 +147,282 @@ struct PlatformAccountsView: View {
             NavigationStack { QishuiLoginView() }
         }
         #endif
-        .confirmationDialog("退出网易云音乐账号？",
-                            isPresented: $showsNeteaseLogoutConfirm,
-                            titleVisibility: .visible) {
-            Button("退出并删除登录态", role: .destructive) {
-                Task { try? await account.logout() }
-            }
-            Button("取消", role: .cancel) {}
+        .sheet(isPresented: $editingSodaProfile) {
+            SodaProfileEditorSheet()
         }
-        .confirmationDialog("退出 QQ音乐账号？",
-                            isPresented: $showsQQLogoutConfirm,
-                            titleVisibility: .visible) {
-            Button("退出并删除登录态", role: .destructive) {
-                platformAccounts.clearQQCookie()
+        .confirmationDialog(
+            deletionTitle,
+            isPresented: Binding(
+                get: { pendingDeletion != nil },
+                set: { if !$0 { pendingDeletion = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除账号", role: .destructive) {
+                if let info = pendingDeletion {
+                    pendingDeletion = nil
+                    delete(info)
+                }
             }
-            Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("退出汽水音乐账号？",
-                            isPresented: $showsQishuiLogoutConfirm,
-                            titleVisibility: .visible) {
-            Button("退出并删除登录态", role: .destructive) {
-                platformAccounts.clearQishuiCookie()
-            }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { pendingDeletion = nil }
+        } message: {
+            Text("删除后将退出该平台账号，需要重新登录才能恢复；本地歌单和下载不受影响。")
         }
     }
+
+    private var deletionTitle: LocalizedStringKey {
+        guard let info = pendingDeletion else { return "删除账号" }
+        return "删除\(info.platformDisplayName)账号「\(info.nickname)」？"
+    }
+
+    // MARK: Rows
+
+    private func accountRow(_ info: PlatformAccountInfo) -> some View {
+        HStack(spacing: 12) {
+            avatar(info)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.nickname)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(subtitle(info))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if isActive(info) {
+                Text("当前")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { select(info) }
+        // Beta29: 左滑删除（图二样式），点删除后还有最终确认。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                pendingDeletion = info
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
+    }
+
+    private func subtitle(_ info: PlatformAccountInfo) -> String {
+        if let handle = info.accountHandle, !handle.isEmpty {
+            return handle
+        }
+        switch info.platformID {
+        case QQMusicClient.platformID:
+            return PlatformAccountProfileStore.qqHandle(info.accountID)
+                ?? String(localized: "已登录")
+        case "netease":
+            return account.vipType > 0
+                && account.profile.map({ String($0.userId) }) == info.accountID
+                ? String(localized: "已登录 · VIP")
+                : String(localized: "已登录")
+        default:
+            return String(localized: "已登录")
+        }
+    }
+
+    private func isActive(_ info: PlatformAccountInfo) -> Bool {
+        switch info.platformID {
+        case QQMusicClient.platformID:
+            return PlatformAccountStore.activeQQAccountID == info.accountID
+        case SodaMusicClient.platformID:
+            return PlatformAccountStore.activeQishuiAccountID == info.accountID
+        case "netease":
+            return account.profile.map({ String($0.userId) }) == info.accountID
+        default:
+            return false
+        }
+    }
+
+    @ViewBuilder
+    private func avatar(_ info: PlatformAccountInfo) -> some View {
+        #if os(iOS)
+        if info.platformID == SodaMusicClient.platformID,
+           let data = profileStore.customSodaAvatarData,
+           let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 44, height: 44)
+                .clipShape(Circle())
+        } else {
+            remoteAvatar(info)
+        }
+        #else
+        remoteAvatar(info)
+        #endif
+    }
+
+    private func remoteAvatar(_ info: PlatformAccountInfo) -> some View {
+        CachedAsyncImage(url: avatarURL(info), animated: false) {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(Circle())
+    }
+
+    private func avatarURL(_ info: PlatformAccountInfo) -> URL? {
+        guard let raw = info.avatarURL else { return nil }
+        if raw.contains("music.126.net") {
+            return raw.resizedImageURL(96)
+        }
+        return URL(string: raw)
+    }
+
+    private func select(_ info: PlatformAccountInfo) {
+        profileStore.select(info: info)
+        if info.platformID == "netease",
+           account.profile.map({ String($0.userId) }) != info.accountID,
+           let userID = Int(info.accountID),
+           let cookies = platformAccounts.neteaseCookies(userID: userID) {
+            Task {
+                do {
+                    try NeteaseClient.shared.replaceAuthentication(with: cookies)
+                    await account.bootstrap()
+                    await profileStore.refresh()
+                } catch {
+                    ToastCenter.shared.show(error.localizedDescription)
+                }
+            }
+        } else {
+            Task { await profileStore.refresh() }
+        }
+    }
+
+    private func delete(_ info: PlatformAccountInfo) {
+        Task {
+            switch info.platformID {
+            case "netease":
+                if let userID = Int(info.accountID) {
+                    platformAccounts.removeNeteaseAccount(userID: userID)
+                }
+                if account.profile.map({ String($0.userId) }) == info.accountID {
+                    do {
+                        try await account.logout()
+                    } catch {
+                        ToastCenter.shared.show(error.localizedDescription)
+                        return
+                    }
+                    if let nextID = platformAccounts.neteaseAccountIDs.first,
+                       let next = Int(nextID),
+                       let cookies = platformAccounts.neteaseCookies(userID: next) {
+                        try? NeteaseClient.shared.replaceAuthentication(with: cookies)
+                        await account.bootstrap()
+                    }
+                }
+            case QQMusicClient.platformID:
+                platformAccounts.removeQQAccount(id: info.accountID)
+            case SodaMusicClient.platformID:
+                platformAccounts.removeQishuiAccount(id: info.accountID)
+            default:
+                break
+            }
+            profileStore.remove(
+                platformID: info.id,
+                remaining: profileStore.accounts())
+            ToastCenter.shared.show(
+                String(localized: "已删除\(info.platformDisplayName)账号"))
+        }
+    }
+}
+
+/// Beta29: 汽水本机资料编辑 — 头像 + 昵称只在本机保存，
+/// 保存后「我的」账号栏同步更新，不上传汽水服务器。
+struct SodaProfileEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var profileStore = PlatformAccountProfileStore.shared
+    @State private var nickname: String = ""
+    #if os(iOS)
+    @State private var showPhotoPicker = false
+    @State private var photoItem: PhotosPickerItem?
+    #endif
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    #if os(iOS)
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            sodaAvatar
+                            Text("更换头像")
+                        }
+                    }
+                    if profileStore.customSodaAvatarData != nil {
+                        Button("恢复默认头像", role: .destructive) {
+                            profileStore.setCustomSodaAvatar(nil)
+                        }
+                    }
+                    #endif
+                    TextField("昵称", text: $nickname)
+                } footer: {
+                    Text("只在本机保存和显示，不会上传到汽水音乐；「我的」里的汽水账号同步更新。")
+                }
+            }
+            .navigationTitle("编辑资料")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        profileStore.setCustomSodaNickname(nickname)
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                nickname = profileStore.customSodaNickname
+                    ?? profileStore.accounts()
+                        .first(where: {
+                            $0.platformID == SodaMusicClient.platformID
+                        })?.nickname
+                    ?? ""
+            }
+            #if os(iOS)
+            .photosPicker(isPresented: $showPhotoPicker,
+                          selection: $photoItem, matching: .images)
+            .onChange(of: photoItem) { item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let jpeg = LocalPlaylistEditorSheet
+                        .downscaledJPEG(data, maxDimension: 512) {
+                        profileStore.setCustomSodaAvatar(jpeg)
+                    } else {
+                        ToastCenter.shared.show(
+                            String(localized: "这张图片读不了，换一张试试"))
+                    }
+                    photoItem = nil
+                }
+            }
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var sodaAvatar: some View {
+        if let data = profileStore.customSodaAvatarData,
+           let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 44, height: 44)
+                .clipShape(Circle())
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+        }
+    }
+    #endif
 }

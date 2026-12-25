@@ -69,6 +69,10 @@ struct PlatformAccountInfo: Codable, Identifiable, Equatable {
     var avatarURL: String?
     var membership: MembershipBadgeInfo?
     var signature: String?
+    /// Beta29: account handle shown under the nickname on the
+    /// platform-accounts page (QQ号/微信号, 抖音号). Only ever
+    /// what the platform/cookie actually reports.
+    var accountHandle: String? = nil
 
     var id: String {
         accountID.isEmpty ? platformID : "\(platformID):\(accountID)"
@@ -76,13 +80,15 @@ struct PlatformAccountInfo: Codable, Identifiable, Equatable {
 
     init(platformID: String, accountID: String = "",
          nickname: String, avatarURL: String?,
-         membership: MembershipBadgeInfo?, signature: String?) {
+         membership: MembershipBadgeInfo?, signature: String?,
+         accountHandle: String? = nil) {
         self.platformID = platformID
         self.accountID = accountID
         self.nickname = nickname
         self.avatarURL = avatarURL
         self.membership = membership
         self.signature = signature
+        self.accountHandle = accountHandle
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +103,8 @@ struct PlatformAccountInfo: Codable, Identifiable, Equatable {
             MembershipBadgeInfo.self, forKey: .membership)
         signature = try c.decodeIfPresent(
             String.self, forKey: .signature)
+        accountHandle = try c.decodeIfPresent(
+            String.self, forKey: .accountHandle)
     }
 
     /// Right-edge platform caption in the switcher list. MainActor
@@ -192,6 +200,23 @@ final class PlatformAccountProfileStore: ObservableObject {
             .appendingPathComponent("AccountAvatars", isDirectory: true)
             .appendingPathComponent("qishui-avatar.jpg")
     }
+    /// Beta29: 汽水自定义昵称（本机编辑，只在本机显示，
+    /// 同步到「我的」账号栏；refresh 不冲掉）。nil = 服务器昵称。
+    @Published private(set) var customSodaNickname: String?
+    func setCustomSodaNickname(_ nickname: String?) {
+        let trimmed = nickname?.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        customSodaNickname = (trimmed?.isEmpty == false) ? trimmed : nil
+        if let customSodaNickname {
+            UserDefaults.standard.set(
+                customSodaNickname,
+                forKey: "accountSwitcher.customSodaNickname")
+        } else {
+            UserDefaults.standard.removeObject(
+                forKey: "accountSwitcher.customSodaNickname")
+        }
+    }
+
     func setCustomSodaAvatar(_ data: Data?) {
         customSodaAvatarData = data
         let url = Self.customSodaAvatarURL
@@ -220,6 +245,8 @@ final class PlatformAccountProfileStore: ObservableObject {
             forKey: Self.selectedKey)
         customSodaAvatarData = try? Data(
             contentsOf: Self.customSodaAvatarURL)
+        customSodaNickname = UserDefaults.standard.string(
+            forKey: "accountSwitcher.customSodaNickname")
     }
 
     func select(platformID: String) {
@@ -251,6 +278,7 @@ final class PlatformAccountProfileStore: ObservableObject {
                 remaining: [PlatformAccountInfo]) {
         if platformID.hasPrefix(SodaMusicClient.platformID) {
             setCustomSodaAvatar(nil)
+            setCustomSodaNickname(nil)
         }
         profiles[platformID] = nil
         // Beta18: platformID may carry the full account key.
@@ -266,6 +294,16 @@ final class PlatformAccountProfileStore: ObservableObject {
         } else {
             UserDefaults.standard.removeObject(forKey: Self.selectedKey)
         }
+    }
+
+    /// QQ slot id is the uin for QQ扫码; a non-numeric id
+    /// (微信扫码 shapes) is labelled 微信号 only when it is not
+    /// a bare hash — otherwise no handle is fabricated.
+    nonisolated static func qqHandle(_ id: String) -> String? {
+        if !id.isEmpty, id.allSatisfy(\.isNumber) {
+            return String(localized: "QQ号 \(id)")
+        }
+        return nil
     }
 
     /// Beta18: ALL signed-in accounts in switcher order — every
@@ -311,18 +349,25 @@ final class PlatformAccountProfileStore: ObservableObject {
                     nickname: String(localized: "QQ音乐账号"),
                     avatarURL:
                         "https://q.qlogo.cn/headimg_dl?dst_uin=\(id)&spec=100",
-                    membership: nil, signature: nil))
+                    membership: nil, signature: nil,
+                    accountHandle: Self.qqHandle(id)))
         }
         for id in PlatformAccountStore.shared.qishuiAccountIDs {
             let key = "\(SodaMusicClient.platformID):\(id)"
-            result.append(profiles[key]
+            var info = profiles[key]
                 ?? profiles[SodaMusicClient.platformID].map {
                     var info = $0; info.accountID = id; return info
                 } ?? PlatformAccountInfo(
                     platformID: SodaMusicClient.platformID,
                     accountID: id,
                     nickname: String(localized: "汽水音乐账号"),
-                    avatarURL: nil, membership: nil, signature: nil))
+                    avatarURL: nil, membership: nil, signature: nil)
+            // Beta29: local-only custom nickname wins everywhere
+            // (platform page +「我的」header) until cleared.
+            if let customSodaNickname {
+                info.nickname = customSodaNickname
+            }
+            result.append(info)
         }
         return result
     }

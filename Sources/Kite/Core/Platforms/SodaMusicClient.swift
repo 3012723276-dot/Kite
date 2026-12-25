@@ -2981,6 +2981,7 @@ enum SodaMusicClient {
         var nickname: String?
         var avatar: String?
         var membership: MembershipBadgeInfo?
+        var douyinHandle: String?
         for dict in dicts {
             if nickname == nil {
                 nickname = string(dict, [
@@ -3010,6 +3011,12 @@ enum SodaMusicClient {
                     }
                 }
             }
+            if douyinHandle == nil {
+                douyinHandle = string(dict, [
+                    "unique_id", "douyin_id", "short_id",
+                    "display_id",
+                ])
+            }
             if membership == nil {
                 let level = intValue(dict, [
                     "vip_level", "member_level", "vipLevel",
@@ -3029,7 +3036,10 @@ enum SodaMusicClient {
             nickname: nickname,
             avatarURL: avatar,
             membership: membership,
-            signature: nil)
+            signature: nil,
+            accountHandle: douyinHandle.map {
+                String(localized: "抖音号 \($0)")
+            })
     }
 
     /// Playlist detail for a synced 汽水 playlist, same best-effort
