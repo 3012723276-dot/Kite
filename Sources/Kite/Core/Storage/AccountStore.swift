@@ -73,7 +73,7 @@ final class AccountStore: ObservableObject {
             // slot immediately, so signing in another NetEase
             // account later never kicks this one out.
             PlatformAccountStore.shared.saveNeteaseAccount(
-                userID: fetched.userId,
+                userID: fetched?.userId,
                 cookies: NeteaseClient.shared
                     .authenticationCookies())
             saveSnapshot()
