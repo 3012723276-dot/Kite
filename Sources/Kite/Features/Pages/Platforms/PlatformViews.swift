@@ -67,6 +67,7 @@ struct PlatformTrackRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
             Button {
                 favorites.toggle(ref)
             } label: {
@@ -84,7 +85,12 @@ struct PlatformTrackRow: View {
                     .foregroundStyle(.tertiary)
                     .frame(width: 36, alignment: .trailing)
             }
+            }
         }
+        // Beta25: NetEase compact row is 64pt (48 cover +
+        // 6+6 padding); the lists zero their row insets so
+        // platform rows pitch the same instead of floating
+        // apart on default List insets.
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         #if os(iOS)
@@ -546,6 +552,9 @@ struct PlatformPlaylistView: View {
                                         likedHeart: isLikedList)
                                 }
                                 .buttonStyle(.plain)
+                                .listRowInsets(EdgeInsets(
+                                    top: 2, leading: 16,
+                                    bottom: 2, trailing: 16))
                                 .listRowSeparator(.hidden)
                             }
                         }
@@ -836,6 +845,9 @@ struct CrossPlatformFavoritesView: View {
                                     likedHeart: true)
                             }
                             .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(
+                                top: 2, leading: 16,
+                                bottom: 2, trailing: 16))
                             .listRowSeparator(.hidden)
                             .swipeActions {
                                 Button(role: .destructive) {

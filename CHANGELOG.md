@@ -7,6 +7,20 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta25 - 2026-12-25
+
+### Fixed
+
+- Soda Music full-track routes: pure ticket-signed media/mget and search answered err_no=28001003 on device even right after a fresh Soda QR sign-in, while signed /me/info/ works — the public media endpoints reject the ticket as access-token. Those attempts now keep the public client_token and attach the ticket-guard proof alongside (hybrid signing), open_id joins the account-id candidates, search refusals log their err_no, and the log now carries is_vip/vip_stage plus media_state/commerce_info flags so a non-VIP preview-only answer can be told apart from a signing refusal.
+- QQ Music / Soda Music playlist and liked lists, cross-platform favorites, and local playlist detail rows floated apart on default List insets and looked bigger than NetEase's: row insets are zeroed to NetEase's 64pt compact row pitch (48pt cover + 6pt padding), and the heart-to-duration gap matches NetEase's 8pt.
+
+---
+
+### 修复
+
+- 汽水音乐整曲取链：纯票据签名 media/mget 和搜索在真机回 err_no=28001003，刚重新汽水扫码也一样，而签名 /me/info/ 是通的——公开媒体接口不认票据当 access-token。这两条路改为保留公开 client_token、旁边附上票据 guard 证明（混合签名），open_id 加入账号 id 候选，搜索被拒记录 err_no，日志新增 is_vip/vip_stage 和 media_state/commerce_info 标志，非会员只有试听和签名被拒能分清。
+- QQ音乐/汽水音乐歌单与我喜欢、跨平台收藏、本地歌单详情的行被默认 List 行距撑得太开、显得比网易云大：行距清零对齐网易云 64pt 紧凑行高（48 封面 + 6 内边距），爱心到时长的间距对齐网易云的 8pt。
+
 ## iOS 0.1.7-Beta24 - 2026-12-25
 
 ### Fixed

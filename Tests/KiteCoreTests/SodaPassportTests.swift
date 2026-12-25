@@ -74,4 +74,25 @@ struct SodaPassportTests {
         #expect(SodaMusicClient.playInfoDurationSeconds(
             Data(info.utf8)) == 60)
     }
+
+    @Test func meInfoVipSummaryAndMgetFlags() {
+        // Beta25: log tells non-VIP preview-only apart from
+        // a signing refusal.
+        let me = """
+        {"err_no":0,"data":{"my_info":{"id":"x","is_vip":0,
+         "vip_stage":"not_vip"}}}
+        """
+        #expect(SodaMusicClient.carMeVipSummary(Data(me.utf8))
+                == "is_vip=0 vip_stage=not_vip")
+        let mget = """
+        {"err_no":0,"data":{"media_list":[{"track_entity":{
+         "base_info":{"id":"1"},
+         "media_state":{"can_play":0},
+         "commerce_info":{"is_vip_track":1}}}]}}
+        """
+        let diag = SodaMusicClient.carMgetDiagnostics(
+            Data(mget.utf8))
+        #expect(diag.contains("media_state.can_play=0"))
+        #expect(diag.contains("commerce_info.is_vip_track=1"))
+    }
 }

@@ -716,7 +716,8 @@ enum SodaMusicClient {
     /// Ticket-guard signed account request headers: the
     /// private key signs `ticket/path/timestamp` per request.
     static func carGuardHeaders(
-        credential: CarCredential, path: String
+        credential: CarCredential, path: String,
+        accessToken: String? = nil
     ) -> [String: String]? {
         guard let key = try? P256.Signing.PrivateKey(
                 rawRepresentation: credential.guardKeyRaw)
@@ -737,7 +738,7 @@ enum SodaMusicClient {
         guard let data = try? JSONSerialization.data(
                 withJSONObject: clientData) else { return nil }
         return [
-            "access-token": credential.ticket,
+            "access-token": accessToken ?? credential.ticket,
             "bd-ticket-guard-version": "1",
             "bd-ticket-guard-client-cert": credential.guardCert,
             "bd-ticket-guard-client-data":
@@ -817,6 +818,27 @@ enum SodaMusicClient {
         return shapes.joined(separator: ",")
     }
 
+    /// is_vip / vip_stage values only (no identity), so the
+    /// log can tell a non-VIP account (preview-only is then
+    /// the server's answer, not a signing bug) from a VIP
+    /// account being refused the full track.
+    static func carMeVipSummary(_ data: Data) -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let info = (root["data"] as? [String: Any])?["my_info"]
+                as? [String: Any]
+        else { return "vip=无" }
+        func show(_ key: String) -> String {
+            if let flag = info[key] as? Bool { return "\(flag)" }
+            if let number = info[key] as? NSNumber {
+                return number.stringValue
+            }
+            if let text = info[key] as? String { return text }
+            return "无"
+        }
+        return "is_vip=\(show("is_vip")) vip_stage=\(show("vip_stage"))"
+    }
+
     static func carMeUserID(
         credential: CarCredential
     ) async -> String? {
@@ -849,7 +871,8 @@ enum SodaMusicClient {
             await logFailure(
                 "汽水车机 /me/info/ id候选"
                 + "\(ids.map { "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))" }.joined(separator: "/"))"
-                + " my_info形状=[\(carMeInfoShape(data))]")
+                + " my_info形状=[\(carMeInfoShape(data))]"
+                + " \(carMeVipSummary(data))")
             return ids
         }
         let errNo = (try? JSONSerialization.jsonObject(with: data)
@@ -1131,6 +1154,14 @@ enum SodaMusicClient {
                     + "重新登录一次")
             }
         }
+        // Beta25: open_id as an extra user_id candidate —
+        // my_info only carries the 36-char id, and if the
+        // media endpoint keys accounts by open_id instead,
+        // every mget answers without player_info.
+        if let openID = fields["luna_open_id"], !openID.isEmpty,
+           !userIDs.contains(openID) {
+            userIDs.append(openID)
+        }
         if userID == nil {
             await logFailure(
                 "汽水车机播放缺账号 user_id（网页登录没有车机票据），"
@@ -1273,7 +1304,8 @@ enum SodaMusicClient {
                 if signed, let credential,
                    let guardHeaders = carGuardHeaders(
                        credential: credential,
-                       path: "/media/mget/") {
+                       path: "/media/mget/",
+                       accessToken: clientToken) {
                     headers = guardHeaders
                 } else {
                     headers = ["access-token": clientToken]
@@ -1322,14 +1354,22 @@ enum SodaMusicClient {
                 headers: ["access-token": clientToken]), uid: uid) {
                 return (full, false)
             }
+            // Beta25: pure ticket-signed mget/search answered
+            // err_no=28001003 on device even right after a
+            // fresh 汽水扫码, while signed /me/info/ works —
+            // the public media endpoints reject the ticket as
+            // access-token (qishui-music-api never signs
+            // them). Keep the public client_token and attach
+            // the guard proof alongside instead.
             if let credential,
                let guardHeaders = carGuardHeaders(
-                   credential: credential, path: "/media/mget/"),
+                   credential: credential, path: "/media/mget/",
+                   accessToken: clientToken),
                let full = attempt(await mget(
                    trackID, mediaType,
-                   label: "票据签名+user_id(\(shape))", uid: uid,
+                   label: "混合签名+user_id(\(shape))", uid: uid,
                    headers: guardHeaders), uid: uid) {
-                await logFailure("汽水车机票据签名 mget 拿到整曲")
+                await logFailure("汽水车机混合签名 mget 拿到整曲")
                 return (full, false)
             }
             if let full = attempt(await searchAndResolve(
@@ -1341,8 +1381,8 @@ enum SodaMusicClient {
             if credential != nil,
                let full = attempt(await searchAndResolve(
                    uid: uid, signed: true,
-                   label: "票据签名搜索(\(shape))"), uid: uid) {
-                await logFailure("汽水车机票据签名搜索拿到整曲")
+                   label: "混合签名搜索(\(shape))"), uid: uid) {
+                await logFailure("汽水车机混合签名搜索拿到整曲")
                 return (full, false)
             }
         }
@@ -1416,7 +1456,8 @@ enum SodaMusicClient {
                                  forHTTPHeaderField: "Content-Type")
                 if let credential,
                    let guardHeaders = carGuardHeaders(
-                       credential: credential, path: "/search/") {
+                       credential: credential, path: "/search/",
+                       accessToken: clientToken) {
                     for (key, value) in guardHeaders {
                         request.setValue(value,
                                          forHTTPHeaderField: key)
@@ -1438,11 +1479,23 @@ enum SodaMusicClient {
                         "last_viewed_media": [String: Any](),
                         "common_params": common,
                     ])
-                guard let (data, _) = try? await fetchCar(request),
-                      let hit = parseCarSearchTrack(
+                guard let (data, _) = try? await fetchCar(request)
+                else { continue }
+                guard let hit = parseCarSearchTrack(
                           data, title: title, artist: artist,
                           preferredID: preferredID)
-                else { continue }
+                else {
+                    let errNo = (try? JSONSerialization.jsonObject(
+                        with: data) as? [String: Any])?["err_no"]
+                        as? NSNumber
+                    if let errNo, errNo.intValue != 0 {
+                        await logFailure(
+                            "汽水车机搜索被拒 err_no="
+                            + "\(errNo.intValue)（签名="
+                            + "\(credential != nil)）")
+                    }
+                    continue
+                }
                 if hit.url != nil || hit.playerInfoURL != nil {
                     return hit
                 }
@@ -1614,12 +1667,43 @@ enum SodaMusicClient {
             }
         }
         walk(root, depth: 0)
+        // Scalar playability/commerce flags (vip, can_play…)
+        // so a preview-only answer can be told apart from a
+        // signing failure in the shared log. No URLs/ids.
+        var flags: [String] = []
+        func collectFlags(_ node: Any, depth: Int) {
+            guard depth < 8, flags.count < 14 else { return }
+            if let dict = node as? [String: Any] {
+                for key in ["media_state", "commerce_info",
+                            "risk_info"] {
+                    if let sub = dict[key] as? [String: Any] {
+                        for (name, value) in sub.sorted(
+                            by: { $0.key < $1.key }) {
+                            if let number = value as? NSNumber {
+                                flags.append(
+                                    "\(key).\(name)=\(number.stringValue)")
+                            } else if let flag = value as? Bool {
+                                flags.append("\(key).\(name)=\(flag)")
+                            }
+                        }
+                    }
+                }
+                for value in dict.values {
+                    collectFlags(value, depth: depth + 1)
+                }
+            } else if let array = node as? [Any] {
+                array.forEach { collectFlags($0, depth: depth + 1) }
+            }
+        }
+        collectFlags(root, depth: 0)
         let errNo = (root["err_no"] as? NSNumber)?.intValue
         return "err_no=\(errNo.map(String.init) ?? "无") "
             + "track_entity键=[\(entityKeys.joined(separator: ","))] "
             + "player_info=\(playerInfo) video_model=\(videoModel) "
             + "播放地址条目=\(mainURLs) 其中加密=\(encrypted) "
             + "url_player_info=\(playerInfoURLs)"
+            + (flags.isEmpty ? ""
+               : " 标志=[\(flags.joined(separator: ","))]")
     }
 
     /// Parses a JSON-object/array string (stringified

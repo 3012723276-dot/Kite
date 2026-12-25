@@ -757,6 +757,9 @@ struct LocalPlaylistDetailView: View {
                                 entryRow(entry)
                             }
                             .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(
+                                top: 2, leading: 16,
+                                bottom: 2, trailing: 16))
                             .listRowSeparator(.hidden)
                         }
                         .onMove { offsets, destination in
@@ -860,12 +863,14 @@ struct LocalPlaylistDetailView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
             heartButton(entry)
             if entry.track.durationMS > 0 {
                 Text(Formatters.duration(entry.track.duration))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .frame(width: 36, alignment: .trailing)
+            }
             }
         }
         .padding(.vertical, 6)
