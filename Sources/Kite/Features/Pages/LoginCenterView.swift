@@ -418,7 +418,7 @@ struct QishuiLoginView: View {
                 }
             }
             if mode == .web {
-                Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "网页端登录：在网页里完成登录后，点右上角「保存登录态」。")
+                Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」。网页登录只负责加载和同步歌单，不加入播放源、放不了歌；要放歌请先用「汽水扫码」。" : "网页端登录：在网页里完成登录后，点右上角「保存登录态」。网页登录只负责加载和同步歌单，不加入播放源、放不了歌；要放歌请先用「汽水扫码」。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
@@ -440,7 +440,7 @@ struct QishuiLoginView: View {
                     ProgressView()
                         .frame(width: 220, height: 220)
                 }
-                Text("请自备两台设备，用另一台设备的抖音 App 扫码登录（车机授权：汽水音乐播放靠这个票据，网页登录放不了歌；歌单同步请再用网页登录补一次）")
+                Text("汽水扫码负责播放：请自备两台设备，用另一台设备的抖音 App 扫码（车机授权票据）。没扫这一步，汽水音乐的歌放不了；歌单同步请再用「网页登录」补一次。")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)
@@ -534,32 +534,16 @@ struct QishuiLoginView: View {
         }
     }
 
-    /// Saves a fresh login header merged over the stored one,
-    /// so a web session keeps the old luna_* car fields
-    /// (and a car re-login keeps an existing sessionid).
+    /// Beta21: web login only loads playlists, car QR only
+    /// plays — 真机确认两者叠加保存会让汽水放不了歌。保存时
+    /// 两半严格分开：网页保存只换 web 字段、车机票据原样
+    /// 保留；汽水扫码只换 luna_*、网页 session 原样保留
+    /// （见 `mergedQishuiLogin`）。同类旧字段不残留，旧
+    /// uid_tt 不会混进新登录。
     private func saveMerged(_ header: String) throws {
-        // Beta18 multi-account: merging a NEW account's login
-        // over the previous account's cookie mixed identities
-        // (old uid_tt survived). Only carry luna_* car fields
-        // across accounts; same account merges as before.
         let existing = PlatformAccountStore.storedQishuiCookie ?? ""
-        let newFields = PlatformAccountStore.cookieFields(header)
-        let sameAccount = !existing.isEmpty
-            && PlatformAccountStore.qishuiAccountID(existing)
-                == PlatformAccountStore.qishuiAccountID(header)
-        let base: String
-        if sameAccount {
-            base = existing
-        } else {
-            let carFields = PlatformAccountStore
-                .cookieFields(existing)
-                .filter { $0.key.hasPrefix("luna_") }
-            base = carFields.keys.sorted()
-                .map { "\($0)=\(carFields[$0] ?? "")" }
-                .joined(separator: "; ")
-        }
-        let merged = PlatformAccountStore.mergedQishuiCookie(
-            existing: base, refreshed: newFields)
+        let merged = PlatformAccountStore.mergedQishuiLogin(
+            existing: existing, newHeader: header)
         try platformAccounts.saveQishuiCookie(merged)
     }
 
