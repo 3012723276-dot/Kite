@@ -124,11 +124,24 @@ struct SodaPassportTests {
         let items = SodaMusicClient.pcPassportQueryItems(
             device: SodaMusicClient.PCDevice(
                 id: "111", install: "222"))
+        // Beta30: Android-machine identity replaces PC
+        // (PC QR still scanned to error_code=7 on device).
         #expect(items.contains {
-            $0.name == "device_platform" && $0.value == "PC"
+            $0.name == "device_platform"
+                && $0.value == "android"
         })
         #expect(items.contains {
-            $0.name == "version_code" && $0.value == "3.7.0"
+            $0.name == "version_code" && $0.value == "22.2.0"
+        })
+        let android = SodaMusicClient
+            .androidClientQueryItems()
+        #expect(android.contains {
+            $0.name == "app_name"
+                && $0.value == "luna_android"
+        })
+        #expect(android.contains {
+            $0.name == "device_platform"
+                && $0.value == "android"
         })
     }
 }

@@ -276,6 +276,7 @@ struct AccountSwitcherHeader: View {
             } label: {
                 Label("删除", systemImage: "trash")
             }
+            .tint(.red)
         }
         .contextMenu {
             if info.platformID == SodaMusicClient.platformID {

@@ -441,7 +441,7 @@ struct QishuiLoginView: View {
                     ProgressView()
                         .frame(width: 220, height: 220)
                 }
-                Text("汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC 客户端登录，播放和歌单同步都靠它）。")
+                Text("汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（安卓机登录，播放和歌单同步都靠它）。")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)

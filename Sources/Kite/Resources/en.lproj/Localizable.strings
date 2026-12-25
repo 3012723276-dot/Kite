@@ -1036,7 +1036,6 @@
 
 "已登录（旧车机登录，请用汽水扫码重新登录）" = "Signed in (old car login — scan again with Soda QR)";
 
-"汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC 客户端登录，播放和歌单同步都靠它）。" = "Soda scan: use two devices and scan with the Soda Music app on the other device (PC client sign-in; playback and playlist sync rely on it).";
 
 "扫码已确认但没拿到登录态，请刷新二维码重试" = "Scan confirmed but no session was issued; refresh the QR code and retry";
 
@@ -1053,3 +1052,4 @@
 "抖音号 %@" = "Douyin %@";
 
 "只在本机保存和显示，不会上传到汽水音乐；「我的」里的汽水账号同步更新。" = "Saved and shown on this device only; never uploaded to Soda Music. The Soda account under Me updates too.";
+"汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（安卓机登录，播放和歌单同步都靠它）。" = "Soda scan: use two devices and scan with the Soda Music app on the other device (Android-device sign-in; playback and playlist sync rely on it).";

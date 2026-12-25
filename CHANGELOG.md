@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta30 - 2026-12-25
+
+### Changed
+- Soda Music sign-in and playback now present as an Android device (com.luna.music) instead of the PC client, the same bypass QQ Music uses for its Android channel: Android device registration, passport QR with Android parameters, and the first playback leg tries the Android identity (/luna/track and h5/track_v2 with Android client parameters and the session) before PC/h5/car. The PC QR still scanned to error_code=7 on device and the account's free_vip entitlement is a mobile one.
+- Account swipe-delete button is red on the platform accounts page and the account switcher.
+
+---
+
+### 变更
+- 汽水音乐登录和播放改成安卓机身份（com.luna.music），和 QQ音乐走安卓通道绕一下同理，不再用 PC 客户端：安卓设备注册、带安卓参数的 passport 取码/轮询，播放取链先走安卓身份（带安卓客户端参数和登录态的 /luna/track 与 h5/track_v2），再走 PC/h5/车机。PC 码真机扫了还是 error_code=7，而且账号的 free_vip 权益本来就是移动端的。
+- 平台账号页和账号切换的左滑删除按钮改红色。
+
 ## iOS 0.1.7-Beta29 - 2026-12-25
 
 ### Fixed
