@@ -62,12 +62,42 @@ struct MembershipBadgeInfo: Codable, Equatable {
 
 struct PlatformAccountInfo: Codable, Identifiable, Equatable {
     var platformID: String
+    /// Beta18 multi-account: which saved slot this is
+    /// (QQ uin / 汽水 uid / 网易云 userId). Empty for legacy.
+    var accountID: String = ""
     var nickname: String
     var avatarURL: String?
     var membership: MembershipBadgeInfo?
     var signature: String?
 
-    var id: String { platformID }
+    var id: String {
+        accountID.isEmpty ? platformID : "\(platformID):\(accountID)"
+    }
+
+    init(platformID: String, accountID: String = "",
+         nickname: String, avatarURL: String?,
+         membership: MembershipBadgeInfo?, signature: String?) {
+        self.platformID = platformID
+        self.accountID = accountID
+        self.nickname = nickname
+        self.avatarURL = avatarURL
+        self.membership = membership
+        self.signature = signature
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        platformID = try c.decode(String.self, forKey: .platformID)
+        accountID = try c.decodeIfPresent(
+            String.self, forKey: .accountID) ?? ""
+        nickname = try c.decode(String.self, forKey: .nickname)
+        avatarURL = try c.decodeIfPresent(
+            String.self, forKey: .avatarURL)
+        membership = try c.decodeIfPresent(
+            MembershipBadgeInfo.self, forKey: .membership)
+        signature = try c.decodeIfPresent(
+            String.self, forKey: .signature)
+    }
 
     /// Right-edge platform caption in the switcher list. MainActor
     /// because the plugin-name fallback reads `PluginManager.shared`
@@ -112,7 +142,7 @@ enum AccountSwitcherLogic {
         guard deletedPlatformID == selectedPlatformID else {
             return selectedPlatformID
         }
-        return remaining.first?.platformID
+        return remaining.first?.id
     }
 }
 
@@ -127,6 +157,26 @@ final class PlatformAccountProfileStore: ObservableObject {
     @Published private(set) var profiles: [String: PlatformAccountInfo]
     @Published private(set) var selectedPlatformID: String?
     @Published private(set) var isRefreshing = false
+    /// 汽水自定义头像（名字不自定义）；与服务器资料分开存，
+    /// refresh 不会冲掉。nil = 用服务器头像。
+    @Published private(set) var customSodaAvatarData: Data?
+    private static var customSodaAvatarURL: URL {
+        KitePaths.applicationSupport
+            .appendingPathComponent("AccountAvatars", isDirectory: true)
+            .appendingPathComponent("qishui-avatar.jpg")
+    }
+    func setCustomSodaAvatar(_ data: Data?) {
+        customSodaAvatarData = data
+        let url = Self.customSodaAvatarURL
+        if let data {
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 
     private static let profilesKey = "accountSwitcher.profiles"
     private static let selectedKey = "accountSwitcher.selectedPlatformID"
@@ -141,6 +191,8 @@ final class PlatformAccountProfileStore: ObservableObject {
         }
         selectedPlatformID = UserDefaults.standard.string(
             forKey: Self.selectedKey)
+        customSodaAvatarData = try? Data(
+            contentsOf: Self.customSodaAvatarURL)
     }
 
     func select(platformID: String) {
@@ -148,11 +200,34 @@ final class PlatformAccountProfileStore: ObservableObject {
         UserDefaults.standard.set(platformID, forKey: Self.selectedKey)
     }
 
+    /// Selects one saved account: makes its slot the platform's
+    /// active login (requests switch to it) and the header face.
+    /// NetEase swapping is handled by the switcher view, which
+    /// owns AccountStore.
+    func select(info: PlatformAccountInfo) {
+        switch info.platformID {
+        case QQMusicClient.platformID:
+            PlatformAccountStore.shared.activateQQAccount(
+                id: info.accountID)
+        case SodaMusicClient.platformID:
+            PlatformAccountStore.shared.activateQishuiAccount(
+                id: info.accountID)
+        default:
+            break
+        }
+        select(platformID: info.id)
+    }
+
     /// Drops a platform's cached profile (after sign-out/delete) and
     /// repairs the header selection against what remains signed in.
     func remove(platformID: String,
                 remaining: [PlatformAccountInfo]) {
+        if platformID.hasPrefix(SodaMusicClient.platformID) {
+            setCustomSodaAvatar(nil)
+        }
         profiles[platformID] = nil
+        // Beta18: platformID may carry the full account key.
+        profiles = profiles.filter { $0.key != platformID }
         saveProfiles()
         let next = AccountSwitcherLogic.selectionAfterDeleting(
             deletedPlatformID: platformID,
@@ -166,55 +241,82 @@ final class PlatformAccountProfileStore: ObservableObject {
         }
     }
 
-    /// Signed-in accounts in switcher order, built from live login
-    /// state plus cached profiles (placeholders until the first
-    /// refresh lands). NetEase comes from `AccountStore`; QQ/汽水
-    /// from their Keychain login states.
+    /// Beta18: ALL signed-in accounts in switcher order — every
+    /// saved slot per platform, not just the active one. Cached
+    /// profiles fill nickname/avatar/badge; placeholders until a
+    /// slot has been active and refreshed once.
     func accounts() -> [PlatformAccountInfo] {
         var result: [PlatformAccountInfo] = []
-        if let profile = AccountStore.shared.profile {
-            result.append(profiles["netease"] ?? PlatformAccountInfo(
-                platformID: "netease",
-                nickname: profile.nickname,
-                avatarURL: profile.avatarUrl,
-                membership: MembershipBadgeInfo.netease(
-                    vipType: profile.vipType),
-                signature: profile.signature))
+        let currentNeteaseID = AccountStore.shared.profile
+            .map { String($0.userId) }
+        var neteaseIDs = PlatformAccountStore.shared.neteaseAccountIDs
+        if let currentNeteaseID, !neteaseIDs.contains(currentNeteaseID) {
+            neteaseIDs.append(currentNeteaseID)
         }
-        if PlatformAccountStore.shared.hasQQCookie {
-            result.append(profiles[QQMusicClient.platformID]
-                ?? PlatformAccountInfo(
+        for id in neteaseIDs {
+            if id == currentNeteaseID,
+               let profile = AccountStore.shared.profile {
+                result.append(profiles["netease:\(id)"]
+                    ?? profiles["netease"] ?? PlatformAccountInfo(
+                        platformID: "netease", accountID: id,
+                        nickname: profile.nickname,
+                        avatarURL: profile.avatarUrl,
+                        membership: MembershipBadgeInfo.netease(
+                            vipType: profile.vipType),
+                        signature: profile.signature))
+            } else if let cached = profiles["netease:\(id)"] {
+                result.append(cached)
+            } else {
+                result.append(PlatformAccountInfo(
+                    platformID: "netease", accountID: id,
+                    nickname: String(localized: "网易云账号"),
+                    avatarURL: nil, membership: nil, signature: nil))
+            }
+        }
+        for id in PlatformAccountStore.shared.qqAccountIDs {
+            let key = "\(QQMusicClient.platformID):\(id)"
+            result.append(profiles[key]
+                ?? profiles[QQMusicClient.platformID].map {
+                    var info = $0; info.accountID = id; return info
+                } ?? PlatformAccountInfo(
                     platformID: QQMusicClient.platformID,
+                    accountID: id,
                     nickname: String(localized: "QQ音乐账号"),
-                    avatarURL: PlatformAccountStore.shared.qqUin.map {
-                        "https://q.qlogo.cn/headimg_dl?dst_uin=\($0)&spec=100"
-                    },
-                    membership: nil,
-                    signature: nil))
+                    avatarURL:
+                        "https://q.qlogo.cn/headimg_dl?dst_uin=\(id)&spec=100",
+                    membership: nil, signature: nil))
         }
-        if PlatformAccountStore.shared.hasQishuiCookie {
-            result.append(profiles[SodaMusicClient.platformID]
-                ?? PlatformAccountInfo(
+        for id in PlatformAccountStore.shared.qishuiAccountIDs {
+            let key = "\(SodaMusicClient.platformID):\(id)"
+            result.append(profiles[key]
+                ?? profiles[SodaMusicClient.platformID].map {
+                    var info = $0; info.accountID = id; return info
+                } ?? PlatformAccountInfo(
                     platformID: SodaMusicClient.platformID,
+                    accountID: id,
                     nickname: String(localized: "汽水音乐账号"),
-                    avatarURL: nil,
-                    membership: nil,
-                    signature: nil))
+                    avatarURL: nil, membership: nil, signature: nil))
         }
         return result
     }
 
-    /// Refreshes every signed-in platform's profile. Each platform
-    /// fails independently and silently — a failed refresh keeps
-    /// the cached profile rather than blanking the header.
+    /// Refreshes the ACTIVE account of each platform (the only
+    /// one requests can speak for); other slots keep their
+    /// cached profile. Also snapshots the current NetEase login
+    /// into its slot so a later login never kicks it out.
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
         if let profile = AccountStore.shared.profile {
+            PlatformAccountStore.shared.saveNeteaseAccount(
+                userID: profile.userId,
+                cookies: NeteaseClient.shared
+                    .authenticationCookies())
             var info = PlatformAccountInfo(
                 platformID: "netease",
+                accountID: String(profile.userId),
                 nickname: profile.nickname,
                 avatarURL: profile.avatarUrl,
                 membership: MembershipBadgeInfo.netease(
@@ -223,25 +325,21 @@ final class PlatformAccountProfileStore: ObservableObject {
             if let vip = await NeteaseAPI.vipMembership() {
                 info.membership = vip
             }
-            profiles["netease"] = info
-        } else {
-            profiles["netease"] = nil
+            profiles[info.id] = info
         }
 
-        if PlatformAccountStore.shared.hasQQCookie {
-            if let info = try? await QQMusicClient.accountProfile() {
-                profiles[QQMusicClient.platformID] = info
+        if let active = PlatformAccountStore.activeQQAccountID {
+            if var info = try? await QQMusicClient.accountProfile() {
+                info.accountID = active
+                profiles[info.id] = info
             }
-        } else {
-            profiles[QQMusicClient.platformID] = nil
         }
 
-        if PlatformAccountStore.shared.hasQishuiCookie {
-            if let info = try? await SodaMusicClient.accountProfile() {
-                profiles[SodaMusicClient.platformID] = info
+        if let active = PlatformAccountStore.activeQishuiAccountID {
+            if var info = try? await SodaMusicClient.accountProfile() {
+                info.accountID = active
+                profiles[info.id] = info
             }
-        } else {
-            profiles[SodaMusicClient.platformID] = nil
         }
 
         saveProfiles()

@@ -254,7 +254,7 @@ enum SodaMusicClient {
         }
         return scored
             .sorted { $0.score > $1.score }
-            .prefix(2)
+            .prefix(5)
             .map(\.ref)
     }
 
@@ -1802,6 +1802,16 @@ enum SodaMusicClient {
                    let wrapped = dict["avatar"] as? [String: Any],
                    let urls = wrapped["url_list"] as? [String] {
                     avatar = urls.first
+                }
+                // Luna 信封形状 url_avatar/avatar {uri,urls,...}
+                if avatar == nil {
+                    for key in ["url_avatar", "avatar"] {
+                        if let env = dict[key] as? [String: Any],
+                           let url = lunaImageURL(from: env) {
+                            avatar = url.absoluteString
+                            break
+                        }
+                    }
                 }
             }
             if membership == nil {

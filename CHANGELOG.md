@@ -11,6 +11,8 @@
 
 ### Added
 
+- Multiple accounts per platform can stay signed in at once （网易云音乐/QQ音乐/汽水音乐）: signing in another account adds it instead of kicking the previous one out, the account switcher lists every account, tapping one makes it that platform's active login, and deleting one leaves the others untouched.
+- Soda Music avatar can be customised (long-press the Soda Music account row in the switcher → 更换汽水头像； name stays as the platform reports); the server avatar envelope (url_avatar) is now parsed too instead of the default note.
 - The player menu gains a 播放页模式 submenu (all four modes, current checked), sharing the same setting as Settings → Appearance; switching takes effect immediately.
 
 ### Fixed
@@ -19,6 +21,10 @@
 - Douyin QR sign-in scanned but never reacted: the Douyin channel's status polling is risk-blocked (4031), so the Fanqie channel (whose polling answers normally) is tried first and a blocked channel auto-switches with a new code; risk/failure states are now prominent red text and polling errors are logged and shown instead of silently retrying.
 - Some tracks in 抖音收藏的音乐 could not play: those are Douyin-side originals/clips not in the Soda Music catalogue. media_type is now preserved and used when fetching the stream, and on failure Soda Music searches a same-name version in its own catalogue first, with a clear no-corresponding-version message when there is none.
 - Tracks from a platform playlist kept jumping to another platform's source (Soda Music playlists playing via QQ Music): the original platform is now always tried first and exhausted (retry, same-name fallback inside that platform) before any other source is considered; only when the original platform truly has no playable version does it fall back, with a toast naming the source used.
+
+- QQ Music membership badge never showed: the profile path returned before any membership query and the parser guessed field names. It now queries VipLogin vip_login_base and maps svip/HugeVip/vip + level to SVIP/豪华绿钻/绿钻， logging the flag values.
+- QQ Music listening duration never counted: the old imusic_tj payload was an invented web shape and HTTP 200 was taken as success. It now sends the Android listening pipeline (stat6, cmd=1, timekey, session uid/sid, vkey) and only a code==0 body counts; count and duration stages no longer block each other.
+- Soda Music tracks could still jump to QQ Music on any failure: cross-platform fallback is now gated on the original platform confirming no corresponding version, platform tracks no longer enter the unblock chain (QQ first), a manual source pin is cleared on a new queue, and fallback keeps the original track identity.
 
 ### Improved
 
@@ -29,6 +35,8 @@
 
 ### 新增
 
+- 三个平台都可同时登录多个账号（网易云音乐/QQ音乐/汽水音乐）：再登录一个账号是新增、不会把原来的挤下去；账号切换列表显示全部账号，点哪个哪个成为该平台当前登录，删一个不影响其他账号。
+- 汽水音乐头像可自定义（账号切换列表长按汽水音乐行→更换汽水头像；名字不自定义），服务器头像信封 url_avatar 也能解析，不再默认音符。
 - 播放页菜单新增「播放页模式」子菜单（四种模式全列、当前打勾），与设置→外观共用同一设置，切换即时生效。
 
 ### 修复
@@ -37,6 +45,10 @@
 - 抖音扫码扫了没反应：抖音通道状态轮询被风控（4031），改先走轮询正常的番茄通道，被拦自动换通道重新出码；风控/失败提示改醒目红字，轮询出错记日志并显示，不再静默重试。
 - 抖音收藏的音乐有些无法播放：那是抖音侧原声/剪辑、汽水音乐曲库没有。现保留 media_type 并按真实类型取链，失败先在汽水音乐内搜同名版本兜底，实在没有明确提示无对应版本。
 - 平台歌单的歌老跳到别的平台音源（汽水音乐歌单跳 QQ音乐）：现一律原平台优先并坚持到底（重试、原平台内同名兜底），原平台实在没有能播的版本才兜底其他源，并弹窗说明用了哪个音源。
+
+- QQ音乐会员标识不显示：资料路径提前返回、从没查会员接口且字段是猜的。现补查 VipLogin vip_login_base，按 svip/HugeVip/vip+等级映射 SVIP/豪华绿钻/绿钻，并打日志标志值。
+- QQ音乐听歌时长不计：旧 imusic_tj 是自创网页形状且 HTTP 200 就当成功。现改 Android 听歌流水（stat6、cmd=1、timekey、session uid/sid、vkey），只有包体 code==0 才算成功；次数与时长两阶段互不阻挡。
+- 汽水音乐的歌失败仍可能跳 QQ音乐：跨平台兜底现只在原平台确认无对应版本时才允许，平台曲目不再进解灰链（QQ 第一），手动钉选新队列清除，兜底保持原曲身份。
 
 ### 改进
 

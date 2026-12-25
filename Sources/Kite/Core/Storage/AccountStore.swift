@@ -69,6 +69,13 @@ final class AccountStore: ObservableObject {
             let fetched = try await NeteaseAPI.userAccount()
             guard generation == bootstrapGeneration, binding == NeteaseClient.shared.authenticationFingerprint else { return }
             applyProfile(fetched, binding: binding)
+            // Beta18 multi-account: snapshot this login into its
+            // slot immediately, so signing in another NetEase
+            // account later never kicks this one out.
+            PlatformAccountStore.shared.saveNeteaseAccount(
+                userID: fetched.userId,
+                cookies: NeteaseClient.shared
+                    .authenticationCookies())
             saveSnapshot()
             RunLogStore.shared.log(String(localized: "登录状态已恢复"), category: "account")
         } catch {

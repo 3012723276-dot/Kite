@@ -94,17 +94,172 @@ struct Beta15Tests {
         }
     }
 
-    @Test func qqListeningTimeXMLAndGzip() throws {
+    @Test func qqVipMembershipFromVipLoginBase() {
+        // Real vip_login_base shape: req_1.data.svip +
+        // identity.{vip,HugeVip,level}. Priority SVIP >
+        // 豪华绿钻 > 绿钻； all-zero means no badge.
+        let svip = """
+        {"code":0,"req_1":{"code":0,"data":{"svip":1,"star":0,
+         "identity":{"vip":1,"HugeVip":1,"level":7}}}}
+        """
+        let svipBadge = QQMusicClient.parseQQVipMembership(
+            Data(svip.utf8))
+        #expect(svipBadge?.kind == .qqSVIP)
+        #expect(svipBadge?.level == 7)
+
+        let huge = """
+        {"req_1":{"code":0,"data":{"svip":0,
+         "identity":{"vip":1,"HugeVip":1,"level":6}}}}
+        """
+        let hugeBadge = QQMusicClient.parseQQVipMembership(
+            Data(huge.utf8))
+        #expect(hugeBadge?.kind == .qqLuxuryGreenDiamond)
+        #expect(hugeBadge?.level == 6)
+
+        let green = """
+        {"req_1":{"code":0,"data":{"svip":0,
+         "identity":{"vip":1,"HugeVip":0,"level":5}}}}
+        """
+        let greenBadge = QQMusicClient.parseQQVipMembership(
+            Data(green.utf8))
+        #expect(greenBadge?.kind == .qqGreenDiamond)
+        #expect(greenBadge?.level == 5)
+
+        let none = """
+        {"req_1":{"code":0,"data":{"svip":0,
+         "identity":{"vip":0,"HugeVip":0,"level":0}}}}
+        """
+        #expect(QQMusicClient.parseQQVipMembership(
+            Data(none.utf8)) == nil)
+        #expect(QQMusicClient.parseQQVipMembership(
+            Data("{}".utf8)) == nil)
+        // Diagnostics distinguish a real 0 from a missing field.
+        #expect(QQMusicClient.qqVipDiagnostics(Data(svip.utf8))
+            .contains("svip=1"))
+        #expect(QQMusicClient.qqVipDiagnostics(Data("{}".utf8))
+            .contains("svip=-1"))
+    }
+
+    @Test func qqListeningTimeAndroidXML() throws {
+        // Android imusic_tj shape: comm elements + cid 228 +
+        // cmd=1 item with time/play_duration_mi/audiotime/
+        // timekey/string27 and the GetSession uid/sid.
+        let device = QQMusicClient.QQAndroidDevice(
+            openUDID: "oudid", openUDID2: "oudid2",
+            androidID: "aid123")
         let xml = QQMusicClient.listeningTimeXML(
-            uin: "123", authst: "k&\"", songID: "9",
-            songMid: "M1", seconds: 200, optime: 42)
-        #expect(xml.contains("<qq>123</qq>"))
-        #expect(xml.contains("playtime=\"200\""))
-        #expect(xml.contains("k&amp;&quot;"))
+            uin: "10001", authst: "k&\"", loginType: "2",
+            songID: "97773", seconds: 60,
+            audioDurationMS: 269_000, vkey: "vkey-fixture",
+            singerID: "4558", coSinger: "周杰伦",
+            optime: 1_700_000_000,
+            session: .init(uid: "session-uid", sid: "session-sid"),
+            device: device)
+        #expect(xml.contains("<qq>10001</qq>"))
+        #expect(xml.contains("<uid>session-uid</uid>"))
+        #expect(xml.contains("<sid>session-sid</sid>"))
+        #expect(xml.contains("<cid>228</cid>"))
+        #expect(xml.contains("<item cmd=\"1\""))
+        #expect(xml.contains("songid=\"97773\""))
+        #expect(xml.contains("time=\"60\""))
+        #expect(xml.contains("play_duration_mi=\"60000\""))
+        #expect(xml.contains("audiotime=\"269000\""))
+        #expect(xml.contains("vkey=\"vkey-fixture\""))
+        #expect(xml.contains("singerid=\"4558\""))
+        #expect(xml.contains("co_singer=\"周杰伦\""))
+        #expect(xml.contains("uid=\"session-uid\""))
+        // MD5("1700000000"+"60"+"10001"+salt) uppercase.
+        #expect(xml.contains(
+            "timekey=\"764718DCB914BD30359CD4FAA3ADAB03\""))
+        #expect(QQMusicClient.qqTimekey(
+            optime: 1_700_000_000, seconds: 60, uin: "10001")
+            == "764718DCB914BD30359CD4FAA3ADAB03")
+        // string27 = base64 scene JSON.
+        #expect(xml.contains(
+            "string27=\"eyJzY3JlZW5fb24iOjEsImFwcF9pbiI6MSwiYXBw"
+            + "X3RpbWUiOjYwLCJwbGF5cGFnZV90aW1lIjoyNH0=\""))
+        // authst is XML-escaped in the comm element.
+        #expect(xml.contains("<authst>k&amp;\"</authst>"))
+
         let gz = try #require(QQMusicClient.gzip(Data(xml.utf8)))
         #expect(Array(gz.prefix(3)) == [0x1f, 0x8b, 8])
         #expect(QQMusicClient.crc32(Data("123456789".utf8))
                 == 0xCBF4_3926)
+    }
+
+    @Test func qqImusicTjResponseDecoding() throws {
+        // 5 zero bytes + zlib JSON; only code==0 is success.
+        let ok = try #require(Data(base64Encoded:
+            "AAAAAAB4nKtWSs5PSVWyMtBRyi1OV7JSys9WqgUARkYGUQ=="))
+        #expect(QQMusicClient.parseImusicTjResponse(ok)
+                == QQMusicClient.ImusicTjResponse(code: 0, msg: "ok"))
+        let busy = try #require(Data(base64Encoded:
+            "AAAAAAB4nKtWSs5PSVWyMjTXUUotKsotTleyUkoqLa5UqgUAdqUIuw=="))
+        #expect(QQMusicClient.parseImusicTjResponse(busy)
+                == QQMusicClient.ImusicTjResponse(code: 17, msg: "busy"))
+        // Plain JSON tolerated; anything else is not success.
+        #expect(QQMusicClient.parseImusicTjResponse(
+            Data(#"{"code":0}"#.utf8))?.code == 0)
+        #expect(QQMusicClient.parseImusicTjResponse(
+            Data("plain text".utf8)) == nil)
+        #expect(QQMusicClient.parseImusicTjResponse(Data()) == nil)
+    }
+
+    @Test func qqAndroidSessionAndVkeyCache() throws {
+        let sessionJSON = """
+        {"code":0,"req_0":{"code":0,"data":
+         {"session":{"uid":"u1","sid":"s1"}}}}
+        """
+        #expect(QQMusicClient.parseQQAndroidSession(
+            Data(sessionJSON.utf8))
+            == QQMusicClient.QQAndroidSession(uid: "u1", sid: "s1"))
+        #expect(QQMusicClient.parseQQAndroidSession(
+            Data("{}".utf8)) == nil)
+
+        let url = try #require(URL(string:
+            "https://x.example/M500M1.mp3?guid=1&vkey=ABC123&uin=9"))
+        #expect(QQMusicClient.extractVkey(from: url) == "ABC123")
+        let bare = try #require(URL(string: "https://x.example/a.mp3"))
+        #expect(QQMusicClient.extractVkey(from: bare) == nil)
+
+        let suite = "qq-vkey-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        QQMusicClient.cacheVkey("ABC123", songMid: "M1",
+                                defaults: defaults)
+        #expect(QQMusicClient.cachedVkey(
+            songMid: "M1", defaults: defaults) == "ABC123")
+        // Device identity persists across calls.
+        let first = QQMusicClient.qqAndroidDevice(defaults: defaults)
+        let second = QQMusicClient.qqAndroidDevice(defaults: defaults)
+        #expect(first == second)
+        #expect(!first.openUDID.isEmpty)
+    }
+
+    @Test func qqOutboxOldJSONDecodesAndMergesNewFields() throws {
+        // Outbox JSON from older builds lacks the Android item
+        // fields; optional fields must still decode.
+        let old = """
+        [{"id":"\(UUID().uuidString)","uin":"1","songMid":"m1",
+          "songID":"10","seconds":60,"lastTime":1000,
+          "countDone":false,"durationDone":false}]
+        """
+        let decoded = try JSONDecoder().decode(
+            [QQMusicClient.PlayReportEntry].self,
+            from: Data(old.utf8))
+        #expect(decoded.count == 1)
+        #expect(decoded.first?.vkey == nil)
+        #expect(decoded.first?.audioDurationMS == nil)
+
+        let entry = QQMusicClient.PlayReportEntry(
+            uin: "1", songMid: "m1", songID: "10", seconds: 60,
+            lastTime: 1000, audioDurationMS: 269_000,
+            vkey: "vk", singerID: "4558", coSinger: "周杰伦")
+        let merged = QQMusicClient.mergePlayReports([entry])
+        #expect(merged.first?.audioDurationMS == 269_000)
+        #expect(merged.first?.vkey == "vk")
+        #expect(merged.first?.singerID == "4558")
+        #expect(merged.first?.coSinger == "周杰伦")
     }
 
     @Test func qqVkeyFilenamesIncludeM4a() {

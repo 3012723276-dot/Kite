@@ -504,6 +504,47 @@ enum QQMusicClient {
         return guid
     }
 
+    /// `vkey` query value of an issued purl
+    /// (`…mp3?guid=…&vkey=…&uin=…`), nil when absent.
+    static func extractVkey(from url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first { $0.name == "vkey" }?
+            .value
+            .flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private static let vkeyCacheKey = "qqVkeyCache.v1"
+    private static let vkeyCacheLock = NSLock()
+
+    /// Last issued vkey per songMid, persisted so a play that
+    /// finishes after an app restart can still report duration
+    /// with it. Bounded; the just-added entry is never evicted.
+    static func cacheVkey(_ vkey: String?, songMid: String,
+                          defaults: UserDefaults = .standard) {
+        guard let vkey, !vkey.isEmpty else { return }
+        vkeyCacheLock.lock()
+        defer { vkeyCacheLock.unlock() }
+        var cache = defaults.dictionary(forKey: vkeyCacheKey)
+            as? [String: String] ?? [:]
+        cache[songMid] = vkey
+        while cache.count > 200,
+              let victim = cache.keys.first(where: { $0 != songMid }) {
+            cache.removeValue(forKey: victim)
+        }
+        defaults.set(cache, forKey: vkeyCacheKey)
+    }
+
+    static func cachedVkey(songMid: String,
+                           defaults: UserDefaults = .standard)
+        -> String? {
+        vkeyCacheLock.lock()
+        defer { vkeyCacheLock.unlock() }
+        let cache = defaults.dictionary(forKey: vkeyCacheKey)
+            as? [String: String] ?? [:]
+        return cache[songMid].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// vkey comm in the shape the web player sends (cv 0, not the
     /// desktop-search cv): mismatched comm makes QQ answer VIP
     /// songs with an empty purl despite a valid musickey.
@@ -552,6 +593,9 @@ enum QQMusicClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let data = try await fetch(request)
         let url = try parseVkey(data)
+        // Cache the issued vkey for the Android listening-time
+        // report, which carries it as the item's `vkey` attr.
+        cacheVkey(extractVkey(from: url), songMid: songMid)
         // 真取链降档： QQ sometimes issues a purl whose CDN file
         // does not exist (publicly measured on RS01); handing
         // that dead link to the player fails the whole QQ source
@@ -923,15 +967,22 @@ enum QQMusicClient {
     }
 
     /// Signed-in account profile (nickname/avatar/绿钻·SVIP level)
-    /// for the account switcher. Tries the musicu login-user-info
-    /// module first, then the profile-homepage payload; the parser
-    /// is tolerant about field spellings, and a payload with no
-    /// usable profile still yields a placeholder account (QQ avatar
-    /// by uin) rather than an error — never a fabricated level.
+    /// for the account switcher. Nickname/avatar come from the
+    /// musicu login-user-info module, falling back to the
+    /// profile-homepage payload, then a placeholder account (QQ
+    /// avatar by uin). Membership is merged in afterwards from
+    /// `VipLogin.VipLoginInter/vip_login_base` — the only payload
+    /// that actually carries the 绿钻/SVIP flags. The previous
+    /// shape returned as soon as a nickname was found and read
+    /// guessed vip field spellings off the profile payload, so
+    /// membership was always nil on device. A vip-login failure
+    /// keeps the nickname profile with no badge, never a
+    /// fabricated level.
     static func accountProfile() async throws -> PlatformAccountInfo {
         guard let uin = PlatformAccountStore.storedQQUin else {
             throw ClientError.badResponse
         }
+        var info: PlatformAccountInfo?
         var request = URLRequest(
             url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
         request.httpMethod = "POST"
@@ -947,35 +998,114 @@ enum QQMusicClient {
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
         if let data = try? await fetch(request),
-           let info = parseAccountProfile(data, uin: uin),
-           info.nickname != String(localized: "QQ音乐账号") {
-            return info
+           let parsed = parseAccountProfile(data, uin: uin),
+           parsed.nickname != String(localized: "QQ音乐账号") {
+            info = parsed
         }
-        // Fall back to the profile-homepage payload (creator block).
-        var components = URLComponents(
-            string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
-        components.queryItems = [
-            .init(name: "g_tk", value: String(gTK)),
-            .init(name: "inCharset", value: "utf-8"),
-            .init(name: "outCharset", value: "utf-8"),
-            .init(name: "notice", value: "0"),
-            .init(name: "format", value: "json"),
-            .init(name: "platform", value: "h5"),
-            .init(name: "needNewCode", value: "1"),
-            .init(name: "cid", value: "205360838"),
-            .init(name: "ct", value: "20"),
-            .init(name: "userid", value: uin),
-            .init(name: "reqfrom", value: "1"),
-            .init(name: "reqtype", value: "0"),
-        ]
-        let data = try await fetch(components.url!)
-        return parseAccountProfile(data, uin: uin)
-            ?? PlatformAccountInfo(
-                platformID: platformID,
-                nickname: String(localized: "QQ音乐账号"),
-                avatarURL: "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=100",
-                membership: nil,
-                signature: nil)
+        if info == nil {
+            // Fall back to the profile-homepage payload (creator block).
+            var components = URLComponents(
+                string: "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")!
+            components.queryItems = [
+                .init(name: "g_tk", value: String(gTK)),
+                .init(name: "inCharset", value: "utf-8"),
+                .init(name: "outCharset", value: "utf-8"),
+                .init(name: "notice", value: "0"),
+                .init(name: "format", value: "json"),
+                .init(name: "platform", value: "h5"),
+                .init(name: "needNewCode", value: "1"),
+                .init(name: "cid", value: "205360838"),
+                .init(name: "ct", value: "20"),
+                .init(name: "userid", value: uin),
+                .init(name: "reqfrom", value: "1"),
+                .init(name: "reqtype", value: "0"),
+            ]
+            let data = try await fetch(components.url!)
+            info = parseAccountProfile(data, uin: uin)
+                ?? PlatformAccountInfo(
+                    platformID: platformID,
+                    nickname: String(localized: "QQ音乐账号"),
+                    avatarURL: "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=100",
+                    membership: nil,
+                    signature: nil)
+        }
+        var result = info!
+        // Membership merge: vip_login_base is authoritative for
+        // the badge; its absence/failure leaves membership nil.
+        do {
+            let data = try await musicu(
+                module: "VipLogin.VipLoginInter",
+                method: "vip_login_base", param: [:])
+            await logInfo(
+                "QQ会员标识 vip_login_base：\(qqVipDiagnostics(data))")
+            if let membership = parseQQVipMembership(data) {
+                result.membership = membership
+            }
+        } catch {
+            await logFailure(
+                "QQ会员标识 vip_login_base 失败："
+                + error.localizedDescription + "，本轮不显示会员标识")
+        }
+        return result
+    }
+
+    /// Membership from `vip_login_base` (`req_1.data`): top-level
+    /// `svip` plus the `identity` block (`vip` / `HugeVip` /
+    /// `level`) — the real field spellings (public reference:
+    /// YAQMC/qm-api-rs user module, reimplemented). Priority
+    /// SVIP > 豪华绿钻 > 绿钻； level is `identity.level` when
+    /// positive. All flags zero/missing means no membership.
+    static func parseQQVipMembership(
+        _ data: Data
+    ) -> MembershipBadgeInfo? {
+        let flags = qqVipFlags(data)
+        let level = flags.level.flatMap { $0 > 0 ? $0 : nil }
+        if (flags.svip ?? 0) > 0 {
+            return MembershipBadgeInfo(kind: .qqSVIP, level: level)
+        }
+        if (flags.hugeVip ?? 0) > 0 {
+            return MembershipBadgeInfo(
+                kind: .qqLuxuryGreenDiamond, level: level)
+        }
+        if (flags.vip ?? 0) > 0 {
+            return MembershipBadgeInfo(
+                kind: .qqGreenDiamond, level: level)
+        }
+        return nil
+    }
+
+    /// Raw vip_login_base flags; nil = field absent (logged as
+    /// -1 so a missing field is distinguishable from a real 0).
+    static func qqVipFlags(
+        _ data: Data
+    ) -> (svip: Int?, hugeVip: Int?, vip: Int?, level: Int?) {
+        guard let root = try? jsonObject(data) else {
+            return (nil, nil, nil, nil)
+        }
+        var payload = dict(dict(root["req_1"])["data"])
+        if payload.isEmpty {
+            payload = dict(dict(root["req_0"])["data"])
+        }
+        if payload.isEmpty { payload = dict(root["data"]) }
+        let identity = dict(payload["identity"])
+        return (int(payload, ["svip"]),
+                int(identity, ["HugeVip"]),
+                int(identity, ["vip"]),
+                int(identity, ["level"]))
+    }
+
+    /// One-line flag summary for the run log (values are
+    /// membership flags/level only, no credentials).
+    static func qqVipDiagnostics(_ data: Data) -> String {
+        let flags = qqVipFlags(data)
+        func show(_ value: Int?) -> String {
+            value.map(String.init) ?? "-1(缺失)"
+        }
+        return "code=\(musicuCode(data).map(String.init) ?? "无")"
+            + " svip=\(show(flags.svip))"
+            + " identity.HugeVip=\(show(flags.hugeVip))"
+            + " identity.vip=\(show(flags.vip))"
+            + " identity.level=\(show(flags.level))"
     }
 
     // MARK: - Listening report + play reporting
@@ -1168,6 +1298,13 @@ enum QQMusicClient {
         var lastTime: Int
         var countDone: Bool = false
         var durationDone: Bool = false
+        // Android imusic_tj item fields captured at finish time.
+        // Optional so outbox JSON written by older builds (which
+        // lacks them) still decodes.
+        var audioDurationMS: Int? = nil
+        var vkey: String? = nil
+        var singerID: String? = nil
+        var coSinger: String? = nil
     }
 
     private static let playReportOutboxKey = "qqPlayReportOutbox.v1"
@@ -1208,6 +1345,10 @@ enum QQMusicClient {
         var entryIDs: [UUID]
         var countPending: Bool
         var durationPending: Bool
+        var audioDurationMS: Int? = nil
+        var vkey: String? = nil
+        var singerID: String? = nil
+        var coSinger: String? = nil
     }
 
     static func mergePlayReports(
@@ -1234,6 +1375,16 @@ enum QQMusicClient {
                 || !entry.countDone
             merged.durationPending = merged.durationPending
                 || !entry.durationDone
+            if merged.audioDurationMS == nil {
+                merged.audioDurationMS = entry.audioDurationMS
+            }
+            if merged.vkey == nil { merged.vkey = entry.vkey }
+            if merged.singerID == nil {
+                merged.singerID = entry.singerID
+            }
+            if merged.coSinger == nil {
+                merged.coSinger = entry.coSinger
+            }
             bySong[entry.songMid] = merged
         }
         return order.compactMap { bySong[$0] }
@@ -1260,7 +1411,11 @@ enum QQMusicClient {
             uin: uin, songMid: ref.trackID,
             songID: ref.extra?["songID"],
             seconds: seconds,
-            lastTime: Int(Date().timeIntervalSince1970)))
+            lastTime: Int(Date().timeIntervalSince1970),
+            audioDurationMS: ref.durationMS,
+            vkey: cachedVkey(songMid: ref.trackID),
+            singerID: ref.extra?["singerID"],
+            coSinger: ref.artist.isEmpty ? nil : ref.artist))
         // Bound the queue: a permanently failing account must
         // not grow it without limit (oldest plays drop first).
         if entries.count > 500 {
@@ -1307,16 +1462,30 @@ enum QQMusicClient {
         }
     }
 
-    /// One merged song: count stage, then duration stage, each
-    /// persisted as done before the next is attempted. Returns
-    /// whether any stage completed (or the entry was dropped).
+    /// One merged song: count stage and duration stage are
+    /// independent — a count failure (read-back refused, write
+    /// rejected, verify mismatch) must not block the duration
+    /// stage, and vice versa. Each succeeded stage is persisted
+    /// before the next is attempted; entries drop only when
+    /// both stages are done. Returns whether any stage
+    /// completed (or the entry was dropped).
     private static func uploadPlayReport(
         _ merged: MergedPlayReport, uin: String
     ) async -> Bool {
         var songID = merged.songID ?? ""
-        if songID.isEmpty,
+        var audioDurationMS = merged.audioDurationMS
+        var singerID = merged.singerID
+        var coSinger = merged.coSinger
+        if songID.isEmpty || audioDurationMS == nil,
            let full = await songDetail(mid: merged.songMid) {
-            songID = full.extra?["songID"] ?? ""
+            if songID.isEmpty { songID = full.extra?["songID"] ?? "" }
+            if audioDurationMS == nil {
+                audioDurationMS = full.durationMS
+            }
+            if singerID == nil { singerID = full.extra?["singerID"] }
+            if coSinger == nil, !full.artist.isEmpty {
+                coSinger = full.artist
+            }
         }
         guard !songID.isEmpty else {
             await logFailure(
@@ -1324,75 +1493,91 @@ enum QQMusicClient {
             return false
         }
         var progressed = false
+        var countOK = !merged.countPending
         if merged.countPending {
-            // Read-back must succeed before writing: the write
-            // is absolute-value, so a failed read must never
-            // become listenCnt=plays over the real count. A song
-            // absent from a successful read legitimately starts
-            // at 0.
-            guard let rows = try? await recentPlayRowsAll() else {
-                await logFailure(
-                    "QQ播放次数上报待重试：回读最近播放失败 songmid=\(merged.songMid)")
-                return progressed
+            countOK = await uploadPlayCount(merged, songID: songID)
+            if countOK {
+                markPlayReportStage(
+                    ids: merged.entryIDs, count: true, songID: songID)
+                progressed = true
             }
-            let current = rows.first {
-                $0.ref.trackID == merged.songMid
-            }?.plays ?? 0
-            let body = playReportBody(
-                songMid: merged.songMid, songID: songID,
-                listenCnt: current + merged.plays,
-                lastTime: merged.lastTime)
-            do {
-                let data = try await musicu(
-                    module: "music.musicasset.PlayRecentlyWrite",
-                    method: "ReportPlayRecentlyInfo", param: body)
-                guard musicuCode(data) == 0 else {
-                    await logFailure(
-                        "QQ播放次数上报被拒 songmid=\(merged.songMid) "
-                        + "code=\(musicuCode(data).map(String.init) ?? "无")，待重试")
-                    return progressed
-                }
-            } catch {
-                await logFailure(
-                    "QQ播放次数上报失败 songmid=\(merged.songMid)："
-                    + error.localizedDescription + "，待重试")
-                return progressed
-            }
-            // code 0 alone is not proof (QQ silently drops
-            // writes it dislikes): read back and only mark
-            // done when listenCnt actually reached the target.
-            let verify = (try? await recentPlayRowsAll())?
-                .first { $0.ref.trackID == merged.songMid }?.plays ?? 0
-            guard verify >= current + merged.plays else {
-                await logFailure(
-                    "QQ播放次数上报未生效 songmid=\(merged.songMid) "
-                    + "目标\(current + merged.plays) 回读\(verify)，待重试")
-                return progressed
-            }
-            markPlayReportStage(
-                ids: merged.entryIDs, count: true, songID: songID)
-            progressed = true
-            await logInfo(
-                "QQ播放次数上报成功 songmid=\(merged.songMid) "
-                + "listenCnt=\(current + merged.plays)"
-                + "（本机新增\(merged.plays)次）")
         }
+        var durationOK = !merged.durationPending
         if merged.durationPending {
-            let ok = await reportListeningTime(
+            durationOK = await reportListeningTime(
                 songMid: merged.songMid, songID: songID,
-                seconds: merged.seconds)
-            guard ok else { return progressed }
-            markPlayReportStage(
-                ids: merged.entryIDs, count: false, songID: songID)
-            progressed = true
+                seconds: merged.seconds,
+                audioDurationMS: audioDurationMS,
+                vkey: merged.vkey, singerID: singerID,
+                coSinger: coSinger)
+            if durationOK {
+                markPlayReportStage(
+                    ids: merged.entryIDs, count: false,
+                    songID: songID)
+                progressed = true
+            }
         }
-        // Both stages done: drop the merged entries.
-        playReportLock.lock()
-        var entries = loadPlayReportOutbox()
-        let done = Set(merged.entryIDs)
-        entries.removeAll { done.contains($0.id) }
-        savePlayReportOutbox(entries)
-        playReportLock.unlock()
+        if countOK, durationOK {
+            playReportLock.lock()
+            var entries = loadPlayReportOutbox()
+            let done = Set(merged.entryIDs)
+            entries.removeAll { done.contains($0.id) }
+            savePlayReportOutbox(entries)
+            playReportLock.unlock()
+            return true
+        }
+        return progressed
+    }
+
+    /// Count stage only: read back, absolute-value write,
+    /// read back again to verify. False (retry later) on any
+    /// failure; never writes listenCnt over a failed read.
+    private static func uploadPlayCount(
+        _ merged: MergedPlayReport, songID: String
+    ) async -> Bool {
+        guard let rows = try? await recentPlayRowsAll() else {
+            await logFailure(
+                "QQ播放次数上报待重试：回读最近播放失败 songmid=\(merged.songMid)")
+            return false
+        }
+        let current = rows.first {
+            $0.ref.trackID == merged.songMid
+        }?.plays ?? 0
+        let body = playReportBody(
+            songMid: merged.songMid, songID: songID,
+            listenCnt: current + merged.plays,
+            lastTime: merged.lastTime)
+        do {
+            let data = try await musicu(
+                module: "music.musicasset.PlayRecentlyWrite",
+                method: "ReportPlayRecentlyInfo", param: body)
+            guard musicuCode(data) == 0 else {
+                await logFailure(
+                    "QQ播放次数上报被拒 songmid=\(merged.songMid) "
+                    + "code=\(musicuCode(data).map(String.init) ?? "无")，待重试")
+                return false
+            }
+        } catch {
+            await logFailure(
+                "QQ播放次数上报失败 songmid=\(merged.songMid)："
+                + error.localizedDescription + "，待重试")
+            return false
+        }
+        // code 0 alone is not proof (QQ silently drops
+        // writes it dislikes): read back and only mark
+        // done when listenCnt actually reached the target.
+        let verify = (try? await recentPlayRowsAll())?
+            .first { $0.ref.trackID == merged.songMid }?.plays ?? 0
+        guard verify >= current + merged.plays else {
+            await logFailure(
+                "QQ播放次数上报未生效 songmid=\(merged.songMid) "
+                + "目标\(current + merged.plays) 回读\(verify)，待重试")
+            return false
+        }
+        await logInfo(
+            "QQ播放次数上报成功 songmid=\(merged.songMid) "
+            + "listenCnt=\(current + merged.plays)"
+            + "（本机新增\(merged.plays)次）")
         return true
     }
 
@@ -1435,90 +1620,412 @@ enum QQMusicClient {
         return parseRecentPlayCounts(data)
     }
 
-    /// Listening-time channel: the web player's statistics
-    /// gateway (stat.y.qq.com/3g/fcgi-bin/imusic_tj, verified in
-    /// the y.qq.com bundle 2026-12-24) takes gzip-compressed XML:
-    /// <root><uid/><cv/><ct/><qq/><cid>228</cid><authst/>
-    /// <item optime QQ cmd id songid songmid playtime/></root>.
-    /// Recent-play writes carry no duration, so without this the
-    /// account's listening time never moves. Result is logged
-    /// (HTTP + body prefix) for on-device verification.
+    // MARK: - Android listening-time report (imusic_tj)
+    //
+    // The web statistics gateway shape used before
+    // (stat.y.qq.com/3g, cmd=1000011) never moved QQ's
+    // listening time. The Android client instead posts
+    // gzip XML to stat6.y.qq.com/android/fcgi-bin/imusic_tj
+    // with a cmd=1 item (time / play_duration_mi / audiotime /
+    // timekey / string27), an Android comm block carrying the
+    // GetSession uid/sid, and a persistent device identity;
+    // the reply is 5 zero bytes + zlib JSON whose code==0 is
+    // the only success signal. Interface shape from the public
+    // YAQMC/qm-api-rs play-report module, reimplemented.
+    // QIMEI is not implemented (QIMEI36 stays empty) — if QQ
+    // rejects on that, the logged code will say so and the
+    // outbox keeps retrying instead of marking done.
+
+    /// Persistent Android device identity for the report comm.
+    /// Generated once and stored, so uid/sid and the stat
+    /// gateway see a stable device across launches.
+    struct QQAndroidDevice: Equatable {
+        var openUDID: String
+        var openUDID2: String
+        var androidID: String
+        var model: String = "Pixel 8"
+        var osVersion: String = "14"
+    }
+
+    static func qqAndroidDevice(
+        defaults: UserDefaults = .standard
+    ) -> QQAndroidDevice {
+        func persisted(_ key: String, make: () -> String) -> String {
+            if let saved = defaults.string(forKey: key),
+               !saved.isEmpty {
+                return saved
+            }
+            let value = make()
+            defaults.set(value, forKey: key)
+            return value
+        }
+        func hexID(_ length: Int) -> String {
+            String(UUID().uuidString
+                .replacingOccurrences(of: "-", with: "")
+                .lowercased().prefix(length))
+        }
+        return QQAndroidDevice(
+            openUDID: persisted("qqAndroidOpenUDID") { hexID(32) },
+            openUDID2: persisted("qqAndroidOpenUDID2") { hexID(32) },
+            androidID: persisted("qqAndroidAid") { hexID(16) })
+    }
+
+    /// GetSession uid/sid pair for the Android comm.
+    struct QQAndroidSession: Equatable {
+        var uid: String
+        var sid: String
+    }
+
+    private static let androidSessionLock = NSLock()
+
+    /// Cached session for this uin (24h), else a fresh
+    /// `music.getSession.session/GetSession` with the Android
+    /// comm. Nil on failure — the caller still attempts the
+    /// report with empty uid/sid and lets the gateway code
+    /// decide (success is never assumed).
+    static func qqAndroidSession(
+        uin: String, authst: String, loginType: String?,
+        cookie: String, device: QQAndroidDevice
+    ) async -> QQAndroidSession? {
+        let defaults = UserDefaults.standard
+        androidSessionLock.lock()
+        let cachedUin = defaults.string(forKey: "qqAndroidSessionUin")
+        let cachedUID = defaults.string(forKey: "qqAndroidSessionUID")
+        let cachedSID = defaults.string(forKey: "qqAndroidSessionSID")
+        let cachedAt = defaults.integer(forKey: "qqAndroidSessionAt")
+        androidSessionLock.unlock()
+        let now = Int(Date().timeIntervalSince1970)
+        if cachedUin == uin, let cachedUID, !cachedUID.isEmpty,
+           let cachedSID, !cachedSID.isEmpty,
+           now - cachedAt < 86_400 {
+            return QQAndroidSession(uid: cachedUID, sid: cachedSID)
+        }
+        var comm: [String: Any] = [:]
+        for (key, value) in androidComm(
+            uin: uin, authst: authst, loginType: loginType,
+            device: device, session: nil, optime: now) {
+            comm[key] = value
+        }
+        var request = URLRequest(
+            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: [
+                "comm": comm,
+                "req_0": [
+                    "module": "music.getSession.session",
+                    "method": "GetSession",
+                    "param": ["uid": "", "vkey": 0, "caller": 0],
+                ],
+            ])
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(
+            "QQMusic 20090008(android \(device.osVersion))",
+            forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared
+                .data(for: request)
+            let http = (response as? HTTPURLResponse)?
+                .statusCode ?? -1
+            guard (200..<300).contains(http),
+                  let session = parseQQAndroidSession(data) else {
+                await logFailure(
+                    "QQ GetSession 失败：HTTP \(http)，"
+                    + "时长上报将以空 uid/sid 尝试")
+                return nil
+            }
+            androidSessionLock.lock()
+            defaults.set(uin, forKey: "qqAndroidSessionUin")
+            defaults.set(session.uid, forKey: "qqAndroidSessionUID")
+            defaults.set(session.sid, forKey: "qqAndroidSessionSID")
+            defaults.set(now, forKey: "qqAndroidSessionAt")
+            androidSessionLock.unlock()
+            await logInfo("QQ GetSession 成功，uid/sid 已缓存")
+            return session
+        } catch {
+            await logFailure(
+                "QQ GetSession 失败：\(error.localizedDescription)，"
+                + "时长上报将以空 uid/sid 尝试")
+            return nil
+        }
+    }
+
+    /// `req_0.data.session.{uid,sid}` (req_1/root tolerated).
+    static func parseQQAndroidSession(
+        _ data: Data
+    ) -> QQAndroidSession? {
+        guard let root = try? jsonObject(data) else { return nil }
+        for box in [dict(root["req_0"]), dict(root["req_1"]), root] {
+            let session = dict(dict(box["data"])["session"])
+            if let uid = string(session, ["uid"]),
+               let sid = string(session, ["sid"]) {
+                return QQAndroidSession(uid: uid, sid: sid)
+            }
+        }
+        return nil
+    }
+
+    /// Android comm as ordered pairs (XML root element order
+    /// follows it). All values are strings, as the Android
+    /// client sends them. uid/sid keys appear only with a
+    /// session, matching GetSession's own comm.
+    static func androidComm(
+        uin: String, authst: String, loginType: String?,
+        device: QQAndroidDevice, session: QQAndroidSession?,
+        optime: Int
+    ) -> [(String, String)] {
+        var comm: [(String, String)] = [
+            ("ct", "11"), ("cv", "20090008"), ("v", "20090008"),
+            ("chid", "10003505"), ("qq", uin), ("authst", authst),
+            ("tmeAppID", "qqmusic"),
+            ("tmeLoginType", loginType ?? "2"),
+            ("traceid", "10002_\(uin)_\(optime)"),
+            ("QIMEI36", ""),
+            ("OpenUDID", device.openUDID),
+            ("udid", device.openUDID),
+        ]
+        if let session { comm.append(("uid", session.uid)) }
+        comm.append(("OpenUDID2", device.openUDID2))
+        if let session { comm.append(("sid", session.sid)) }
+        comm.append(("aid", device.androidID))
+        comm.append(("os_ver", device.osVersion))
+        comm.append(("phonetype", device.model))
+        return comm
+    }
+
+    /// `timekey` checksum: uppercase MD5 of
+    /// optime + playedSeconds + uin + salt (Android client
+    /// salt, public in qm-api-rs).
+    static func qqTimekey(optime: Int, seconds: Int,
+                          uin: String) -> String {
+        let raw = "\(optime)\(seconds)\(uin)gk2$Lh-&l4#!4iow"
+        return Insecure.MD5.hash(data: Data(raw.utf8))
+            .map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// Listening-time upload (Android imusic_tj). True only
+    /// when the gateway answers HTTP 2xx AND its decoded
+    /// business code is 0; anything else stays in the outbox.
     @discardableResult
-    static func reportListeningTime(songMid: String,
-                                    songID: String,
-                                    seconds: Int) async -> Bool {
+    static func reportListeningTime(
+        songMid: String, songID: String, seconds: Int,
+        audioDurationMS: Int? = nil, vkey: String? = nil,
+        singerID: String? = nil, coSinger: String? = nil
+    ) async -> Bool {
         guard let uin = PlatformAccountStore.storedQQUin,
               let cookie = PlatformAccountStore.storedQQCookie
         else { return false }
+        guard (1...86_400).contains(seconds),
+              let songIDValue = Int(songID), songIDValue > 0 else {
+            await logFailure(
+                "QQ听歌时长上报跳过：参数无效 songid=\(songID) 秒数=\(seconds)")
+            return false
+        }
         let fields = PlatformAccountStore.cookieFields(cookie)
         let authst = fields["qm_keyst"] ?? fields["qqmusic_key"] ?? ""
+        let loginType = fields["tmeLoginType"] ?? fields["login_type"]
+        let device = qqAndroidDevice()
+        let session = await qqAndroidSession(
+            uin: uin, authst: authst, loginType: loginType,
+            cookie: cookie, device: device)
+        let optime = Int(Date().timeIntervalSince1970)
+        let resolvedVkey = vkey ?? cachedVkey(songMid: songMid) ?? ""
         let xml = listeningTimeXML(
-            uin: uin, authst: authst, songID: songID,
-            songMid: songMid, seconds: seconds,
-            optime: Int(Date().timeIntervalSince1970))
+            uin: uin, authst: authst, loginType: loginType,
+            songID: songID, seconds: seconds,
+            audioDurationMS: audioDurationMS ?? seconds * 1000,
+            vkey: resolvedVkey, singerID: singerID ?? "0",
+            coSinger: coSinger ?? "", optime: optime,
+            session: session, device: device)
         guard let gz = gzip(Data(xml.utf8)),
               let url = URL(string:
-                "https://stat.y.qq.com/3g/fcgi-bin/imusic_tj")
+                "https://stat6.y.qq.com/android/fcgi-bin/imusic_tj")
         else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = gz
         request.timeoutInterval = 10
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        request.setValue("https://y.qq.com/",
-                         forHTTPHeaderField: "Referer")
+        request.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
         request.setValue("application/octet-stream",
                          forHTTPHeaderField: "Content-Type")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue(
+            "QQMusic 20090008(android \(device.osVersion))",
+            forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await URLSession.shared
                 .data(for: request)
             let http = (response as? HTTPURLResponse)?
                 .statusCode ?? -1
-            let prefix = String(data: data.prefix(80),
-                                encoding: .utf8) ?? "binary"
-            await MainActor.run {
-                RunLogStore.shared.log(
-                    "QQ听歌时长上报 imusic_tj：HTTP \(http)，"
-                    + "秒数 \(seconds)，authst有=\(!authst.isEmpty)，"
-                    + "回包 \(prefix)",
-                    level: .info, category: "qqmusic")
-            }
-            return (200..<300).contains(http)
+            let decoded = parseImusicTjResponse(data)
+            let ok = (200..<300).contains(http)
+                && decoded?.code == 0
+            await logInfo(
+                "QQ听歌时长上报 imusic_tj：HTTP \(http)，"
+                + "code=\(decoded.map { String($0.code) } ?? "解码失败")"
+                + (decoded?.msg.isEmpty == false
+                   ? " msg=\(decoded!.msg)" : "")
+                + "，秒数 \(seconds)，songid=\(songID)，"
+                + "authst有=\(!authst.isEmpty)，"
+                + "uid/sid有=\(session != nil)，"
+                + "vkey有=\(!resolvedVkey.isEmpty)，"
+                + (ok ? "已确认" : "未确认，待重试"))
+            return ok
         } catch {
-            await MainActor.run {
-                RunLogStore.shared.log(
-                    "QQ听歌时长上报失败：\(error.localizedDescription)",
-                    level: .warning, category: "qqmusic")
-            }
+            await logFailure(
+                "QQ听歌时长上报失败：\(error.localizedDescription)，待重试")
             return false
         }
     }
 
-    /// Pure XML builder (testable) for imusic_tj.
-    static func listeningTimeXML(uin: String, authst: String,
-                                 songID: String, songMid: String,
-                                 seconds: Int, optime: Int) -> String {
-        func esc(_ v: String) -> String {
+    /// Pure XML builder (testable): Android comm elements +
+    /// cid 228 + one cmd=1 item.
+    static func listeningTimeXML(
+        uin: String, authst: String, loginType: String?,
+        songID: String, seconds: Int, audioDurationMS: Int,
+        vkey: String, singerID: String, coSinger: String,
+        optime: Int, session: QQAndroidSession?,
+        device: QQAndroidDevice
+    ) -> String {
+        func escAttr(_ v: String) -> String {
             v.replacingOccurrences(of: "&", with: "&amp;")
-             .replacingOccurrences(of: "\"", with: "&quot;")
              .replacingOccurrences(of: "<", with: "&lt;")
+             .replacingOccurrences(of: ">", with: "&gt;")
+             .replacingOccurrences(of: "\"", with: "&quot;")
+             .replacingOccurrences(of: "'", with: "&apos;")
+             .replacingOccurrences(of: "\n", with: "")
+             .replacingOccurrences(of: "\r", with: "")
         }
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-            + "<root><uid>\(esc(uin))</uid><cv>0</cv><ct>24</ct>"
-            + "<qq>\(esc(uin))</qq><cid>228</cid>"
-            + "<authst>\(esc(authst))</authst>"
-            + "<item optime=\"\(optime)\" QQ=\"\(esc(uin))\" "
-            + "cmd=\"1000011\" id=\"\(esc(songID))\" "
-            + "songid=\"\(esc(songID))\" "
-            + "songmid=\"\(esc(songMid))\" "
-            + "playtime=\"\(seconds)\" duration=\"\(seconds)\" "
-            + "type=\"2\" /></root>"
+        func escText(_ v: String) -> String {
+            v.replacingOccurrences(of: "&", with: "&amp;")
+             .replacingOccurrences(of: "<", with: "&lt;")
+             .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        // string27: base64 scene JSON (foreground, screen on,
+        // play page ~40% of the play), Android client shape.
+        let scene = "{\"screen_on\":1,\"app_in\":1,"
+            + "\"app_time\":\(seconds),"
+            + "\"playpage_time\":\(seconds * 2 / 5)}"
+        let sceneB64 = Data(scene.utf8).base64EncodedString()
+        let attrs: [(String, String)] = [
+            ("cmd", "1"), ("optime", String(optime)),
+            ("nettype", "1030"), ("QQ", uin),
+            ("uid", session?.uid ?? ""),
+            ("os", device.osVersion), ("model", device.model),
+            ("version", "20.9.0.8"), ("songtype", "0"),
+            ("playtype", "5"), ("from", "8,"),
+            ("openstore", "0"), ("crytype", "2"),
+            ("paytype", "1"), ("hijackflag", "1001"),
+            ("desktoplyric", "0"), ("playdevice", "0"),
+            ("playlist_mode", "0"), ("outdev", "0"),
+            ("url", "16"), ("playmode", "1"),
+            ("repeat_times", "-1"), ("string25", "free"),
+            ("string26", "n"), ("string29", "0"),
+            ("supersound", "5"), ("cdn", ""), ("cdnip", ""),
+            ("hasFirstBuffer", "3"), ("filetype", "4"),
+            ("err", "0"), ("time2", "161"),
+            ("issoftdecode", "1"), ("component_type", "-1"),
+            ("wait_time", "325"), ("player_retry", "0"),
+            ("audiotime", String(audioDurationMS)),
+            ("timekey", qqTimekey(optime: optime,
+                                  seconds: seconds, uin: uin)),
+            ("co_singer", coSinger), ("vkey", vkey),
+            ("time", String(seconds)),
+            ("play_duration_mi", String(seconds * 1000)),
+            ("errcode", ""), ("play_speed", "1.0"),
+            ("vip_level", "69632"), ("audio_effect", "0:0"),
+            ("string27", sceneB64), ("songid", songID),
+            ("singerid", singerID), ("fversion", "0"),
+            ("buildver", "1"),
+        ]
+        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<root>\r\n"
+        // XML root always carries uid/sid elements (empty when
+        // GetSession failed), unlike the GetSession comm.
+        let comm = androidComm(
+            uin: uin, authst: authst, loginType: loginType,
+            device: device,
+            session: session ?? QQAndroidSession(uid: "", sid: ""),
+            optime: optime)
+        for (key, value) in comm {
+            xml += "    <\(key)>\(escText(value))</\(key)>\r\n"
+        }
+        xml += "    <cid>228</cid>\r\n    <item"
+        for (key, value) in attrs {
+            xml += " \(key)=\"\(escAttr(value))\""
+        }
+        xml += "/>\r\n</root>"
+        return xml
+    }
+
+    /// Decoded imusic_tj business reply.
+    struct ImusicTjResponse: Equatable {
+        var code: Int
+        var msg: String
+    }
+
+    /// Reply shape: 5 zero bytes + zlib JSON (plain JSON also
+    /// accepted). Nil on any other encoding or bad JSON, so a
+    /// garbled reply never counts as success.
+    static func parseImusicTjResponse(
+        _ data: Data
+    ) -> ImusicTjResponse? {
+        let payload: Data
+        if data.first == UInt8(ascii: "{") {
+            payload = data
+        } else if data.count > 5,
+                  data.prefix(5).allSatisfy({ $0 == 0 }) {
+            guard let inflated = inflateZlib(Data(data.dropFirst(5)))
+            else { return nil }
+            payload = inflated
+        } else {
+            return nil
+        }
+        guard let root = try? jsonObject(payload),
+              let code = int(root, ["code"]) else { return nil }
+        return ImusicTjResponse(
+            code: code, msg: string(root, ["msg", "errmsg"]) ?? "")
+    }
+
+    /// zlib (RFC 1950) inflate capped at 64 KiB. Apple's
+    /// COMPRESSION_ZLIB is raw DEFLATE, so the 2-byte zlib
+    /// header and 4-byte Adler trailer are stripped first
+    /// (a payload without a valid zlib header is tried raw).
+    static func inflateZlib(_ data: Data) -> Data? {
+        var raw = data
+        if data.count > 6 {
+            let cmf = data[data.startIndex]
+            let flg = data[data.index(after: data.startIndex)]
+            if cmf & 0x0F == 8,
+               (Int(cmf) << 8 | Int(flg)) % 31 == 0 {
+                raw = Data(data.dropFirst(2).dropLast(4))
+            }
+        }
+        guard !raw.isEmpty else { return nil }
+        var dst = [UInt8](repeating: 0, count: 64 * 1024)
+        let written = raw.withUnsafeBytes { src -> Int in
+            guard let base = src.baseAddress else { return 0 }
+            return compression_decode_buffer(
+                &dst, dst.count,
+                base.assumingMemoryBound(to: UInt8.self),
+                raw.count, nil, COMPRESSION_ZLIB)
+        }
+        guard written > 0 else { return nil }
+        return Data(dst.prefix(written))
     }
 
     /// Minimal gzip wrapper over raw DEFLATE (Compression).
+    /// COMPRESSION_ZLIB emits raw DEFLATE (no zlib wrapper),
+    /// so the output goes between the gzip header and the
+    /// CRC/size trailer untouched — the previous version
+    /// stripped 2+4 bytes off it, corrupting every body.
     static func gzip(_ data: Data) -> Data? {
         guard !data.isEmpty else { return nil }
-        var dst = [UInt8](repeating: 0, count: data.count + 64)
+        var dst = [UInt8](
+            repeating: 0, count: data.count + data.count / 10 + 64)
         let written = data.withUnsafeBytes { src -> Int in
             guard let base = src.baseAddress else { return 0 }
             return compression_encode_buffer(
@@ -1526,11 +2033,9 @@ enum QQMusicClient {
                 base.assumingMemoryBound(to: UInt8.self),
                 data.count, nil, COMPRESSION_ZLIB)
         }
-        // COMPRESSION_ZLIB emits a zlib wrapper; strip its
-        // 2-byte header and 4-byte Adler trailer for raw DEFLATE.
-        guard written > 6 else { return nil }
+        guard written > 0 else { return nil }
         var out = Data([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255])
-        out.append(contentsOf: dst[2..<(written - 4)])
+        out.append(contentsOf: dst.prefix(written))
         var crc = crc32(data)
         var size = UInt32(truncatingIfNeeded: data.count)
         withUnsafeBytes(of: &crc) { out.append(contentsOf: $0) }
@@ -1646,6 +2151,10 @@ enum QQMusicClient {
         if let songID = string(song, ["id", "songid"]) { extra["songID"] = songID }
         if let mediaMid = string(file, ["media_mid"]) ?? string(song, ["strMediaMid"]) {
             extra["mediaMid"] = mediaMid
+        }
+        if let singerID = array(song["singer"]).first
+            .flatMap({ string($0, ["id", "singerid"]) }) {
+            extra["singerID"] = singerID
         }
         return PlatformTrackRef(
             platformID: platformID,
@@ -2118,9 +2627,8 @@ enum QQMusicClient {
 
     /// Tolerant profile parser over either payload generation
     /// (musicu `GetLoginUserInfo` or profile-homepage `creator`).
-    /// Nickname/avatar come from the first profile-shaped dict;
-    /// membership only from explicit vip fields — a generic user
-    /// `level` is not a 绿钻 level and is ignored on purpose.
+    /// Nickname/avatar come from the first profile-shaped dict.
+    /// Membership is always nil here (see below).
     static func parseAccountProfile(
         _ data: Data, uin: String
     ) -> PlatformAccountInfo? {
@@ -2152,45 +2660,16 @@ enum QQMusicClient {
             if nickname != nil, avatar != nil { break }
         }
 
-        var membership: MembershipBadgeInfo?
-        for dict in dicts {
-            let svipLevel = int(dict, ["svip_level", "sviplevel"])
-            let isSVIP = int(dict, ["is_svip", "issvip", "svip"]) ?? 0
-            let greenLevel = int(dict, [
-                "green_vip_level", "greenviplevel", "vip_level",
-                "viplevel", "green_level",
-            ])
-            let isGreen = int(dict, [
-                "is_green_vip", "isgreenvip", "is_vip", "isvip",
-                "green_vip", "greenvip",
-            ]) ?? 0
-            let isLuxury = int(dict, [
-                "is_luxury_vip", "isluxuryvip", "luxury_vip",
-                "is_super_vip", "issupervip",
-            ]) ?? 0
-            if isSVIP > 0 || (svipLevel ?? 0) > 0 {
-                membership = MembershipBadgeInfo(
-                    kind: .qqSVIP, level: svipLevel)
-                break
-            }
-            if isLuxury > 0 {
-                membership = MembershipBadgeInfo(
-                    kind: .qqLuxuryGreenDiamond, level: greenLevel)
-                break
-            }
-            if isGreen > 0 || (greenLevel ?? 0) > 0 {
-                membership = MembershipBadgeInfo(
-                    kind: .qqGreenDiamond, level: greenLevel)
-                break
-            }
-        }
-
+        // Membership is NOT read here: the profile payloads do
+        // not carry the real 绿钻/SVIP flags, and the spellings
+        // guessed before never matched on device (always nil).
+        // accountProfile() merges it from vip_login_base.
         return PlatformAccountInfo(
             platformID: platformID,
             nickname: nickname ?? String(localized: "QQ音乐账号"),
             avatarURL: avatar
                 ?? "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=100",
-            membership: membership,
+            membership: nil,
             signature: nil)
     }
 

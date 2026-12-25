@@ -27,7 +27,7 @@ struct PlaybackSourceOrderView: View {
                         fromOffsets: offsets, toOffset: destination)
                 }
             } footer: {
-                Text("放歌时按此顺序优先匹配播放，找不到自动用下一个；本地歌单里带平台链接的歌曲直接用其平台播放。播放页手动切换的播放源优先于此顺序。")
+                Text("歌曲优先用它所属平台的音源，不跳源；只有原平台确认没有对应版本时，才按此顺序兜底。")
             }
         }
         .environment(\.editMode, .constant(.active))

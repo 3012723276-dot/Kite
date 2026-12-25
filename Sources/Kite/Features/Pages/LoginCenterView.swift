@@ -630,9 +630,28 @@ struct QishuiLoginView: View {
     /// so a passport session keeps the old luna_* car fields
     /// (and a car re-login keeps an existing sessionid).
     private func saveMerged(_ header: String) throws {
+        // Beta18 multi-account: merging a NEW account's login
+        // over the previous account's cookie mixed identities
+        // (old uid_tt survived). Only carry luna_* car fields
+        // across accounts; same account merges as before.
+        let existing = PlatformAccountStore.storedQishuiCookie ?? ""
+        let newFields = PlatformAccountStore.cookieFields(header)
+        let sameAccount = !existing.isEmpty
+            && PlatformAccountStore.qishuiAccountID(existing)
+                == PlatformAccountStore.qishuiAccountID(header)
+        let base: String
+        if sameAccount {
+            base = existing
+        } else {
+            let carFields = PlatformAccountStore
+                .cookieFields(existing)
+                .filter { $0.key.hasPrefix("luna_") }
+            base = carFields.keys.sorted()
+                .map { "\($0)=\(carFields[$0] ?? "")" }
+                .joined(separator: "; ")
+        }
         let merged = PlatformAccountStore.mergedQishuiCookie(
-            existing: PlatformAccountStore.storedQishuiCookie ?? "",
-            refreshed: PlatformAccountStore.cookieFields(header))
+            existing: base, refreshed: newFields)
         try platformAccounts.saveQishuiCookie(merged)
     }
 

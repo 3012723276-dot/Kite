@@ -15,6 +15,12 @@ final class PlatformAccountStore: ObservableObject {
 
     @Published private(set) var hasQQCookie: Bool
     @Published private(set) var hasQishuiCookie: Bool
+    /// Beta18: every signed-in account id per platform — logging
+    /// in another account adds a slot instead of kicking the old
+    /// one out. The active id is the one requests use.
+    @Published private(set) var qqAccountIDs: [String]
+    @Published private(set) var qishuiAccountIDs: [String]
+    @Published private(set) var neteaseAccountIDs: [String]
 
     /// QQ number parsed from the cookie (`uin=o123456`), for vkey calls
     /// and display. Not a secret by itself; computed from the Keychain so
@@ -26,11 +32,220 @@ final class PlatformAccountStore: ObservableObject {
     private nonisolated static let service = "im.missuo.Kite.platform-accounts"
     private nonisolated static let qqCookieAccount = "qqmusic-cookie"
     private nonisolated static let qishuiCookieAccount = "qishui-cookie"
+    private nonisolated static let qqAccountsAccount = "qqmusic-accounts"
+    private nonisolated static let qishuiAccountsAccount = "qishui-accounts"
+    private nonisolated static let neteaseAccountsAccount = "netease-accounts"
+
+    /// One saved login slot. Cookie stays in the Keychain only.
+    struct SavedAccount: Codable, Equatable {
+        var id: String
+        var cookie: String
+    }
 
     private init() {
-        hasQQCookie = Self.keychainRead(account: Self.qqCookieAccount) != nil
-        hasQishuiCookie =
-            Self.keychainRead(account: Self.qishuiCookieAccount) != nil
+        qqAccountIDs = Self.qqAccounts().map(\.id)
+        qishuiAccountIDs = Self.qishuiAccounts().map(\.id)
+        neteaseAccountIDs = Self.neteaseAccounts().map(\.id)
+        hasQQCookie = !qqAccountIDs.isEmpty
+        hasQishuiCookie = !qishuiAccountIDs.isEmpty
+    }
+
+    private func syncPublished() {
+        qqAccountIDs = Self.qqAccounts().map(\.id)
+        qishuiAccountIDs = Self.qishuiAccounts().map(\.id)
+        neteaseAccountIDs = Self.neteaseAccounts().map(\.id)
+        hasQQCookie = !qqAccountIDs.isEmpty
+        hasQishuiCookie = !qishuiAccountIDs.isEmpty
+    }
+
+    // MARK: - Multi-account slots (Beta18)
+
+    private nonisolated static func loadAccounts(
+        key: String, legacyKey: String,
+        identify: (String) -> String
+    ) -> [SavedAccount] {
+        if let raw = keychainRead(account: key),
+           let data = raw.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(
+               [SavedAccount].self, from: data) {
+            return decoded
+        }
+        // Migrate the pre-Beta18 single slot.
+        if let legacy = keychainRead(account: legacyKey) {
+            let migrated = [SavedAccount(id: identify(legacy),
+                                         cookie: legacy)]
+            saveAccounts(migrated, key: key)
+            return migrated
+        }
+        return []
+    }
+
+    private nonisolated static func saveAccounts(
+        _ accounts: [SavedAccount], key: String
+    ) -> Bool {
+        guard let data = try? JSONEncoder().encode(accounts),
+              let raw = String(data: data, encoding: .utf8)
+        else { return false }
+        return keychainWrite(raw, account: key)
+    }
+
+    nonisolated static func qqAccounts() -> [SavedAccount] {
+        loadAccounts(key: qqAccountsAccount,
+                     legacyKey: qqCookieAccount) {
+            parseUin($0) ?? stableID($0)
+        }
+    }
+
+    nonisolated static func qishuiAccounts() -> [SavedAccount] {
+        loadAccounts(key: qishuiAccountsAccount,
+                     legacyKey: qishuiCookieAccount) {
+            qishuiAccountID($0)
+        }
+    }
+
+    nonisolated static func neteaseAccounts() -> [SavedAccount] {
+        loadAccounts(key: neteaseAccountsAccount,
+                     legacyKey: "netease-cookie-unused") {
+            stableID($0)
+        }
+    }
+
+    /// Stable per-account id for 汽水 from uid_tt when present.
+    nonisolated static func qishuiAccountID(_ cookie: String) -> String {
+        let fields = cookieFields(cookie)
+        if let uid = fields["uid_tt"] ?? fields["uid_tt_ss"],
+           !uid.isEmpty {
+            return uid
+        }
+        return stableID(fields["sessionid"] ?? cookie)
+    }
+
+    nonisolated static func stableID(_ value: String) -> String {
+        var hash: UInt64 = 1469598103934665603
+        for byte in value.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return String(hash, radix: 16)
+    }
+
+    private nonisolated static func activeID(platform: String) -> String? {
+        UserDefaults.standard.string(
+            forKey: "platformAccounts.active.\(platform)")
+    }
+
+    private nonisolated static func setActiveID(
+        _ id: String?, platform: String
+    ) {
+        let key = "platformAccounts.active.\(platform)"
+        if let id {
+            UserDefaults.standard.set(id, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    private nonisolated static func activeAccount(
+        _ accounts: [SavedAccount], platform: String
+    ) -> SavedAccount? {
+        if let id = activeID(platform: platform),
+           let match = accounts.first(where: { $0.id == id }) {
+            return match
+        }
+        return accounts.first
+    }
+
+    nonisolated static var activeQQAccountID: String? {
+        activeAccount(qqAccounts(), platform: "qqmusic")?.id
+    }
+
+    nonisolated static var activeQishuiAccountID: String? {
+        activeAccount(qishuiAccounts(), platform: "qishui")?.id
+    }
+
+    /// Upserts a slot and makes it active; other accounts stay.
+    private nonisolated static func upsert(
+        id: String, cookie: String, key: String,
+        accounts: [SavedAccount], platform: String
+    ) -> Bool {
+        var list = accounts
+        if let index = list.firstIndex(where: { $0.id == id }) {
+            list[index].cookie = cookie
+        } else {
+            list.append(SavedAccount(id: id, cookie: cookie))
+        }
+        guard saveAccounts(list, key: key) else { return false }
+        setActiveID(id, platform: platform)
+        return true
+    }
+
+    func activateQQAccount(id: String) {
+        guard Self.qqAccounts().contains(where: { $0.id == id })
+        else { return }
+        Self.setActiveID(id, platform: "qqmusic")
+        syncPublished()
+    }
+
+    func activateQishuiAccount(id: String) {
+        guard Self.qishuiAccounts().contains(where: { $0.id == id })
+        else { return }
+        Self.setActiveID(id, platform: "qishui")
+        syncPublished()
+    }
+
+    func removeQQAccount(id: String) {
+        var list = Self.qqAccounts()
+        list.removeAll { $0.id == id }
+        _ = Self.saveAccounts(list, key: Self.qqAccountsAccount)
+        if Self.activeID(platform: "qqmusic") == id {
+            Self.setActiveID(list.first?.id, platform: "qqmusic")
+        }
+        if list.isEmpty {
+            Self.keychainDelete(account: Self.qqCookieAccount)
+        }
+        syncPublished()
+    }
+
+    func removeQishuiAccount(id: String) {
+        var list = Self.qishuiAccounts()
+        list.removeAll { $0.id == id }
+        _ = Self.saveAccounts(list, key: Self.qishuiAccountsAccount)
+        if Self.activeID(platform: "qishui") == id {
+            Self.setActiveID(list.first?.id, platform: "qishui")
+        }
+        if list.isEmpty {
+            Self.keychainDelete(account: Self.qishuiCookieAccount)
+        }
+        syncPublished()
+    }
+
+    /// NetEase saved slots: cookie is the JSON auth-cookie dict.
+    func saveNeteaseAccount(userID: Int, cookies: [String: String]) {
+        guard userID > 0,
+              let data = try? JSONEncoder().encode(cookies),
+              let raw = String(data: data, encoding: .utf8)
+        else { return }
+        _ = Self.upsert(id: String(userID), cookie: raw,
+                        key: Self.neteaseAccountsAccount,
+                        accounts: Self.neteaseAccounts(),
+                        platform: "netease")
+        syncPublished()
+    }
+
+    func neteaseCookies(userID: Int) -> [String: String]? {
+        guard let slot = Self.neteaseAccounts().first(
+            where: { $0.id == String(userID) }),
+              let data = slot.cookie.data(using: .utf8)
+        else { return nil }
+        return try? JSONDecoder().decode(
+            [String: String].self, from: data)
+    }
+
+    func removeNeteaseAccount(userID: Int) {
+        var list = Self.neteaseAccounts()
+        list.removeAll { $0.id == String(userID) }
+        _ = Self.saveAccounts(list, key: Self.neteaseAccountsAccount)
+        syncPublished()
     }
 
     /// The raw cookie for `QQMusicClient` only. Read fresh from the
@@ -42,7 +257,7 @@ final class PlatformAccountStore: ObservableObject {
     /// Static Keychain read for non-isolated callers (QQMusicClient),
     /// which cannot touch the MainActor-isolated `shared`.
     nonisolated static var storedQQCookie: String? {
-        keychainRead(account: qqCookieAccount)
+        activeAccount(qqAccounts(), platform: "qqmusic")?.cookie
     }
 
     nonisolated static var storedQQUin: String? {
@@ -69,16 +284,19 @@ final class PlatformAccountStore: ObservableObject {
         guard Self.isPlausibleQQCookie(cookie) else {
             throw AccountError.invalidCookie
         }
-        guard Self.keychainWrite(cookie, account: Self.qqCookieAccount) else {
-            throw AccountError.keychainFailed
-        }
-        hasQQCookie = true
+        guard Self.upsert(
+            id: Self.parseUin(cookie) ?? Self.stableID(cookie),
+            cookie: cookie, key: Self.qqAccountsAccount,
+            accounts: Self.qqAccounts(), platform: "qqmusic")
+        else { throw AccountError.keychainFailed }
+        syncPublished()
         RunLogStore.shared.log("QQ音乐账号已扫码登录", category: "qqmusic")
     }
 
     func clearQQCookie() {
-        Self.keychainDelete(account: Self.qqCookieAccount)
-        hasQQCookie = false
+        if let id = Self.activeQQAccountID {
+            removeQQAccount(id: id)
+        }
         RunLogStore.shared.log("QQ音乐账号已退出", category: "qqmusic")
     }
 
@@ -113,7 +331,7 @@ final class PlatformAccountStore: ObservableObject {
     // MARK: - 汽水音乐 (web sign-in session)
 
     nonisolated static var storedQishuiCookie: String? {
-        keychainRead(account: qishuiCookieAccount)
+        activeAccount(qishuiAccounts(), platform: "qishui")?.cookie
     }
 
     /// Saves the session cookie captured from the 汽水 web sign-in.
@@ -124,11 +342,12 @@ final class PlatformAccountStore: ObservableObject {
         guard Self.isPlausibleQishuiCookie(cookie) else {
             throw AccountError.invalidCookie
         }
-        guard Self.keychainWrite(cookie,
-                                 account: Self.qishuiCookieAccount) else {
-            throw AccountError.keychainFailed
-        }
-        hasQishuiCookie = true
+        guard Self.upsert(
+            id: Self.qishuiAccountID(cookie),
+            cookie: cookie, key: Self.qishuiAccountsAccount,
+            accounts: Self.qishuiAccounts(), platform: "qishui")
+        else { throw AccountError.keychainFailed }
+        syncPublished()
         RunLogStore.shared.log("汽水音乐账号已登录", category: "qishui")
     }
 
@@ -155,13 +374,19 @@ final class PlatformAccountStore: ObservableObject {
         else { return }
         let merged = mergedQishuiCookie(existing: existing,
                                         refreshed: refreshed)
-        guard isPlausibleQishuiCookie(merged) else { return }
-        keychainWrite(merged, account: qishuiCookieAccount)
+        guard isPlausibleQishuiCookie(merged),
+              let active = activeAccount(qishuiAccounts(),
+                                         platform: "qishui")
+        else { return }
+        _ = upsert(id: active.id, cookie: merged,
+                   key: qishuiAccountsAccount,
+                   accounts: qishuiAccounts(), platform: "qishui")
     }
 
     func clearQishuiCookie() {
-        Self.keychainDelete(account: Self.qishuiCookieAccount)
-        hasQishuiCookie = false
+        if let id = Self.activeQishuiAccountID {
+            removeQishuiAccount(id: id)
+        }
         RunLogStore.shared.log("汽水音乐账号已退出", category: "qishui")
     }
 

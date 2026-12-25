@@ -91,7 +91,7 @@ struct AccountSwitcherTests {
         #expect(NeteaseAPI.parseVipMembership(Data("{}".utf8)) == nil)
     }
 
-    @Test("QQ profile payload: nickname, avatar, green diamond level")
+    @Test("QQ profile payload: nickname and avatar; membership comes from vip_login_base")
     func qqProfileParsing() {
         let payload = """
         {"code":0,"data":{"creator":{"nick":"小明",
@@ -102,8 +102,10 @@ struct AccountSwitcherTests {
             Data(payload.utf8), uin: "12345")
         #expect(info?.nickname == "小明")
         #expect(info?.avatarURL == "https://example.com/a.jpg")
-        #expect(info?.membership?.kind == .qqGreenDiamond)
-        #expect(info?.membership?.level == 6)
+        // Guessed vip spellings in the profile payload are not
+        // read anymore; accountProfile merges the badge from
+        // vip_login_base (see Beta15Tests).
+        #expect(info?.membership == nil)
 
         // A generic user level is not a green-diamond level.
         let plain = """
@@ -129,5 +131,26 @@ struct AccountSwitcherTests {
 
         #expect(SodaMusicClient.parseAccountProfile(
             Data(#"{"data":{}}"#.utf8)) == nil)
+    }
+
+    @Test("Beta18 multi-account: same platform, distinct slots")
+    func multiAccountSlots() {
+        let a = PlatformAccountInfo(
+            platformID: "qishui", accountID: "111",
+            nickname: "A", avatarURL: nil, membership: nil,
+            signature: nil)
+        let b = PlatformAccountInfo(
+            platformID: "qishui", accountID: "222",
+            nickname: "B", avatarURL: nil, membership: nil,
+            signature: nil)
+        #expect(a.id != b.id)
+        #expect(AccountSwitcherLogic.resolvedCurrent(
+            selectedPlatformID: b.id,
+            accounts: [a, b])?.nickname == "B")
+        // 汽水 identity comes from uid_tt, stable across sessions.
+        #expect(PlatformAccountStore.qishuiAccountID(
+            "sessionid=x; uid_tt=111") == "111")
+        #expect(PlatformAccountStore.qishuiAccountID(
+            "sessionid=y; uid_tt=222") == "222")
     }
 }

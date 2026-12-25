@@ -395,6 +395,8 @@ final class PlayerService: ObservableObject {
               context: PlayContext? = nil,
               preserveTrackSources: Bool = false) {
         guard !tracks.isEmpty else { return }
+        // 新队列清除手动钉选，回各歌原平台。
+        SettingsManager.shared.preferredPlaybackSource = nil
         if let context { recordRecent(context) }
         isFMMode = false
         self.preserveTrackSources = preserveTrackSources
@@ -1299,7 +1301,9 @@ final class PlayerService: ObservableObject {
         _ track: Track, generation: Int, resumeAt: TimeInterval,
         ownHasNoVersion: Bool
     ) async -> Bool {
-        guard !usesOfflineQueue,
+        // 不要跳：只有原平台确认无对应版本才允许跨平台；
+        // 网络/登录/签名等失败一律留在原平台报错跳下一首。
+        guard ownHasNoVersion, !usesOfflineQueue,
               let own = PlaybackSourceID.of(track) else {
             return false
         }
@@ -1323,16 +1327,8 @@ final class PlayerService: ObservableObject {
             if await loadMatchedFallback(
                 matched, source: source, generation: generation,
                 resumeAt: resumeAt) {
-                currentTrack = matched
+                // 队列身份保持原平台，只换本次音频流来源。
                 currentPlaybackSource = source
-                duration = matched.duration
-                NowPlayingManager.shared.updateMetadata(
-                    for: matched, duration: matched.duration)
-                lyricsTask?.cancel()
-                lyricsTask = Task {
-                    await loadLyrics(for: matched,
-                                     generation: generation)
-                }
                 ToastCenter.shared.show(ownHasNoVersion
                     ? String(localized:
                         "\(own.displayName)里没有这首歌的对应版本，已改用\(source.displayName)音源")
@@ -1412,7 +1408,9 @@ final class PlayerService: ObservableObject {
         requiresActivePlayback: Bool = false,
         resumeAt: TimeInterval = 0
     ) async -> Bool {
-        guard generation == resolveGeneration,
+        // 平台曲目不进解灰链（QQ第一会绕过原平台优先）。
+        guard track.platformRef == nil,
+              generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
         else { return false }
 

@@ -1,6 +1,6 @@
 import SwiftUI
-
 #if os(iOS)
+import PhotosUI
 
 /// Beta8: membership badge drawn to echo each platform's own VIP
 /// mark — NetEase's black-and-gold vinyl pill, QQ Music's green
@@ -113,6 +113,8 @@ struct AccountSwitcherHeader: View {
 
     @State private var expanded = false
     @State private var pendingDeletion: PlatformAccountInfo?
+    @State private var showSodaAvatarPicker = false
+    @State private var sodaPhotoItem: PhotosPickerItem?
 
     private var accounts: [PlatformAccountInfo] {
         profileStore.accounts()
@@ -138,6 +140,25 @@ struct AccountSwitcherHeader: View {
                 loginRow
             }
         }
+        .photosPicker(isPresented: $showSodaAvatarPicker,
+                      selection: $sodaPhotoItem, matching: .images)
+        .onChange(of: sodaPhotoItem) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(
+                    type: Data.self),
+                   let jpeg = LocalPlaylistEditorSheet
+                    .downscaledJPEG(data, maxDimension: 512) {
+                    profileStore.setCustomSodaAvatar(jpeg)
+                    ToastCenter.shared.show(
+                        String(localized: "汽水头像已更换"))
+                } else {
+                    ToastCenter.shared.show(
+                        String(localized: "这张图片读不了，换一张试试"))
+                }
+                sodaPhotoItem = nil
+            }
+        }
         .task {
             await profileStore.refresh()
         }
@@ -145,6 +166,12 @@ struct AccountSwitcherHeader: View {
             Task { await profileStore.refresh() }
         }
         .onChange(of: platformAccounts.hasQishuiCookie) { _ in
+            Task { await profileStore.refresh() }
+        }
+        .onChange(of: platformAccounts.qqAccountIDs) { _ in
+            Task { await profileStore.refresh() }
+        }
+        .onChange(of: platformAccounts.qishuiAccountIDs) { _ in
             Task { await profileStore.refresh() }
         }
         .onChange(of: account.profile?.userId) { _ in
@@ -220,7 +247,7 @@ struct AccountSwitcherHeader: View {
         _ info: PlatformAccountInfo, isCurrent: Bool
     ) -> some View {
         Button {
-            profileStore.select(platformID: info.platformID)
+            select(info)
             withAnimation(.easeInOut(duration: 0.25)) { expanded = false }
         } label: {
             HStack(spacing: 12) {
@@ -234,7 +261,7 @@ struct AccountSwitcherHeader: View {
                     MembershipBadgeView(info: membership)
                 }
                 Spacer()
-                if isCurrent {
+                if isActiveSlot(info) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.accent)
@@ -253,6 +280,23 @@ struct AccountSwitcherHeader: View {
                 pendingDeletion = info
             } label: {
                 Label("删除", systemImage: "trash")
+            }
+        }
+        .contextMenu {
+            if info.platformID == SodaMusicClient.platformID {
+                Button {
+                    showSodaAvatarPicker = true
+                } label: {
+                    Label("更换汽水头像", systemImage: "photo")
+                }
+                if profileStore.customSodaAvatarData != nil {
+                    Button {
+                        profileStore.setCustomSodaAvatar(nil)
+                    } label: {
+                        Label("恢复默认头像",
+                              systemImage: "arrow.counterclockwise")
+                    }
+                }
             }
         }
     }
@@ -298,12 +342,23 @@ struct AccountSwitcherHeader: View {
         }
     }
 
+    @ViewBuilder
     private func avatar(
         _ info: PlatformAccountInfo, size: CGFloat
     ) -> some View {
-        CachedAsyncImage(url: avatarURL(info))
-            .frame(width: size, height: size)
-            .clipShape(Circle())
+        if info.platformID == SodaMusicClient.platformID,
+           let data = profileStore.customSodaAvatarData,
+           let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+        } else {
+            CachedAsyncImage(url: avatarURL(info))
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+        }
     }
 
     /// NetEase CDN URLs take the `param` resize convention; other
@@ -316,27 +371,89 @@ struct AccountSwitcherHeader: View {
         return URL(string: raw)
     }
 
+    private func isActiveSlot(_ info: PlatformAccountInfo) -> Bool {
+        switch info.platformID {
+        case "netease":
+            return account.profile.map { String($0.userId) }
+                == info.accountID
+        case QQMusicClient.platformID:
+            return PlatformAccountStore.activeQQAccountID
+                == info.accountID
+        case SodaMusicClient.platformID:
+            return PlatformAccountStore.activeQishuiAccountID
+                == info.accountID
+        default:
+            return false
+        }
+    }
+
+    /// Beta18: tapping any saved account makes it that
+    /// platform's active login; other accounts stay signed in.
+    private func select(_ info: PlatformAccountInfo) {
+        profileStore.select(info: info)
+        if info.platformID == "netease",
+           account.profile.map({ String($0.userId) })
+               != info.accountID,
+           let userID = Int(info.accountID),
+           let cookies = platformAccounts.neteaseCookies(
+               userID: userID) {
+            Task {
+                do {
+                    try NeteaseClient.shared.replaceAuthentication(
+                        with: cookies)
+                    await account.bootstrap()
+                    await profileStore.refresh()
+                } catch {
+                    ToastCenter.shared.show(
+                        error.localizedDescription)
+                }
+            }
+        } else {
+            Task { await profileStore.refresh() }
+        }
+    }
+
     // MARK: Delete
 
     private func delete(_ info: PlatformAccountInfo) {
         Task {
             switch info.platformID {
             case "netease":
-                do {
-                    try await account.logout()
-                } catch {
-                    ToastCenter.shared.show(error.localizedDescription)
-                    return
+                if let userID = Int(info.accountID) {
+                    platformAccounts.removeNeteaseAccount(
+                        userID: userID)
+                }
+                if account.profile.map({ String($0.userId) })
+                    == info.accountID {
+                    do {
+                        try await account.logout()
+                    } catch {
+                        ToastCenter.shared.show(
+                            error.localizedDescription)
+                        return
+                    }
+                    // Fall through to another saved NetEase
+                    // account instead of signed-out.
+                    if let nextID = platformAccounts
+                        .neteaseAccountIDs.first,
+                       let next = Int(nextID),
+                       let cookies = platformAccounts
+                           .neteaseCookies(userID: next) {
+                        try? NeteaseClient.shared
+                            .replaceAuthentication(with: cookies)
+                        await account.bootstrap()
+                    }
                 }
             case QQMusicClient.platformID:
-                platformAccounts.clearQQCookie()
+                platformAccounts.removeQQAccount(id: info.accountID)
             case SodaMusicClient.platformID:
-                platformAccounts.clearQishuiCookie()
+                platformAccounts.removeQishuiAccount(
+                    id: info.accountID)
             default:
                 break
             }
             profileStore.remove(
-                platformID: info.platformID,
+                platformID: info.id,
                 remaining: profileStore.accounts())
             if profileStore.accounts().isEmpty {
                 expanded = false
