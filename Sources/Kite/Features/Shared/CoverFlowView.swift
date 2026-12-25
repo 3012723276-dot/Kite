@@ -97,7 +97,11 @@ struct CoverFlowView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let coverSize = min(230, max(140, geo.size.height * 0.58))
+            // Beta18: size by total column height (cover +
+            // reflection + labels ≈ 1.34×cover + 56) so the
+            // centred cover never overflows its frame and covers
+            // the switcher above / chrome below in landscape.
+            let coverSize = min(230, max(120, (geo.size.height - 56) / 1.34))
             let stride = CoverFlowMath.stride(coverSize: coverSize)
             ZStack {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -111,6 +115,7 @@ struct CoverFlowView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
             .contentShape(Rectangle())
             .gesture(dragGesture(coverSize: coverSize))
             .accessibilityElement(children: .contain)

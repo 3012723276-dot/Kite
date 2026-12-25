@@ -22,7 +22,7 @@
 
 ### Improved
 
-- Landscape Cover Flow no longer shows the mini player bar at the bottom (it covered the covers); portrait and other pages keep it.
+- Landscape Cover Flow no longer shows the mini player bar at the bottom (it covered the covers); portrait and other pages keep it. Liked Songs and Library in landscape now drop the whole bottom row too, and the 网易云音乐/QQ音乐/汽水音乐 switcher moves to the top navigation bar in landscape so it stays tappable above the covers.
 - The mini-player idle auto-collapse setting and behaviour are removed; the bar stays in its full form.
 
 ---
@@ -40,7 +40,7 @@
 
 ### 改进
 
-- 横屏封面流底部不再显示播放条（太挡封面）；竖屏和其他页面保留。
+- 横屏封面流底部不再显示播放条（太挡封面）；竖屏和其他页面保留。「我喜欢」和资料库横屏同样删掉底下整排，网易云音乐/QQ音乐/汽水音乐切换条横屏挪到顶部导航栏，点击切换不被封面挡住。
 - 删除播放条闲置自动收起设置与功能，播放条恢复常显全形。
 
 ## iOS 0.1.7-Beta17 - 2026-12-25

@@ -239,6 +239,13 @@ public struct IOSMainWindow: View {
         switch binding(for: selectedTab).wrappedValue.last {
         case .playlist(_), .radarPlaylist(_), .platformPlaylist(_):
             return true
+        case .likedSongs, .library:
+            // Beta18:「我喜欢」/资料库横屏同样是封面流，底下
+            // 播放条+底栏整排删掉（此前漏了这两个入口，底栏
+            // 还在、挡封面）。没登录时是列表/登录提示，保留底栏。
+            return account.hasAuthCookie
+                || PlatformAccountStore.storedQQUin != nil
+                || PlatformAccountStore.storedQishuiCookie != nil
         default:
             return false
         }

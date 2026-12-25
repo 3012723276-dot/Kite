@@ -400,6 +400,19 @@ struct LibraryView: View {
 struct LikedSongsView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Beta18: iPhone landscape (Cover Flow) moves the
+    /// 网易云音乐/QQ音乐/汽水音乐 switcher to the very top
+    /// (navigation bar centre) where it stays tappable instead
+    /// of sitting under the covers; portrait keeps it in-body.
+    private var isLandscape: Bool {
+        #if os(iOS)
+        verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
 
     #if os(iOS)
     private enum LikedPlatform: String, CaseIterable, Identifiable {
@@ -432,14 +445,11 @@ struct LikedSongsView: View {
     var body: some View {
         #if os(iOS)
         VStack(spacing: 0) {
-            Picker("我喜欢的音乐", selection: $platform) {
-                ForEach(LikedPlatform.allCases) { item in
-                    Text(item.title).tag(item)
-                }
+            if !isLandscape {
+                platformPicker
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
 
             Group {
                 switch platform {
@@ -453,6 +463,14 @@ struct LikedSongsView: View {
         }
         .navigationTitle("我喜欢的音乐")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isLandscape {
+                ToolbarItem(placement: .principal) {
+                    platformPicker
+                        .frame(width: 380)
+                }
+            }
+        }
         .task(id: platform) { await loadPlatformLiked() }
         .task {
             if account.hasAuthCookie, account.likedSongsPlaylist == nil {
@@ -480,6 +498,15 @@ struct LikedSongsView: View {
     }
 
     #if os(iOS)
+    private var platformPicker: some View {
+        Picker("我喜欢的音乐", selection: $platform) {
+            ForEach(LikedPlatform.allCases) { item in
+                Text(item.title).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+
     @ViewBuilder
     private var platformLiked: some View {
         if !isSignedInToPlatform {
