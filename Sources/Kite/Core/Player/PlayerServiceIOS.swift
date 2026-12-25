@@ -190,6 +190,7 @@ final class PlayerService: ObservableObject {
     }
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var stallObserver: NSObjectProtocol?
     private var audioResourceLoader: CachingAudioResourceLoader?
     private var pendingAudioResourceLoader: CachingAudioResourceLoader?
     private var audioCacheLease: UUID?
@@ -275,12 +276,7 @@ final class PlayerService: ObservableObject {
             .flatMap(RepeatMode.init) ?? .off
 
         #if os(iOS)
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            print("Failed to activate audio session: \(error)")
-        }
+        Self.activateAudioSession()
 
         // Resume after interruptions (phone calls, WeChat voice messages, …).
         NotificationCenter.default.addObserver(
@@ -299,9 +295,16 @@ final class PlayerService: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self,
                       let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
-                      reason == .oldDeviceUnavailable, self.isPlaying else { return }
-                self.pause()
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
+                else { return }
+                if reason == .oldDeviceUnavailable, self.isPlaying {
+                    self.pause()
+                } else if reason == .newDeviceAvailable, self.isPlaying {
+                    // Beta22 后台没声：切后台/换输出后会话可能
+                    // 已被系统停掉，isPlaying 还是 true 但没声。
+                    Self.activateAudioSession()
+                    self.engine.play()
+                }
             }
         }
         #endif
@@ -359,6 +362,23 @@ final class PlayerService: ObservableObject {
     #if os(iOS)
     private var wasPlayingBeforeInterruption = false
 
+    /// Beta22 后台没声：会话只在 init 激活过一次。切后台、
+    /// 来电/语音打断、别的 App 抢会话之后，AVAudioSession
+    /// 可能已 inactive，engine.play() 照样调用、界面显示
+    /// 播放中，就是没声音。每次真正出声前都重新激活。
+    static func activateAudioSession() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(
+                .playback, mode: .default,
+                policy: .longFormAudio, options: [])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            RunLogStore.shared.log(
+                "音频会话激活失败：\(error.localizedDescription)",
+                level: .warning, category: "player")
+        }
+    }
+
     private func handleAudioInterruption(_ note: Notification) {
         guard let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
@@ -374,9 +394,13 @@ final class PlayerService: ObservableObject {
         case .ended:
             let optionsValue = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-            guard wasPlayingBeforeInterruption, options.contains(.shouldResume) else { return }
+            // Beta22: shouldResume 不是每次都给（切后台被
+            // 其他 App 抢会话时经常没有），此前直接 return，
+            // 回来就是播放中没声音。打断前在播就恢复。
+            guard wasPlayingBeforeInterruption else { return }
+            _ = options
             wasPlayingBeforeInterruption = false
-            try? AVAudioSession.sharedInstance().setActive(true)
+            Self.activateAudioSession()
             engine.play()
             isPlaying = true
             NowPlayingManager.shared.updateElapsed(progress, rate: 1)
@@ -457,6 +481,7 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         } else {
+            Self.activateAudioSession()
             engine.play()
             isPlaying = true
             scrobbleStartIfNeeded()
@@ -783,6 +808,7 @@ final class PlayerService: ObservableObject {
         if repeatMode == .one, !isFMMode {
             scrobbled = false
             seek(to: 0)
+            Self.activateAudioSession()
             engine.play()
             isPlaying = true
             return
@@ -804,6 +830,10 @@ final class PlayerService: ObservableObject {
         if let old = endObserver {
             NotificationCenter.default.removeObserver(old)
             endObserver = nil
+        }
+        if let old = stallObserver {
+            NotificationCenter.default.removeObserver(old)
+            stallObserver = nil
         }
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
@@ -1750,8 +1780,28 @@ final class PlayerService: ObservableObject {
             _ = await engine.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
             guard generation == resolveGeneration else { return .superseded }
         }
+        // Beta22 后台没声：后台缓冲跟不上时 item 会 stall，
+        // 此前没人管，回来一直静音。stall 时重激活会话并
+        // 立即续播。
+        if let old = stallObserver {
+            NotificationCenter.default.removeObserver(old)
+        }
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.playbackStalledNotification,
+            object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isPlaying else { return }
+                Self.activateAudioSession()
+                self.engine.playImmediately(atRate: 1)
+                RunLogStore.shared.log(
+                    "播放缓冲中断，已重激活音频会话续播",
+                    level: .warning, category: "player")
+            }
+        }
         if isPlaying {
-            engine.play()
+            Self.activateAudioSession()
+            engine.playImmediately(atRate: 1)
             scrobbleStartIfNeeded()
         }
 

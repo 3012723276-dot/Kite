@@ -728,21 +728,77 @@ enum SodaMusicClient {
     /// (Beta20 真机日志 shape). Body is `{common_params:{}}`
     /// on first fetch (the package sends no user_id until it
     /// knows it).
-    static func parseCarMeUserID(_ data: Data) -> String? {
+    /// Beta22: 真机 user_id 长度 36、非纯数字，mget 仍无
+    /// player_info。my_info 里可能同时有 UUID 形状的 `id`
+    /// 和纯数字的 uid/user_id，服务器认哪个没法离线断定，
+    /// 所以把 my_info 里所有 id 形状字段都收成候选（纯数字
+    /// 优先），播放时逐个试 mget，哪个下发 player_info
+    /// 就用哪个并持久化。只记键名和形状，不记值。
+    static func parseCarMeUserIDs(_ data: Data) -> [String] {
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               ((root["err_no"] as? NSNumber)?.intValue ?? 0) == 0,
               let inner = root["data"] as? [String: Any],
               let info = inner["my_info"] as? [String: Any]
-        else { return nil }
-        if let id = info["id"] as? String, !id.isEmpty { return id }
-        if let id = info["id"] as? NSNumber { return id.stringValue }
-        return nil
+        else { return [] }
+        let keys = ["uid", "user_id", "account_id", "douyin_id",
+                    "id", "open_id", "open_uid"]
+        var numeric: [String] = []
+        var other: [String] = []
+        for key in keys {
+            let value: String?
+            if let text = info[key] as? String, !text.isEmpty {
+                value = text
+            } else if let number = info[key] as? NSNumber {
+                value = number.stringValue
+            } else {
+                value = nil
+            }
+            guard let value, !numeric.contains(value),
+                  !other.contains(value) else { continue }
+            if value.allSatisfy(\.isNumber) {
+                numeric.append(value)
+            } else {
+                other.append(value)
+            }
+        }
+        return numeric + other
+    }
+
+    static func parseCarMeUserID(_ data: Data) -> String? {
+        parseCarMeUserIDs(data).first
+    }
+
+    /// my_info 键名 + id 形状摘要（无值），供日志定位
+    /// 36 位 id 到底是哪个字段。
+    static func carMeInfoShape(_ data: Data) -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any],
+              let info = inner["my_info"] as? [String: Any]
+        else { return "无my_info" }
+        let shapes = info.keys.sorted().map { key -> String in
+            if let text = info[key] as? String {
+                return "\(key):字符串\(text.count)位"
+                    + (text.allSatisfy(\.isNumber) ? "纯数字" : "")
+            }
+            if info[key] is NSNumber { return "\(key):数字" }
+            if info[key] is [String: Any] { return "\(key):对象" }
+            if info[key] is [Any] { return "\(key):数组" }
+            return "\(key):其他"
+        }
+        return shapes.joined(separator: ",")
     }
 
     static func carMeUserID(
         credential: CarCredential
     ) async -> String? {
+        await carMeUserIDs(credential: credential).first
+    }
+
+    static func carMeUserIDs(
+        credential: CarCredential
+    ) async -> [String] {
         var components = URLComponents(
             string: "https://open.douyin.com/api/luna/v1/platform/"
                 + "me/info/")!
@@ -753,21 +809,28 @@ enum SodaMusicClient {
                          forHTTPHeaderField: "Content-Type")
         guard let headers = carGuardHeaders(
             credential: credential, path: "/me/info/")
-        else { return nil }
+        else { return [] }
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
         request.httpBody = try? JSONSerialization.data(
             withJSONObject: ["common_params": [String: Any]()])
         guard let (data, _) = try? await fetchCar(request)
-        else { return nil }
-        if let id = parseCarMeUserID(data) { return id }
+        else { return [] }
+        let ids = parseCarMeUserIDs(data)
+        if !ids.isEmpty {
+            await logFailure(
+                "汽水车机 /me/info/ id候选"
+                + "\(ids.map { "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))" }.joined(separator: "/"))"
+                + " my_info形状=[\(carMeInfoShape(data))]")
+            return ids
+        }
         let errNo = (try? JSONSerialization.jsonObject(with: data)
             as? [String: Any])?["err_no"] as? NSNumber
         await logFailure(
             "汽水车机 /me/info/ 没返回账号 id（err_no="
             + "\(errNo?.intValue.description ?? "无")，\(data.count)字节）")
-        return nil
+        return []
     }
 
     /// Beta21 credential renewal, mirroring qishui-music-api
@@ -887,6 +950,14 @@ enum SodaMusicClient {
         return Data(pem.utf8).base64EncodedString()
     }
 
+    private static let carSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: config)
+    }()
+
     /// Car-channel transport: no cookie, no Referer, car UA.
     /// The web session cookie must never ride along here —
     /// a stale web cookie is exactly what made anonymous-
@@ -900,7 +971,11 @@ enum SodaMusicClient {
                          forHTTPHeaderField: "User-Agent")
         request.setValue(nil, forHTTPHeaderField: "Cookie")
         request.setValue(nil, forHTTPHeaderField: "Referer")
-        let (data, response) = try await URLSession.shared.data(
+        // Beta22: URLSession.shared 会自动附上网页登录请求
+        // 存进共享 cookie 存储的 cookie，上面清 Cookie 头
+        // 根本挡不住——车机请求实际带着网页 session 在跑。
+        // 车机通道用无 cookie 存储的 ephemeral 会话。
+        let (data, response) = try await carSession.data(
             for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ClientError.badResponse
@@ -1009,21 +1084,24 @@ enum SodaMusicClient {
             PlatformAccountStore.storedQishuiCookie ?? "")
         var credential = CarCredential(fields: fields)
         var userID = credential?.userID ?? fields["luna_user_id"]
+        // Beta22: 候选 id 列表（纯数字优先），逐个试。
+        var userIDs: [String] = userID.map { [$0] } ?? []
         if let current = credential {
-            if let fresh = await carMeUserID(credential: current) {
-                if fresh != userID {
+            let fresh = await carMeUserIDs(credential: current)
+            if !fresh.isEmpty {
+                userIDs = fresh
+                if fresh.first != userID {
                     await logFailure(
                         "汽水车机 user_id 已刷新（旧长度"
-                        + "\(userID?.count ?? 0)→新长度\(fresh.count)）")
-                    PlatformAccountStore.updateQishuiCookie(
-                        refreshed: ["luna_user_id": fresh])
+                        + "\(userID?.count ?? 0)→新长度\(fresh[0].count)）")
                 }
-                userID = fresh
-                credential?.userID = fresh
+                userID = fresh.first
+                credential?.userID = fresh.first
             } else if let renewed = await renewCarCredential(
                         fields: fields, existing: current) {
                 credential = renewed
                 userID = renewed.userID
+                userIDs = renewed.userID.map { [$0] } ?? userIDs
             } else {
                 await logFailure(
                     "汽水车机票据已失效且续期失败，请用汽水扫码"
@@ -1056,7 +1134,7 @@ enum SodaMusicClient {
         var reasons: [String] = []
         // One mget exactly as the package sends it.
         func mget(_ id: String, _ type: String,
-                  label: String) async -> URL? {
+                  label: String, uid: String?) async -> URL? {
             var components = URLComponents(
                 string: "https://open.douyin.com/api/luna/v1/platform/"
                     + "media/mget/")!
@@ -1068,7 +1146,7 @@ enum SodaMusicClient {
             request.setValue(clientToken,
                              forHTTPHeaderField: "access-token")
             var common: [String: Any] = [:]
-            if let userID { common["user_id"] = userID }
+            if let uid { common["user_id"] = uid }
             request.httpBody = try? JSONSerialization.data(
                 withJSONObject: [
                     "media_list": [["id": id, "type": type]],
@@ -1096,21 +1174,52 @@ enum SodaMusicClient {
             return nil
         }
 
-        if let url = await mget(trackID, mediaType,
-                                label: "client_token+user_id") {
-            return url
-        }
-        // Car-native id via car search (title+artist match).
-        if mediaType == "track", !title.isEmpty,
-           let carID = await carSearchTrackID(
-               title: title, artist: artist,
-               clientToken: clientToken, userID: userID),
-           carID != trackID {
-            await logFailure(
-                "汽水车机歌单 id 无播放信息，改用车机搜索 id 重试")
-            if let url = await mget(carID, "track",
-                                    label: "车机搜索id") {
+        // Beta22: 每个候选 user_id 依次试原 id mget →
+        // 车机搜索（搜索响应本身带 player_info，匹配曲目
+        // 有明文地址直接用；没有再拿车机 id mget）。
+        // 哪个候选成功就把哪个持久化为 luna_user_id。
+        let candidates: [String?] = userIDs.isEmpty
+            ? [nil] : userIDs.prefix(4).map { Optional($0) }
+        for uid in candidates {
+            let shape = uid.map {
+                "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))"
+            } ?? "无"
+            if let url = await mget(
+                trackID, mediaType,
+                label: "client_token+user_id(\(shape))", uid: uid) {
+                if let uid, uid != fields["luna_user_id"] {
+                    PlatformAccountStore.updateQishuiCookie(
+                        refreshed: ["luna_user_id": uid])
+                }
                 return url
+            }
+            if mediaType == "track", !title.isEmpty,
+               let hit = await carSearchTrack(
+                   title: title, artist: artist,
+                   clientToken: clientToken, userID: uid) {
+                if let url = hit.url {
+                    await logFailure(
+                        "汽水车机搜索响应直接拿到播放地址"
+                        + "（user_id \(shape)）")
+                    if let uid, uid != fields["luna_user_id"] {
+                        PlatformAccountStore.updateQishuiCookie(
+                            refreshed: ["luna_user_id": uid])
+                    }
+                    return url
+                }
+                if hit.id != trackID {
+                    await logFailure(
+                        "汽水车机歌单 id 无播放信息，改用车机搜索 id 重试")
+                    if let url = await mget(
+                        hit.id, "track",
+                        label: "车机搜索id(\(shape))", uid: uid) {
+                        if let uid, uid != fields["luna_user_id"] {
+                            PlatformAccountStore.updateQishuiCookie(
+                                refreshed: ["luna_user_id": uid])
+                        }
+                        return url
+                    }
+                }
             }
         }
         let idShape = userID.map {
@@ -1126,10 +1235,10 @@ enum SodaMusicClient {
     /// search shape) -> track id whose title matches and
     /// whose artist overlaps. Public read: client_token +
     /// common_params.user_id, no cookie.
-    static func carSearchTrackID(
+    static func carSearchTrack(
         title: String, artist: String,
         clientToken: String, userID: String?
-    ) async -> String? {
+    ) async -> (id: String, url: URL?)? {
         var components = URLComponents(
             string: "https://open.douyin.com/api/luna/v1/platform/"
                 + "search/")!
@@ -1158,13 +1267,13 @@ enum SodaMusicClient {
             ])
         guard let (data, _) = try? await fetchCar(request)
         else { return nil }
-        return parseCarSearchTrackID(data, title: title,
-                                     artist: artist)
+        return parseCarSearchTrack(data, title: title,
+                                   artist: artist)
     }
 
-    static func parseCarSearchTrackID(
+    static func parseCarSearchTrack(
         _ data: Data, title: String, artist: String
-    ) -> String? {
+    ) -> (id: String, url: URL?)? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               let inner = root["data"] as? [String: Any],
@@ -1172,7 +1281,7 @@ enum SodaMusicClient {
         else { return nil }
         let wantedTitle = PlaybackSourceMatcher.normalized(title)
         let wantedArtist = PlaybackSourceMatcher.normalized(artist)
-        var fallback: String?
+        var fallback: (id: String, url: URL?)?
         for group in groups {
             for item in (group["data"] as? [[String: Any]]) ?? [] {
                 let entity = (item["entity"] as? [String: Any])?["track"]
@@ -1189,7 +1298,17 @@ enum SodaMusicClient {
                     ?? (base?["title"] as? String) ?? ""
                 guard PlaybackSourceMatcher.normalized(name)
                         == wantedTitle else { continue }
-                if fallback == nil { fallback = id }
+                // Beta22: 搜索响应曲目自带 player_info，
+                // 匹配曲目的明文地址直接可用（只解析这一首，
+                // 不扫整个响应免得拿错歌）。
+                let trackData = try? JSONSerialization.data(
+                    withJSONObject: track)
+                let directURL = trackData.flatMap {
+                    parseCarPlayableURL($0)
+                }
+                if fallback == nil {
+                    fallback = (id: id, url: directURL)
+                }
                 // Artist overlap when we can read it.
                 let display = track["display_info"] as? [String: Any]
                 let related = track["related_info"] as? [String: Any]
@@ -1202,7 +1321,7 @@ enum SodaMusicClient {
                         .contains(wantedArtist)
                     || wantedArtist.contains(
                         PlaybackSourceMatcher.normalized(artistText)) {
-                    return id
+                    return (id: id, url: directURL)
                 }
             }
         }

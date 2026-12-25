@@ -7,6 +7,20 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta22 - 2026-12-25
+
+### Fixed
+
+- Soda Music car user_id was 36 characters and non-numeric on device and media/mget still issued no player_info: all id-shaped fields in my_info are now collected as candidates (numeric uid/user_id first, the 36-character id kept) and each is tried against mget and car search in turn; whichever the server accepts is persisted. The car search response itself carries player_info, so a matched track's plaintext address is now used directly. Car requests also move to a cookie-free ephemeral session — URLSession.shared was silently attaching the web-login cookies the car channel was supposed to exclude. Run log records my_info key shapes (no values).
+- Music sometimes went silent after switching to the background: the audio session was only activated once at launch, interruptions without shouldResume never resumed, and buffer stalls were unhandled. The session is now re-activated before every audible start, interruption-end resumes whenever playback was on, stalls re-activate and resume immediately, and a new output route re-activates while playing.
+
+---
+
+### 修复
+
+- 汽水音乐车机 user_id 真机是 36 位非纯数字，media/mget 仍不下发 player_info：现在把 my_info 里所有 id 形状字段收成候选（纯数字 uid/user_id 优先，36 位 id 保留），逐个试 mget 和车机搜索，服务器认哪个就持久化哪个。车机搜索响应本身带 player_info，匹配曲目的明文地址现在直接使用。车机请求改走无 cookie 的 ephemeral 会话——此前 URLSession.shared 会悄悄附上网页登录 cookie，清 Cookie 头根本挡不住。运行日志记录 my_info 键名形状（不记值）。
+- 切后台后音乐有时候没声音：音频会话此前只在启动时激活一次，打断结束没给 shouldResume 就不恢复，缓冲 stall 也没人管。现在每次出声前重激活会话，打断前在播就恢复，stall 时重激活立即续播，换输出设备时播放中也重激活。
+
 ## iOS 0.1.7-Beta21 - 2026-12-25
 
 ### Fixed

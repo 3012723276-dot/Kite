@@ -29,6 +29,36 @@ struct SodaPassportTests {
             SodaMusicClient.carDeviceID))
     }
 
+    @Test func meInfoCandidatesNumericFirst() {
+        // Beta22: 36 位 UUID 形状 id + 纯数字 uid 并存时，
+        // 纯数字候选排前面，UUID 也保留逐个试。
+        let json = """
+        {"err_no":0,"data":{"my_info":{
+          "id":"123e4567-e89b-12d3-a456-426614174000",
+          "uid":"1234567890123456789"}}}
+        """
+        #expect(SodaMusicClient.parseCarMeUserIDs(Data(json.utf8))
+                == ["1234567890123456789",
+                    "123e4567-e89b-12d3-a456-426614174000"])
+    }
+
+    @Test func carSearchDirectPlayableURL() {
+        // Beta22: 搜索响应匹配曲目自带 player_info 明文地址。
+        let json = """
+        {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
+          {"entity":{"track":{"track_entity":{
+            "base_info":{"id":"222","name":"花海"},
+            "display_info":{"artist_name":"周杰伦"},
+            "player_info":{"full":{"video_model_info":{
+              "video_model":"{\"video_list\":[{\"main_url\":\"https://example.com/a.m4a\",\"encrypt_info\":{}}]}"}}}}}}}}
+        ]}]}}
+        """
+        let hit = SodaMusicClient.parseCarSearchTrack(
+            Data(json.utf8), title: "花海", artist: "周杰伦")
+        #expect(hit?.id == "222")
+        #expect(hit?.url?.absoluteString == "https://example.com/a.m4a")
+    }
+
     @Test func carSearchTrackIDMatch() {
         let json = """
         {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
@@ -40,7 +70,7 @@ struct SodaPassportTests {
             "display_info":{"artist_name":"周杰伦"}}}}}
         ]}]}}
         """
-        #expect(SodaMusicClient.parseCarSearchTrackID(
-            Data(json.utf8), title: "花海", artist: "周杰伦") == "222")
+        #expect(SodaMusicClient.parseCarSearchTrack(
+            Data(json.utf8), title: "花海", artist: "周杰伦")?.id == "222")
     }
 }
