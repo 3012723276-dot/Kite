@@ -125,6 +125,13 @@ CarPlay 代码在仓库里，但默认构建不包含：它的 entitlement 需�
 
 Pinely 与网易云音乐、QQ音乐、汽水音乐及其所属公司无任何关联。音乐数据与版权归各平台所有。平台接口随时可能变化，某个功能突然失效时，通常是接口变了，提个 Issue 就好。
 
+## 上游项目
+
+Pinely 是基于以下两个上游项目做完善和修改的：
+
+- [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)
+- [missuo/kumone](https://github.com/missuo/kumone)
+
 ## 致谢
 
 Pinely 以 Swift 原生编写，未复制以下项目代码，但参考了它们的设计与实现思路：
@@ -137,3 +144,20 @@ Pinely 以 Swift 原生编写，未复制以下项目代码，但参考了它们
 ## 协议
 
 [LGPL-3.0-only](LICENSE) 开源，随附 [GPL-3.0](COPYING) 文本。仅供学习与个人使用。
+
+## 支持 Pinely
+
+Pinely 开源免费。如果它对你有帮助，欢迎自愿捐赠，支持后续开发。
+
+<p>
+  <img src="docs/support-wechat.jpg" alt="微信赞赏码" width="260">
+  <img src="docs/support-usdt-tron.jpg" alt="USDT (TRON) 收款码" width="260">
+</p>
+
+微信扫一扫 · USDT (TRON) 扫一扫
+
+USDT (TRON) 收款地址：
+
+```
+TXdSsrdn1dSqbfXipB8wwKUUtyJkyivbf3
+```

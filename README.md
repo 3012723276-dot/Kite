@@ -125,6 +125,13 @@ CarPlay code lives in the tree but is excluded from the default build: its entit
 
 Pinely is not affiliated with NetEase Cloud Music, QQ Music, Soda Music or their parent companies. All music data and rights belong to the respective platforms. Platform APIs can change at any time; if a feature suddenly breaks, an endpoint probably moved — please file an issue.
 
+## Upstream projects
+
+Pinely is based on the following two upstream projects, refined and modified:
+
+- [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)
+- [missuo/kumone](https://github.com/missuo/kumone)
+
 ## Credits
 
 Pinely is written natively in Swift. No code was copied from the projects below, but their design and implementation ideas were referenced:
@@ -137,3 +144,20 @@ Pinely is written natively in Swift. No code was copied from the projects below,
 ## License
 
 Open source under [LGPL-3.0-only](LICENSE), with the [GPL-3.0](COPYING) text included. For learning and personal use only.
+
+## Support Pinely
+
+Pinely is open source and free. If it helps you, voluntary donations are welcome to support further development.
+
+<p>
+  <img src="docs/support-wechat.jpg" alt="WeChat appreciation code" width="260">
+  <img src="docs/support-usdt-tron.jpg" alt="USDT (TRON) payment code" width="260">
+</p>
+
+WeChat scan · USDT (TRON) scan
+
+USDT (TRON) address:
+
+```
+TXdSsrdn1dSqbfXipB8wwKUUtyJkyivbf3
+```
