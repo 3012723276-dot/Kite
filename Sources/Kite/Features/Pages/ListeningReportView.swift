@@ -575,25 +575,6 @@ struct PlatformListeningDetailView: View {
                 }
             }
 
-            #if os(iOS)
-            Section {
-                if let statsExportURL {
-                    ShareLink(item: statsExportURL) {
-                        Label("导出本机统计备份", systemImage: "square.and.arrow.up")
-                    }
-                }
-                Button {
-                    showStatsImporter = true
-                } label: {
-                    Label("导入本机统计备份", systemImage: "square.and.arrow.down")
-                }
-            } header: {
-                Text("本机统计备份")
-            } footer: {
-                Text("把这台设备上的本机听歌记录导出成备份文件，换设备后在新设备导入即可合并；重复导入同一文件不会重复计算。")
-            }
-            #endif
-
             Section {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
