@@ -14,6 +14,7 @@
 - Multiple accounts per platform can stay signed in at once （网易云音乐/QQ音乐/汽水音乐）: signing in another account adds it instead of kicking the previous one out, the account switcher lists every account, tapping one makes it that platform's active login, and deleting one leaves the others untouched.
 - Soda Music avatar can be customised (long-press the Soda Music account row in the switcher → 更换汽水头像； name stays as the platform reports); the server avatar envelope (url_avatar) is now parsed too instead of the default note.
 - The player menu gains a 播放页模式 submenu (all four modes, current checked), sharing the same setting as Settings → Appearance; switching takes effect immediately.
+- QQ Music and Soda Music playlists (including Liked Songs) gain 在歌单内查找 like NetEase: the top-right button becomes the same three-dot menu, with search-in-playlist first and 导入到本地歌单 moved inside it.
 
 ### Fixed
 
@@ -31,6 +32,8 @@
 - Landscape Cover Flow no longer shows the mini player bar at the bottom (it covered the covers); portrait and other pages keep it. Liked Songs and Library in landscape now drop the whole bottom row too, and the 网易云音乐/QQ音乐/汽水音乐 switcher moves to the top navigation bar in landscape so it stays tappable above the covers.
 - The mini-player idle auto-collapse setting and behaviour are removed; the bar stays in its full form.
 - Removed the stray checkmark beside 网易云音乐 in Playback Source Order and the duplicated chevrons on the Feedback Bug / Support rows in Settings.
+- Existing-playlist rows in Add Songs now show each playlist's real cover instead of a generic icon (icon only when a playlist has no cover); the doubled bottom separator line in My Playlists and platform playlist lists is removed.
+- Listening Report no longer mixes Chinese into other languages: period names, platform names, durations and share-card labels now follow the in-app language instead of the system language.
 
 ---
 
@@ -39,6 +42,7 @@
 - 三个平台都可同时登录多个账号（网易云音乐/QQ音乐/汽水音乐）：再登录一个账号是新增、不会把原来的挤下去；账号切换列表显示全部账号，点哪个哪个成为该平台当前登录，删一个不影响其他账号。
 - 汽水音乐头像可自定义（账号切换列表长按汽水音乐行→更换汽水头像；名字不自定义），服务器头像信封 url_avatar 也能解析，不再默认音符。
 - 播放页菜单新增「播放页模式」子菜单（四种模式全列、当前打勾），与设置→外观共用同一设置，切换即时生效。
+- QQ音乐和汽水音乐歌单（包括我喜欢的音乐）也加上「在歌单内查找」：右上角改为网易云同款三个点菜单，第一项在歌单内查找，原来的「导入到本地歌单」放进菜单里。
 
 ### 修复
 
@@ -56,6 +60,8 @@
 - 横屏封面流底部不再显示播放条（太挡封面）；竖屏和其他页面保留。「我喜欢」和资料库横屏同样删掉底下整排，网易云音乐/QQ音乐/汽水音乐切换条横屏挪到顶部导航栏，点击切换不被封面挡住。
 - 删除播放条闲置自动收起设置与功能，播放条恢复常显全形。
 - 删除播放源顺序里网易云音乐旁多余的勾，以及设置里反馈 Bug / 支持赞赏两行重复的箭头。
+- 添加歌曲页「已有歌单」每行改为显示歌单真实封面，不再是通用图标（没封面才回退图标）；「我的歌单」和平台歌单列表最下面多余的第二根横线删掉。
+- 听歌报告翻译补全：周期名、平台名、时长和分享卡标签改跟随应用内语言，不再英文界面里混中文。
 
 ## iOS 0.1.7-Beta17 - 2026-12-25
 

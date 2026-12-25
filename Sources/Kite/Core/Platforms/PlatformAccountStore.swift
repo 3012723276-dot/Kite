@@ -43,11 +43,18 @@ final class PlatformAccountStore: ObservableObject {
     }
 
     private init() {
-        qqAccountIDs = Self.qqAccounts().map(\.id)
-        qishuiAccountIDs = Self.qishuiAccounts().map(\.id)
-        neteaseAccountIDs = Self.neteaseAccounts().map(\.id)
-        hasQQCookie = !qqAccountIDs.isEmpty
-        hasQishuiCookie = !qishuiAccountIDs.isEmpty
+        // Derive locally first: reading qqAccountIDs/qishuiAccountIDs
+        // before every stored property is set is self access during
+        // partial initialization, which Swift rejects.
+        let qqIDs = Self.qqAccounts().map(\.id)
+        let qishuiIDs = Self.qishuiAccounts().map(\.id)
+        let neteaseIDs = Self.neteaseAccounts().map(\.id)
+
+        qqAccountIDs = qqIDs
+        qishuiAccountIDs = qishuiIDs
+        neteaseAccountIDs = neteaseIDs
+        hasQQCookie = !qqIDs.isEmpty
+        hasQishuiCookie = !qishuiIDs.isEmpty
     }
 
     private func syncPublished() {

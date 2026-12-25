@@ -99,6 +99,11 @@ struct LocalPlaylistsView: View {
             Section {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
+                    // Only the spacer's own bottom separator goes:
+                    // without this the page ends in two stacked
+                    // lines (last row's + spacer's). The line above
+                    // the spacer stays, like every inter-row line.
+                    .listRowSeparator(.hidden, edges: .bottom)
             }
         }
         .listStyle(.plain)
@@ -938,7 +943,8 @@ struct AddSongsToLocalPlaylistSheet: View {
                         ForEach(store.playlists.filter { $0.id != playlistID }) { playlist in
                             sourceRow(LocalizedStringKey(playlist.name),
                                       icon: "music.note.list",
-                                      badge: "本地歌单") {
+                                      badge: "本地歌单",
+                                      localPlaylist: playlist) {
                                 show(playlist.entries.map(\.track),
                                      title: LocalizedStringKey(playlist.name))
                             }
@@ -947,14 +953,20 @@ struct AddSongsToLocalPlaylistSheet: View {
                                 + account.subscribedPlaylists) { playlist in
                             sourceRow(LocalizedStringKey(playlist.name),
                                       icon: "music.note.list",
-                                      badge: "网易云") {
+                                      badge: "网易云",
+                                      coverURL: playlist.coverURL?
+                                        .resizedImageURL(192),
+                                      showsPlaylistCover: true) {
                                 await loadNeteasePlaylist(playlist)
                             }
                         }
                         ForEach(qqPlaylists + sodaPlaylists) { ref in
                             sourceRow(LocalizedStringKey(ref.title),
                                       icon: "music.note.list",
-                                      platformID: ref.platformID) {
+                                      platformID: ref.platformID,
+                                      coverURL: ref.coverURL?
+                                        .resizedImageURL(192),
+                                      showsPlaylistCover: true) {
                                 await loadPlatformPlaylist(ref)
                             }
                         }
@@ -1020,17 +1032,52 @@ struct AddSongsToLocalPlaylistSheet: View {
         }
     }
 
+    /// `showsPlaylistCover` rows (已有歌单) lead with the playlist's
+    /// real cover at the same 40pt size AddToLocalPlaylistSheet
+    /// uses; the icon is only the no-cover fallback, sized into
+    /// the same slot so rows stay aligned. Local playlists go
+    /// through LocalPlaylistCoverView (custom cover, else first
+    /// track's album art, else its gradient icon). Liked-music
+    /// rows keep the plain heart icon.
     private func sourceRow(_ title: LocalizedStringKey, icon: String,
                            badge: LocalizedStringKey? = nil,
                            platformID: String? = nil,
+                           coverURL: URL? = nil,
+                           localPlaylist: LocalAggregatePlaylist? = nil,
+                           showsPlaylistCover: Bool = false,
                            action: @escaping () async -> Void) -> some View {
         Button {
             Task { await action() }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 28)
+                if let localPlaylist {
+                    LocalPlaylistCoverView(playlist: localPlaylist,
+                                           size: 40)
+                } else if showsPlaylistCover {
+                    if let coverURL {
+                        CachedAsyncImage(url: coverURL, animated: false)
+                            .frame(width: 40, height: 40)
+                            .clipShape(RoundedRectangle(
+                                cornerRadius: Theme.Radius.standard,
+                                style: .continuous))
+                    } else {
+                        ZStack {
+                            Theme.accentGradient
+                            Image(systemName: icon)
+                                .font(.system(size: 17,
+                                              weight: .semibold))
+                                .foregroundStyle(Theme.onAccent)
+                        }
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: Theme.Radius.standard,
+                            style: .continuous))
+                    }
+                } else {
+                    Image(systemName: icon)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 28)
+                }
                 Text(title).foregroundStyle(.primary).lineLimit(1)
                 if let platformID {
                     PlatformBadge(platformID: platformID)

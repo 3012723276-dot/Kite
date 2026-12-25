@@ -452,6 +452,26 @@ struct PlatformPlaylistView: View {
     @State private var loadedCoverURL: String?
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// Beta18: in-playlist search, same entry point as NetEase's
+    /// liked list (ellipsis menu → 在歌单内查找）.
+    @State private var filter = ""
+    @State private var showSearch = false
+    @State private var searchFocused = false
+
+    private var filteredTracks: [PlatformTrackRef] {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showSearch, !query.isEmpty else { return tracks }
+        return tracks.filter { ref in
+            ref.title.localizedCaseInsensitiveContains(query)
+                || ref.artist.localizedCaseInsensitiveContains(query)
+                || (ref.album?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var isFiltering: Bool {
+        showSearch
+            && !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     init(playlist: PlatformPlaylistRef, isLikedList: Bool = false) {
         self.playlist = playlist
@@ -480,31 +500,53 @@ struct PlatformPlaylistView: View {
                 // Cover Flow, same wall as the playlist flow.
                 trackCoverFlow
             } else {
-                List {
-                    Section {
-                        playlistHeader
-                            .listRowInsets(EdgeInsets(
-                                top: 12, leading: 16,
-                                bottom: 8, trailing: 16))
-                            .listRowSeparator(.hidden)
+                VStack(spacing: 0) {
+                    if showSearch {
+                        playlistSearchBar
                     }
-                    Section {
-                        ForEach(tracks) { ref in
-                            Button {
-                                play(ref)
-                            } label: {
-                                PlatformTrackRow(ref: ref,
-                                                 likedHeart: isLikedList)
+                    List {
+                        Section {
+                            playlistHeader
+                                .listRowInsets(EdgeInsets(
+                                    top: 12, leading: 16,
+                                    bottom: 8, trailing: 16))
+                                .listRowSeparator(.hidden)
+                        }
+                        if isFiltering {
+                            Section {
+                                Text("找到 \(filteredTracks.count) 首匹配歌曲")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .listRowSeparator(.hidden)
+                                if filteredTracks.isEmpty {
+                                    EmptyStateView(
+                                        icon: "magnifyingglass",
+                                        title: "没有匹配的歌曲",
+                                        subtitle: "试试其他歌名、歌手或专辑")
+                                        .frame(minHeight: 180)
+                                        .listRowSeparator(.hidden)
+                                }
                             }
-                            .buttonStyle(.plain)
+                        }
+                        Section {
+                            ForEach(filteredTracks) { ref in
+                                Button {
+                                    play(ref)
+                                } label: {
+                                    PlatformTrackRow(ref: ref,
+                                                     likedHeart: isLikedList)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Section {
+                            PlayerClearanceSpacer()
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                         }
                     }
-                    Section {
-                        PlayerClearanceSpacer()
-                            .listRowBackground(Color.clear)
-                    }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
             }
         }
         .navigationTitle(isLikedList
@@ -515,14 +557,33 @@ struct PlatformPlaylistView: View {
         .toolbar {
             // Synced platform playlists are read-only in Kite: view,
             // play, or copy into a local playlist — no delete entry.
+            // Beta18: NetEase-style ellipsis menu; the old import
+            // button moved inside it, search is the first item.
             if !tracks.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        importToLocalPlaylist()
+                    Menu {
+                        Button {
+                            withAnimation(AppAnimation.standard) {
+                                showSearch = true
+                            }
+                            searchFocused = true
+                        } label: {
+                            Label("在歌单内查找",
+                                  systemImage: "magnifyingglass")
+                                .foregroundStyle(.primary)
+                        }
+                        Button {
+                            importToLocalPlaylist()
+                        } label: {
+                            Label("导入到本地歌单",
+                                  systemImage: "square.and.arrow.down")
+                                .foregroundStyle(.primary)
+                        }
                     } label: {
-                        Label("导入到本地歌单",
-                              systemImage: "square.and.arrow.down")
+                        Label("更多", systemImage: "ellipsis")
+                            .foregroundStyle(.primary)
                     }
+                    .tint(.primary)
                 }
             }
         }
@@ -531,10 +592,47 @@ struct PlatformPlaylistView: View {
 
     private var showsTrackCoverFlow: Bool {
         #if os(iOS)
+        // Searching from the landscape Cover Flow drops back to
+        // the list so the search field and results are visible,
+        // same as NetEase's playlist page.
         settings.coverFlowEnabled && verticalSizeClass == .compact
+            && !showSearch
         #else
         false
         #endif
+    }
+
+    /// Search field pinned above the list (not scrolled away with
+    /// the header), mirroring NetEase's field + 取消 row.
+    private var playlistSearchBar: some View {
+        HStack(spacing: 4) {
+            #if os(iOS)
+            PlaylistSearchField(text: $filter, isFocused: $searchFocused)
+            #else
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("搜索歌单内歌曲", text: $filter)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.primary.opacity(0.05), in: Capsule())
+            #endif
+            Button("取消") {
+                filter = ""
+                searchFocused = false
+                withAnimation(AppAnimation.standard) { showSearch = false }
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 8)
+        }
+        .frame(height: 52)
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .transition(.opacity)
     }
 
     // Kept out of the if/else chain above: Swift does not allow
@@ -736,6 +834,7 @@ struct CrossPlatformFavoritesView: View {
                     Section {
                         PlayerClearanceSpacer()
                             .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.plain)
@@ -793,6 +892,7 @@ struct PlatformArtistView: View {
                     Section {
                         PlayerClearanceSpacer()
                             .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.plain)

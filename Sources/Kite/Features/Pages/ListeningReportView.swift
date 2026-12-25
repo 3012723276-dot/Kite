@@ -64,7 +64,7 @@ struct ListeningReportView: View {
             Section {
                 Picker("时间范围", selection: $period) {
                     ForEach(ListeningStatsStore.Period.allCases) { period in
-                        Text(period.displayName).tag(period)
+                        Text(Self.periodName(period)).tag(period)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -191,8 +191,11 @@ struct ListeningReportView: View {
                 prepareStatsExport()
                 refreshShareCard()
                 ToastCenter.shared.show(added > 0
-                    ? String(localized: "已导入 \(added) 条本机听歌记录")
-                    : String(localized: "备份里的记录都已存在，没有新增"))
+                    ? String.localizedStringWithFormat(
+                        AppLanguageBundle.localizedString(
+                            "已导入 %lld 条本机听歌记录"), added)
+                    : AppLanguageBundle.localizedString(
+                        "备份里的记录都已存在，没有新增"))
             } catch {
                 statsImportError = error.localizedDescription
             }
@@ -281,7 +284,7 @@ struct ListeningReportView: View {
                 .foregroundStyle(Theme.accent)
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(platform.displayName)
+                Text(Self.platformName(platform.platform))
                     .font(.system(size: 15, weight: .semibold))
                 Text(trailing)
                     .font(.caption2)
@@ -377,16 +380,44 @@ struct ListeningReportView: View {
         #endif
     }
 
+    // Period / platform names and durations go through
+    // AppLanguageBundle: plain localized-string lookups and the
+    // models' displayName resolve against the system language and
+    // ignore the in-app language choice, which left this page
+    // Chinese under an English UI (Beta18).
+    static func periodName(_ period: ListeningStatsStore.Period) -> String {
+        switch period {
+        case .week: return AppLanguageBundle.localizedString("本周")
+        case .month: return AppLanguageBundle.localizedString("本月")
+        case .year: return AppLanguageBundle.localizedString("今年")
+        case .all: return AppLanguageBundle.localizedString("全部")
+        }
+    }
+
+    static func platformName(_ platform: String) -> String {
+        switch platform {
+        case "netease": return AppLanguageBundle.localizedString("网易云音乐")
+        case "qqmusic": return AppLanguageBundle.localizedString("QQ音乐")
+        case "qishui": return AppLanguageBundle.localizedString("汽水音乐")
+        case "plugin": return AppLanguageBundle.localizedString("插件")
+        default: return AppLanguageBundle.localizedString("本地音乐")
+        }
+    }
+
     static func durationText(_ seconds: Int) -> String {
         let hours = seconds / 3600
         let minutes = (seconds % 3600) / 60
         if hours > 0 {
-            return String(localized: "\(hours) 小时 \(minutes) 分钟")
+            return String.localizedStringWithFormat(
+                AppLanguageBundle.localizedString("%lld 小时 %lld 分钟"),
+                hours, minutes)
         }
         if minutes > 0 {
-            return String(localized: "\(minutes) 分钟")
+            return String.localizedStringWithFormat(
+                AppLanguageBundle.localizedString("%lld 分钟"), minutes)
         }
-        return String(localized: "\(seconds) 秒")
+        return String.localizedStringWithFormat(
+            AppLanguageBundle.localizedString("%lld 秒"), seconds)
     }
 
     /// Renders the share card to a PNG in the temporary directory so it
@@ -509,7 +540,7 @@ struct PlatformListeningDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: ListeningReportView
                             .platformIcon(platform.platform))
-                        Text("\(platform.displayName) · \(period.displayName)")
+                        Text("\(ListeningReportView.platformName(platform.platform)) · \(ListeningReportView.periodName(period))")
                             .font(.headline)
                         Spacer()
                         Text(ListeningReportView
@@ -580,7 +611,7 @@ struct PlatformListeningDetailView: View {
                     .listRowBackground(Color.clear)
             }
         }
-        .navigationTitle(platform.displayName)
+        .navigationTitle(ListeningReportView.platformName(platform.platform))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -599,7 +630,7 @@ struct ListeningReportShareCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "chart.bar.fill")
                     .foregroundStyle(Theme.onAccent)
-                Text("听歌报告 · \(period.displayName)")
+                Text("听歌报告 · \(ListeningReportView.periodName(period))")
                     .font(.headline)
                     .foregroundStyle(Theme.onAccent)
                 Spacer()
@@ -613,10 +644,10 @@ struct ListeningReportShareCard: View {
                 .foregroundStyle(Theme.onAccent)
 
             HStack(spacing: 24) {
-                stat(value: "\(report.playCount)", label: String(localized: "播放次数"))
-                stat(value: "\(report.distinctTracks)", label: String(localized: "听过的歌曲"))
+                stat(value: "\(report.playCount)", label: AppLanguageBundle.localizedString("播放次数"))
+                stat(value: "\(report.distinctTracks)", label: AppLanguageBundle.localizedString("听过的歌曲"))
                 if let top = report.topArtists.first {
-                    stat(value: top.name, label: String(localized: "最常听的歌手"))
+                    stat(value: top.name, label: AppLanguageBundle.localizedString("最常听的歌手"))
                 }
             }
 
@@ -629,7 +660,7 @@ struct ListeningReportShareCard: View {
                         stat(
                             value: ListeningReportView.durationText(
                                 platform.report.totalSeconds),
-                            label: platform.displayName)
+                            label: ListeningReportView.platformName(platform.platform))
                     }
                 }
             }
