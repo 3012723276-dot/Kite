@@ -67,41 +67,11 @@ struct SettingsView: View {
 
             if settings.enableUnblock {
                 Section {
-                    // Order matches fallback priority: QQ音乐,
-                    // 汽水音乐, pyncmd, 酷狗/酷我音乐.
-                    // Fixed on: cannot be switched off, no lock icon.
-                    ForEach([AudioSourceID.qqmusic, .qishui, .pyncmd], id: \.self) { source in
-                        Toggle(source.displayName, isOn: .constant(true))
-                            .tint(.green)
-                            .disabled(true)
+                    NavigationLink {
+                        AudioSourcesView()
+                    } label: {
+                        Label("查看音源", systemImage: "waveform")
                     }
-                    // Kugou and Kuwo share one switch: both search
-                    // providers are enabled or disabled together.
-                    Toggle("酷狗/酷我音乐", isOn: Binding(
-                        get: {
-                            settings.enabledAudioSourceIDs.contains(.kugou)
-                                && settings.enabledAudioSourceIDs.contains(.kuwo)
-                        },
-                        set: { isEnabled in
-                            if isEnabled {
-                                settings.enabledAudioSourceIDs.insert(.kugou)
-                                settings.enabledAudioSourceIDs.insert(.kuwo)
-                            } else {
-                                settings.enabledAudioSourceIDs.remove(.kugou)
-                                settings.enabledAudioSourceIDs.remove(.kuwo)
-                            }
-                        }
-                    ))
-                    .tint(.green)
-                    Text("QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 } header: {
                     Text("音源")
                 }

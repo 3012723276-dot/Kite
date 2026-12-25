@@ -217,4 +217,15 @@ struct Stage4PluginTests {
         #expect(resolved == nil)
         PluginRuntime.shared.invalidate(pluginID: plugin.id)
     }
+
+    @Test func bundledAudioSourcesDecodeAndParse() {
+        #expect(BundledAudioSources.all.count == 8)
+        #expect(Set(BundledAudioSources.all.map(\.id)).count == 8)
+        for entry in BundledAudioSources.all {
+            let script = entry.script
+            #expect(script != nil)
+            #expect(PluginManifest.parse(script: script ?? "")?.origin
+                    == .lxCustomSource)
+        }
+    }
 }

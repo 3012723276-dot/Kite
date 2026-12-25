@@ -845,7 +845,8 @@ struct LocalPlaylistDetailView: View {
 
     /// Beta24: same row as NetEase's playlist page (图2) —
     /// 48pt cover, callout title, footnote artist, heart
-    /// before fixed-width duration, no platform badge.
+    /// before fixed-width duration. Beta26: source badge
+    /// after the artist (本地歌单要标注音源).
     private func entryRow(_ entry: LocalPlaylistEntry) -> some View {
         HStack(spacing: 12) {
             CachedAsyncImage(url: entry.track.album.picUrl?.resizedImageURL(160),
@@ -857,10 +858,15 @@ struct LocalPlaylistDetailView: View {
                 Text(entry.track.name)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Text(entry.track.artistNames)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(entry.track.artistNames)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    PlatformBadge(
+                        platformID: entry.track.platformRef?.platformID
+                            ?? "netease")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {

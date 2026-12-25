@@ -1027,3 +1027,9 @@
 "已检测到汽水登录态，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。" = "Soda login detected — tap Save Login State at top right. After saving, playlists sync and the web login also takes part in playback stream resolution.";
 
 "网页端登录：在网页里完成登录后，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。" = "Web sign-in: finish signing in on the web page, then tap Save Login State at top right. After saving, playlists sync and the web login also takes part in playback stream resolution.";
+
+"查看音源" = "View Audio Sources";
+
+"退出网易云音乐账号" = "Sign out of NetEase Music";
+
+"退出网易云音乐账号？" = "Sign out of NetEase Music?";

@@ -41,6 +41,7 @@ final class PluginManager: ObservableObject {
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
 
     init(directory: URL? = nil) {
+        let isDefaultDirectory = directory == nil
         let directory = directory
             ?? KitePaths.applicationSupport.appendingPathComponent("Plugins", isDirectory: true)
         self.directory = directory
@@ -48,6 +49,22 @@ final class PluginManager: ObservableObject {
             from: directory.appendingPathComponent("index.json"))
             .filter { FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent($0.fileName).path) }
+        // Beta26: seed the eight bundled lx sources once (default
+        // directory only, so tests with a temp directory stay clean).
+        // Seeded disabled; each has its own switch in 查看音源.
+        if isDefaultDirectory { seedBundledAudioSourcesIfNeeded() }
+    }
+
+    private func seedBundledAudioSourcesIfNeeded() {
+        let key = "settings.bundledAudioSourcesSeeded"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        for entry in BundledAudioSources.all
+        where plugin(id: entry.id) == nil {
+            guard let script = entry.script else { continue }
+            _ = try? install(script: script, idOverride: entry.id,
+                             nameOverride: entry.name)
+        }
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     var enabledPlugins: [InstalledPlugin] {
@@ -69,13 +86,17 @@ final class PluginManager: ObservableObject {
     /// and only ever executed inside `PluginRuntime`'s sandbox.
     /// Reinstalling keeps the previous enabled state.
     @discardableResult
-    func install(script: String) throws -> InstalledPlugin {
+    func install(script: String, idOverride: String? = nil,
+                 nameOverride: String? = nil) throws -> InstalledPlugin {
         guard script.utf8.count <= Self.maximumScriptBytes else {
             throw PluginError.scriptTooLarge
         }
-        guard let (manifest, origin) = PluginManifest.parse(script: script) else {
+        guard let (parsed, origin) = PluginManifest.parse(script: script) else {
             throw PluginError.missingManifest
         }
+        var manifest = parsed
+        if let idOverride { manifest.id = idOverride }
+        if let nameOverride { manifest.name = nameOverride }
         let fileName = "\(manifest.id).js"
         do {
             try FileManager.default.createDirectory(

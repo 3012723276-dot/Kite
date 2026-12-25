@@ -17,6 +17,7 @@
 ### Added
 
 - Long-press menu on QQ Music / Soda Music / plugin / aggregate search songs now matches NetEase search: Play, Download (into local music), Play Next, Add to Liked, Collect to Playlist, Add to Local Playlist, View Album, View Artist, Copy Link where the platform has a share URL.
+- Eight bundled lx custom sources (洛雪独家音源, 全豆要聚合音源, 星澜聚合音源, 星海音乐源, 独家音源V5, 念心音源, 墨澜音乐源, 长青SVIP音源) seeded disabled, each with its own switch; Settings audio sources collapse behind a View Audio Sources button with switches and hints inside, Kugou/Kuwo last. Local playlist rows show a source badge; NetEase gets a sign-out button matching QQ Music / Soda Music.
 
 ### Improved
 
@@ -32,6 +33,7 @@
 ### 新增
 
 - QQ音乐/汽水音乐/插件平台/聚合搜索歌曲长按菜单与网易云搜索一致：播放、下载（到本地音乐）、下一首播放、添加到「我喜欢」、收藏到歌单…、添加到本地歌单…、查看专辑、查看歌手、有分享链接的平台可复制链接。
+- 内置导入 8 个 lx 音源（洛雪独家音源、全豆要聚合音源、星澜聚合音源、星海音乐源、独家音源V5、念心音源、墨澜音乐源、长青SVIP音源），默认关闭、各自独立开关；设置音源收进「查看音源」按钮，开关和提示移到点开后的界面，酷狗/酷我音乐放最下面。本地歌单歌曲标注音源徽章；网易云音乐加退出登录按钮，与 QQ音乐/汽水音乐一致。
 
 ### 改进
 

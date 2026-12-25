@@ -12,6 +12,7 @@ struct PlatformAccountsView: View {
 
     @State private var showsQQLogin = false
     @State private var showsQishuiLogin = false
+    @State private var showsNeteaseLogoutConfirm = false
     @State private var showsQQLogoutConfirm = false
     @State private var showsQishuiLogoutConfirm = false
 
@@ -32,6 +33,12 @@ struct PlatformAccountsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                    Button(role: .destructive) {
+                        showsNeteaseLogoutConfirm = true
+                    } label: {
+                        Label("退出网易云音乐账号",
+                              systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 } else {
                     Button {
@@ -162,6 +169,14 @@ struct PlatformAccountsView: View {
             NavigationStack { QishuiLoginView() }
         }
         #endif
+        .confirmationDialog("退出网易云音乐账号？",
+                            isPresented: $showsNeteaseLogoutConfirm,
+                            titleVisibility: .visible) {
+            Button("退出并删除登录态", role: .destructive) {
+                Task { try? await account.logout() }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .confirmationDialog("退出 QQ音乐账号？",
                             isPresented: $showsQQLogoutConfirm,
                             titleVisibility: .visible) {
