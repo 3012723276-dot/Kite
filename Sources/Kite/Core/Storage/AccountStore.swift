@@ -72,10 +72,12 @@ final class AccountStore: ObservableObject {
             // Beta18 multi-account: snapshot this login into its
             // slot immediately, so signing in another NetEase
             // account later never kicks this one out.
-            PlatformAccountStore.shared.saveNeteaseAccount(
-                userID: fetched.userId,
-                cookies: NeteaseClient.shared
-                    .authenticationCookies())
+            if let userID = fetched?.userId {
+                PlatformAccountStore.shared.saveNeteaseAccount(
+                    userID: userID,
+                    cookies: NeteaseClient.shared
+                        .authenticationCookies())
+            }
             saveSnapshot()
             RunLogStore.shared.log(String(localized: "登录状态已恢复"), category: "account")
         } catch {

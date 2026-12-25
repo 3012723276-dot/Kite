@@ -14,11 +14,6 @@ struct PlaybackSourceOrderView: View {
                 ForEach(settings.playbackSourceOrder) { source in
                     HStack(spacing: 10) {
                         Text(source.displayName)
-                        if source == settings.preferredPlaybackSource {
-                            Image(systemName: "checkmark")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Theme.accent)
-                        }
                         Spacer()
                     }
                 }

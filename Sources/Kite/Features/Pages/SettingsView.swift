@@ -382,9 +382,6 @@ struct SettingsView: View {
                     HStack {
                         Text("反馈 Bug")
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
                     }
                 }
                 .buttonStyle(.plain)
@@ -394,9 +391,6 @@ struct SettingsView: View {
                     HStack {
                         Text("支持 / 赞赏")
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
                     }
                 }
                 .buttonStyle(.plain)
