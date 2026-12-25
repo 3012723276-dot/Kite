@@ -42,42 +42,50 @@ struct PlatformTrackRow: View {
     @ObservedObject private var favorites = CrossPlatformFavoritesStore.shared
     @State private var showAddToLocalPlaylist = false
 
+    /// Beta24: playlist/favorite rows mirror NetEase's
+    /// playlist page (图2) — 48pt cover, callout title,
+    /// footnote artist, red heart before a fixed-width
+    /// duration, no platform badge, no separators (the
+    /// lists hide them). Badge stays only where platforms
+    /// mix in one list (aggregate search / artist page).
     var body: some View {
-        HStack(spacing: 10) {
-            CachedAsyncImage(url: ref.coverURL?.resizedImageURL(96), animated: false)
-                .frame(width: 44, height: 44)
+        HStack(spacing: 12) {
+            CachedAsyncImage(url: ref.coverURL?.resizedImageURL(160), animated: false)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small,
                                             style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(ref.title)
-                    .font(.system(size: 14))
+                    .font(.callout.weight(.medium))
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if showsBadge { PlatformBadge(platformID: ref.platformID) }
                     Text(ref.artist)
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
-            if let durationMS = ref.durationMS, durationMS > 0 {
-                Text(Self.durationText(durationMS))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 favorites.toggle(ref)
             } label: {
                 Image(systemName: (likedHeart || favorites.contains(ref))
                       ? "heart.fill" : "heart")
+                    .font(.system(size: 12))
                     .foregroundStyle((likedHeart || favorites.contains(ref))
                                      ? Theme.favoriteRed : .secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(favorites.contains(ref) ? "取消收藏" : "收藏")
+            if let durationMS = ref.durationMS, durationMS > 0 {
+                Text(Self.durationText(durationMS))
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 36, alignment: .trailing)
+            }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         #if os(iOS)
         .contextMenu {
@@ -286,7 +294,7 @@ struct AggregateSearchView: View {
                         PlatformTrackRow(ref: ref)
                     }
                     .buttonStyle(.plain)
-                    Divider().opacity(0.25).padding(.leading, 54)
+                    Divider().opacity(0.25).padding(.leading, 60)
                 }
             }
             .padding(.horizontal, Theme.Layout.contentInset)
@@ -345,7 +353,7 @@ struct AggregateSearchView: View {
                     PlatformTrackRow(ref: ref)
                 }
                 .buttonStyle(.plain)
-                Divider().opacity(0.25).padding(.leading, 54)
+                Divider().opacity(0.25).padding(.leading, 60)
             }
         }
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -533,10 +541,12 @@ struct PlatformPlaylistView: View {
                                 Button {
                                     play(ref)
                                 } label: {
-                                    PlatformTrackRow(ref: ref,
-                                                     likedHeart: isLikedList)
+                                    PlatformTrackRow(
+                                        ref: ref, showsBadge: false,
+                                        likedHeart: isLikedList)
                                 }
                                 .buttonStyle(.plain)
+                                .listRowSeparator(.hidden)
                             }
                         }
                         Section {
@@ -549,11 +559,13 @@ struct PlatformPlaylistView: View {
                 }
             }
         }
-        .navigationTitle(isLikedList
-            ? AppLanguageBundle.localizedString("我喜欢的音乐")
-            : (title.isEmpty
-                ? AggregatePlatformService.displayName(for: playlist.platformID)
-                : title))
+        // Beta24: like NetEase's playlist page (图2) — no
+        // large title duplicating the header; the header
+        // already carries cover + name + count.
+        .navigationTitle("")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
             // Synced platform playlists are read-only in Kite: view,
             // play, or copy into a local playlist — no delete entry.
@@ -819,9 +831,12 @@ struct CrossPlatformFavoritesView: View {
                                     source: .none,
                                     startAt: Track(platformRef: ref))
                             } label: {
-                                PlatformTrackRow(ref: ref)
+                                PlatformTrackRow(
+                                    ref: ref, showsBadge: false,
+                                    likedHeart: true)
                             }
                             .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
                             .swipeActions {
                                 Button(role: .destructive) {
                                     store.remove(ref)

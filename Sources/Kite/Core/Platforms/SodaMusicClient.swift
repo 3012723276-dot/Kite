@@ -279,13 +279,21 @@ enum SodaMusicClient {
         // Douyin-side originals/clips in 抖音收藏 are not Luna
         // `track` entities and resolve only under their own type.
         let mediaType = ref.extra?["mediaType"] ?? "track"
-        if let car = await carPlaybackURL(trackID: ref.trackID,
-                                          mediaType: mediaType,
-                                          title: ref.title,
-                                          artist: ref.artist) {
-            return car
+        // Beta24: car channel distinguishes full track from
+        // 1-minute preview. A preview is only a last resort —
+        // h5/pc below still gets its chance at the full song
+        // (web login state) before the preview is accepted.
+        var previewFallback: URL?
+        if let car = await carPlaybackURL(
+            trackID: ref.trackID, mediaType: mediaType,
+            title: ref.title, artist: ref.artist,
+            expectedDurationMS: ref.durationMS ?? 0) {
+            if !car.isPreview { return car.url }
+            previewFallback = car.url
+            reasons.append("车机通道只有试听片段")
+        } else {
+            reasons.append("车机通道无播放信息")
         }
-        reasons.append("车机通道无播放信息")
         for path in ["h5/track_v2", "h5/seo_track",
                      "pc/track_v2", "track_v2"] {
             var components = URLComponents(
@@ -333,12 +341,31 @@ enum SodaMusicClient {
             }
             do {
                 let infoData = try await fetchWithWebFallback(playerInfo)
-                if let url = parsePlayableURL(infoData) { return url }
-                reasons.append("\(path): 播放信息无音频地址")
+                if let url = parsePlayableURL(infoData) {
+                    let seconds = playInfoDurationSeconds(infoData)
+                    if let seconds, isPreviewDuration(
+                        seconds, expectedDurationMS: ref.durationMS ?? 0) {
+                        if previewFallback == nil {
+                            previewFallback = url
+                        }
+                        reasons.append(
+                            "\(path): 只有试听片段（\(Int(seconds))秒）")
+                    } else {
+                        return url
+                    }
+                } else {
+                    reasons.append("\(path): 播放信息无音频地址")
+                }
             } catch {
                 reasons.append(
                     "\(path) player-info: \(error.localizedDescription)")
             }
+        }
+        if let previewFallback {
+            await logFailure(
+                "汽水整曲取链失败，只能播试听片段："
+                + reasons.joined(separator: "；"))
+            return previewFallback
         }
         let loggedIn = PlatformAccountStore.storedQishuiCookie != nil
         await logFailure(
@@ -1079,22 +1106,18 @@ enum SodaMusicClient {
     static func carPlaybackURL(trackID: String,
                                mediaType: String = "track",
                                title: String = "",
-                               artist: String = "") async -> URL? {
+                               artist: String = "",
+                               expectedDurationMS: Int = 0)
+        async -> (url: URL, isPreview: Bool)? {
         let fields = PlatformAccountStore.cookieFields(
             PlatformAccountStore.storedQishuiCookie ?? "")
         var credential = CarCredential(fields: fields)
         var userID = credential?.userID ?? fields["luna_user_id"]
-        // Beta22: 候选 id 列表（纯数字优先），逐个试。
         var userIDs: [String] = userID.map { [$0] } ?? []
         if let current = credential {
             let fresh = await carMeUserIDs(credential: current)
             if !fresh.isEmpty {
                 userIDs = fresh
-                if fresh.first != userID {
-                    await logFailure(
-                        "汽水车机 user_id 已刷新（旧长度"
-                        + "\(userID?.count ?? 0)→新长度\(fresh[0].count)）")
-                }
                 userID = fresh.first
                 credential?.userID = fresh.first
             } else if let renewed = await renewCarCredential(
@@ -1132,9 +1155,47 @@ enum SodaMusicClient {
         }
 
         var reasons: [String] = []
-        // One mget exactly as the package sends it.
-        func mget(_ id: String, _ type: String,
-                  label: String, uid: String?) async -> URL? {
+        var previewFallback: URL?
+
+        // Beta24: Beta23 真机能播但只有 1 分钟——搜索直取
+        // 拿到的是 preview 试听片段（full 加密、preview
+        // 明文时旧解析把试听当成功直接返回）。现在每条路
+        // 都分清整曲/试听：full 变体明文、GetPlayInfo
+        // Duration 与曲目时长对得上才算整曲；试听只收集
+        // 作最后兜底，继续试下一条路。路的顺序：每个
+        // user_id 候选依次 client_token mget → 票据签名
+        // mget（access-token=ticket + guard 签名头，账号
+        // 身份带全）→ client_token 搜索 → 票据签名搜索；
+        // 最后匿名 mget+搜索（2026-12-25 匿名实测搜索
+        // full 的 url_player_info 给整曲明文，账号被认成
+        // 非会员时反而只给试听，匿名不能少）。
+        func resolvePlayerInfo(
+            _ infoURL: URL, label: String
+        ) async -> (full: URL?, preview: URL?) {
+            guard let (infoData, _) = try? await fetchCar(
+                    URLRequest(url: infoURL)),
+                  let url = parsePlayableURL(infoData)
+                      ?? parseCarPlayableURL(infoData)
+            else {
+                reasons.append("\(label): url_player_info无明文")
+                return (nil, nil)
+            }
+            let seconds = playInfoDurationSeconds(infoData)
+            if let seconds, isPreviewDuration(
+                seconds, expectedDurationMS: expectedDurationMS) {
+                reasons.append(
+                    "\(label): 试听片段\(Int(seconds))秒")
+                return (nil, url)
+            }
+            if let seconds {
+                reasons.append("\(label): 整曲\(Int(seconds))秒")
+            }
+            return (url, nil)
+        }
+
+        func mget(_ id: String, _ type: String, label: String,
+                  uid: String?, headers: [String: String])
+            async -> (full: URL?, preview: URL?) {
             var components = URLComponents(
                 string: "https://open.douyin.com/api/luna/v1/platform/"
                     + "media/mget/")!
@@ -1143,8 +1204,9 @@ enum SodaMusicClient {
             request.httpMethod = "POST"
             request.setValue("application/json",
                              forHTTPHeaderField: "Content-Type")
-            request.setValue(clientToken,
-                             forHTTPHeaderField: "access-token")
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
             var common: [String: Any] = [:]
             if let uid { common["user_id"] = uid }
             request.httpBody = try? JSONSerialization.data(
@@ -1159,98 +1221,158 @@ enum SodaMusicClient {
             } catch {
                 reasons.append("\(label): 请求失败 "
                     + error.localizedDescription)
-                return nil
+                return (nil, nil)
             }
-            if let url = parseCarPlayableURL(data) { return url }
-            if let infoURL = parseCarPlayerInfoURL(data),
-               let (infoData, _) = try? await fetchCar(
-                   URLRequest(url: infoURL)),
-               let url = parsePlayableURL(infoData)
-                    ?? parseCarPlayableURL(infoData) {
-                return url
+            if let url = parseCarPlayableURL(data, fullOnly: true) {
+                return (url, nil)
+            }
+            var preview: URL?
+            if let infoURL = parseCarPlayerInfoURL(
+                    data, fullOnly: true) {
+                let resolved = await resolvePlayerInfo(
+                    infoURL, label: label)
+                if let full = resolved.full { return (full, nil) }
+                preview = resolved.preview
+            }
+            if preview == nil {
+                preview = parseCarPlayableURL(data)
+            }
+            if preview == nil,
+               let infoURL = parseCarPlayerInfoURL(data) {
+                let resolved = await resolvePlayerInfo(
+                    infoURL, label: label + "试听")
+                if let full = resolved.full { return (full, nil) }
+                preview = resolved.preview
             }
             reasons.append("\(label): \(data.count)字节 "
-                + carMgetDiagnostics(data))
-            return nil
+                + carMgetDiagnostics(data)
+                + (preview != nil ? " 有试听" : ""))
+            return (nil, preview)
         }
 
-        // Beta22: 每个候选 user_id 依次试原 id mget →
-        // 车机搜索（搜索响应本身带 player_info，匹配曲目
-        // 有明文地址直接用；没有再拿车机 id mget）。
-        // 哪个候选成功就把哪个持久化为 luna_user_id。
+        func searchAndResolve(
+            uid: String?, signed: Bool, label: String
+        ) async -> (full: URL?, preview: URL?) {
+            guard mediaType == "track", !title.isEmpty,
+                  let hit = await carSearchTrack(
+                      title: title, artist: artist,
+                      preferredID: trackID,
+                      clientToken: clientToken, userID: uid,
+                      credential: signed ? credential : nil)
+            else { return (nil, nil) }
+            if let url = hit.url { return (url, nil) }
+            var preview = hit.previewURL
+            if let infoURL = hit.playerInfoURL {
+                let resolved = await resolvePlayerInfo(
+                    infoURL, label: label)
+                if let full = resolved.full { return (full, nil) }
+                if preview == nil { preview = resolved.preview }
+            }
+            if hit.id != trackID {
+                let headers: [String: String]
+                if signed, let credential,
+                   let guardHeaders = carGuardHeaders(
+                       credential: credential,
+                       path: "/media/mget/") {
+                    headers = guardHeaders
+                } else {
+                    headers = ["access-token": clientToken]
+                }
+                let retried = await mget(
+                    hit.id, "track", label: label + "搜索id",
+                    uid: uid, headers: headers)
+                if let full = retried.full { return (full, nil) }
+                if preview == nil { preview = retried.preview }
+            }
+            if preview == nil, let infoURL = hit.previewPlayerInfoURL {
+                let resolved = await resolvePlayerInfo(
+                    infoURL, label: label + "试听")
+                if let full = resolved.full { return (full, nil) }
+                preview = resolved.preview
+            }
+            reasons.append(
+                "\(label): 搜索命中同id=\(hit.id == trackID)"
+                + (preview != nil ? " 只有试听" : " 无明文"))
+            return (nil, preview)
+        }
+
+        func attempt(
+            _ result: (full: URL?, preview: URL?), uid: String?
+        ) -> URL? {
+            if previewFallback == nil {
+                previewFallback = result.preview
+            }
+            guard let full = result.full else { return nil }
+            if let uid, uid != fields["luna_user_id"] {
+                PlatformAccountStore.updateQishuiCookie(
+                    refreshed: ["luna_user_id": uid])
+            }
+            return full
+        }
+
         let candidates: [String?] = userIDs.isEmpty
             ? [nil] : userIDs.prefix(4).map { Optional($0) }
         for uid in candidates {
             let shape = uid.map {
                 "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))"
             } ?? "无"
-            if let url = await mget(
+            if let full = attempt(await mget(
                 trackID, mediaType,
-                label: "client_token+user_id(\(shape))", uid: uid) {
-                if let uid, uid != fields["luna_user_id"] {
-                    PlatformAccountStore.updateQishuiCookie(
-                        refreshed: ["luna_user_id": uid])
-                }
-                return url
+                label: "client_token+user_id(\(shape))", uid: uid,
+                headers: ["access-token": clientToken]), uid: uid) {
+                return (full, false)
             }
-            if mediaType == "track", !title.isEmpty,
-               let hit = await carSearchTrack(
-                   title: title, artist: artist,
-                   preferredID: trackID,
-                   clientToken: clientToken, userID: uid) {
-                // Beta23: 搜索响应里 video_model 的 main_url
-                // 是加密的（encrypt_info/cenc-aes-ctr），明文
-                // 在同曲目的 url_player_info（GetPlayInfo）
-                // 里——Beta22 只解析搜索响应本身，从没跟这个
-                // 链接，所以搜索直取一直没命中。2026-12-25
-                // 匿名实测：跟过去 PlayInfoList 的
-                // MainPlayUrl 是明文 m4a，可直接播。
-                var direct = hit.url
-                if direct == nil, let infoURL = hit.playerInfoURL,
-                   let (infoData, _) = try? await fetchCar(
-                       URLRequest(url: infoURL)) {
-                    direct = parsePlayableURL(infoData)
-                        ?? parseCarPlayableURL(infoData)
-                    if direct == nil {
-                        reasons.append(
-                            "车机搜索url_player_info无明文"
-                            + "（\(infoData.count)字节）")
-                    }
-                }
-                if let url = direct {
-                    await logFailure(
-                        "汽水车机搜索直取拿到播放地址"
-                        + "（user_id \(shape)）")
-                    if let uid, uid != fields["luna_user_id"] {
-                        PlatformAccountStore.updateQishuiCookie(
-                            refreshed: ["luna_user_id": uid])
-                    }
-                    return url
-                }
-                reasons.append(
-                    "车机搜索命中但无明文地址"
-                    + "（同id=\(hit.id == trackID)）")
-                if hit.id != trackID {
-                    await logFailure(
-                        "汽水车机歌单 id 无播放信息，改用车机搜索 id 重试")
-                    if let url = await mget(
-                        hit.id, "track",
-                        label: "车机搜索id(\(shape))", uid: uid) {
-                        if let uid, uid != fields["luna_user_id"] {
-                            PlatformAccountStore.updateQishuiCookie(
-                                refreshed: ["luna_user_id": uid])
-                        }
-                        return url
-                    }
-                }
+            if let credential,
+               let guardHeaders = carGuardHeaders(
+                   credential: credential, path: "/media/mget/"),
+               let full = attempt(await mget(
+                   trackID, mediaType,
+                   label: "票据签名+user_id(\(shape))", uid: uid,
+                   headers: guardHeaders), uid: uid) {
+                await logFailure("汽水车机票据签名 mget 拿到整曲")
+                return (full, false)
+            }
+            if let full = attempt(await searchAndResolve(
+                uid: uid, signed: false,
+                label: "client_token搜索(\(shape))"), uid: uid) {
+                await logFailure("汽水车机搜索直取拿到整曲地址")
+                return (full, false)
+            }
+            if credential != nil,
+               let full = attempt(await searchAndResolve(
+                   uid: uid, signed: true,
+                   label: "票据签名搜索(\(shape))"), uid: uid) {
+                await logFailure("汽水车机票据签名搜索拿到整曲")
+                return (full, false)
+            }
+        }
+        // Anonymous last: an account the server treats as
+        // non-VIP can be issued preview only, while the
+        // anonymous catalogue read issued the full track in
+        // the 2026-12-25 probe.
+        if !userIDs.isEmpty {
+            if let full = attempt(await mget(
+                trackID, mediaType, label: "匿名mget", uid: nil,
+                headers: ["access-token": clientToken]), uid: nil) {
+                return (full, false)
+            }
+            if let full = attempt(await searchAndResolve(
+                uid: nil, signed: false, label: "匿名搜索"),
+                uid: nil) {
+                await logFailure("汽水车机匿名搜索拿到整曲地址")
+                return (full, false)
             }
         }
         let idShape = userID.map {
             "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))"
         } ?? "无"
         await logFailure(
-            "汽水车机 mget 无明文播放地址（有票据=\(credential != nil)，"
-            + "user_id \(idShape)）：" + reasons.joined(separator: "；"))
+            "汽水车机整曲无明文播放地址（有票据=\(credential != nil)，"
+            + "user_id \(idShape)，试听兜底=\(previewFallback != nil)）："
+            + reasons.joined(separator: "；"))
+        if let previewFallback {
+            return (previewFallback, true)
+        }
         return nil
     }
 
@@ -1261,20 +1383,24 @@ enum SodaMusicClient {
     static func carSearchTrack(
         title: String, artist: String,
         preferredID: String? = nil,
-        clientToken: String, userID: String?
-    ) async -> (id: String, url: URL?,
-                playerInfoURL: URL?)? {
-        // Title alone first (exact-title + artist_links match
-        // is reliable), then title+artist; account user_id
-        // first, anonymous after — the search response
-        // carries player_info either way (2026-12-25 probe),
-        // and an unrecognized user_id must not block it.
+        clientToken: String, userID: String?,
+        credential: CarCredential? = nil
+    ) async -> (id: String, url: URL?, playerInfoURL: URL?,
+                previewURL: URL?,
+                previewPlayerInfoURL: URL?)? {
+        // Title alone first, then title+artist. Beta24: the
+        // caller drives identity (client_token+user_id,
+        // ticket-signed, anonymous as separate attempts) so
+        // a preview-only answer under one identity never
+        // blocks the full track under another. With a
+        // credential the search itself is ticket-guard
+        // signed (access-token=ticket + guard headers).
         var queries = [title]
         if !artist.isEmpty { queries.append(title + " " + artist) }
-        var uids: [String?] = [userID]
-        if userID != nil { uids.append(nil) }
+        let uids: [String?] = [userID]
         var fallback: (id: String, url: URL?,
-                       playerInfoURL: URL?)?
+                       playerInfoURL: URL?, previewURL: URL?,
+                       previewPlayerInfoURL: URL?)?
         for query in queries {
             for uid in uids {
                 var components = URLComponents(
@@ -1288,8 +1414,17 @@ enum SodaMusicClient {
                 request.httpMethod = "POST"
                 request.setValue("application/json",
                                  forHTTPHeaderField: "Content-Type")
-                request.setValue(clientToken,
-                                 forHTTPHeaderField: "access-token")
+                if let credential,
+                   let guardHeaders = carGuardHeaders(
+                       credential: credential, path: "/search/") {
+                    for (key, value) in guardHeaders {
+                        request.setValue(value,
+                                         forHTTPHeaderField: key)
+                    }
+                } else {
+                    request.setValue(clientToken,
+                                     forHTTPHeaderField: "access-token")
+                }
                 request.httpBody = try? JSONSerialization.data(
                     withJSONObject: [
                         "q": query, "cursor": "0",
@@ -1311,6 +1446,12 @@ enum SodaMusicClient {
                 if hit.url != nil || hit.playerInfoURL != nil {
                     return hit
                 }
+                if fallback == nil,
+                   hit.previewURL != nil
+                       || hit.previewPlayerInfoURL != nil {
+                    fallback = hit
+                    continue
+                }
                 if fallback == nil { fallback = hit }
             }
         }
@@ -1320,7 +1461,8 @@ enum SodaMusicClient {
     static func parseCarSearchTrack(
         _ data: Data, title: String, artist: String,
         preferredID: String? = nil
-    ) -> (id: String, url: URL?, playerInfoURL: URL?)? {
+    ) -> (id: String, url: URL?, playerInfoURL: URL?,
+          previewURL: URL?, previewPlayerInfoURL: URL?)? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               let inner = root["data"] as? [String: Any],
@@ -1331,7 +1473,8 @@ enum SodaMusicClient {
         // Rank: same id as the playlist track > exact title +
         // artist > exact title > title prefix + artist.
         var best: (rank: Int, id: String, url: URL?,
-                   playerInfoURL: URL?)?
+                   playerInfoURL: URL?, previewURL: URL?,
+                   previewPlayerInfoURL: URL?)?
         for group in groups {
             for item in (group["data"] as? [[String: Any]]) ?? [] {
                 let entity = (item["entity"] as? [String: Any])?["track"]
@@ -1398,20 +1541,36 @@ enum SodaMusicClient {
                 // never be picked up.
                 let trackData = try? JSONSerialization.data(
                     withJSONObject: track)
-                best = (rank: rank, id: id,
-                        url: trackData.flatMap {
-                            parseCarPlayableURL($0)
-                        },
-                        playerInfoURL: trackData.flatMap {
-                            parseCarPlayerInfoURL($0)
-                        })
+                // Beta24: full and preview kept apart — a
+                // plaintext preview must never masquerade as
+                // the full track (Beta23 played 1 minute).
+                let fullURL = trackData.flatMap {
+                    parseCarPlayableURL($0, fullOnly: true)
+                }
+                let anyURL = trackData.flatMap {
+                    parseCarPlayableURL($0)
+                }
+                let fullInfo = trackData.flatMap {
+                    parseCarPlayerInfoURL($0, fullOnly: true)
+                }
+                let anyInfo = trackData.flatMap {
+                    parseCarPlayerInfoURL($0)
+                }
+                best = (rank: rank, id: id, url: fullURL,
+                        playerInfoURL: fullInfo,
+                        previewURL: anyURL == fullURL
+                            ? nil : anyURL,
+                        previewPlayerInfoURL: anyInfo == fullInfo
+                            ? nil : anyInfo)
                 if rank == 0 { break }
             }
             if best?.rank == 0 { break }
         }
         guard let best else { return nil }
         return (id: best.id, url: best.url,
-                playerInfoURL: best.playerInfoURL)
+                playerInfoURL: best.playerInfoURL,
+                previewURL: best.previewURL,
+                previewPlayerInfoURL: best.previewPlayerInfoURL)
     }
 
     /// Structural summary of an mget answer for the run log:
@@ -1540,10 +1699,52 @@ enum SodaMusicClient {
         return nil
     }
 
+    /// GetPlayInfo payload duration in seconds
+    /// (`Result.Data.Duration` / PlayInfoList entry), nil
+    /// when the payload carries none.
+    static func playInfoDurationSeconds(_ data: Data) -> Double? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var found: Double?
+        func walk(_ node: Any, depth: Int) {
+            guard depth < 12, found == nil else { return }
+            if let dict = node as? [String: Any] {
+                if dict["PlayInfoList"] != nil
+                    || dict["MainPlayUrl"] != nil,
+                   let duration = (dict["Duration"] as? NSNumber)?
+                       .doubleValue, duration > 0 {
+                    found = duration
+                    return
+                }
+                for value in dict.values {
+                    walk(value, depth: depth + 1)
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    walk(value, depth: depth + 1)
+                }
+            }
+        }
+        walk(root, depth: 0)
+        return found
+    }
+
+    /// A resolved stream much shorter than the track is a
+    /// preview clip, not the full song (Beta23: 193s track,
+    /// 60s stream). Unknown track duration never rejects —
+    /// short songs are legitimate.
+    static func isPreviewDuration(
+        _ seconds: Double, expectedDurationMS: Int
+    ) -> Bool {
+        guard expectedDurationMS > 120_000 else { return false }
+        return seconds * 1000 < Double(expectedDurationMS) * 0.8
+    }
+
     /// `url_player_info` inside a car player_info variant
     /// (full before preview), including inside stringified
     /// JSON such as video_model.
-    static func parseCarPlayerInfoURL(_ data: Data) -> URL? {
+    static func parseCarPlayerInfoURL(_ data: Data,
+                                      fullOnly: Bool = false) -> URL? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         var full: URL?
@@ -1572,7 +1773,7 @@ enum SodaMusicClient {
             }
         }
         walk(root, inPreview: false, depth: 0)
-        return full ?? preview
+        return fullOnly ? full : (full ?? preview)
     }
 
     /// Plain (unencrypted) playable URL inside player_info,
@@ -1582,7 +1783,8 @@ enum SodaMusicClient {
     /// main_url itself may be base64 — both are decoded
     /// here (Beta20; Beta19 only handled the stringified
     /// model and dropped base64 addresses).
-    static func parseCarPlayableURL(_ data: Data) -> URL? {
+    static func parseCarPlayableURL(_ data: Data,
+                                    fullOnly: Bool = false) -> URL? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         // (preview, -bitrate, backup rank, url); sorted ascending.
@@ -1593,7 +1795,8 @@ enum SodaMusicClient {
         func walk(_ node: Any, inPreview: Bool, depth: Int) {
             guard depth < 14 else { return }
             if let dict = node as? [String: Any] {
-                if !isEncryptedCarEntry(dict) {
+                if !isEncryptedCarEntry(dict),
+                   !(fullOnly && inPreview) {
                     let bitrate = ["bitrate", "Bitrate", "vbitrate",
                                    "audio_bitrate"]
                         .compactMap {

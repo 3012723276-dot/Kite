@@ -665,6 +665,8 @@ struct LocalPlaylistDetailView: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
+    @ObservedObject private var favorites = CrossPlatformFavoritesStore.shared
+    @ObservedObject private var account = AccountStore.shared
     @State private var showEditor = false
     @State private var showAddSongs = false
     @State private var exportURL: URL?
@@ -755,6 +757,7 @@ struct LocalPlaylistDetailView: View {
                                 entryRow(entry)
                             }
                             .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
                         }
                         .onMove { offsets, destination in
                             store.moveEntries(in: playlistID,
@@ -780,11 +783,11 @@ struct LocalPlaylistDetailView: View {
     private func header(_ playlist: LocalAggregatePlaylist) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 14) {
-                LocalPlaylistCoverView(playlist: playlist, size: 96)
+                LocalPlaylistCoverView(playlist: playlist, size: 120)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(playlist.name)
-                        .font(.title3.weight(.bold))
-                        .lineLimit(2)
+                        .font(.system(size: 16, weight: .bold))
+                        .lineLimit(3)
                     if !playlist.intro.isEmpty {
                         Text(playlist.intro)
                             .font(.subheadline)
@@ -792,7 +795,7 @@ struct LocalPlaylistDetailView: View {
                             .lineLimit(3)
                     }
                     Text("\(playlist.entries.count) 首 · 仅保存在本机")
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -837,43 +840,65 @@ struct LocalPlaylistDetailView: View {
         .padding(.vertical, 6)
     }
 
+    /// Beta24: same row as NetEase's playlist page (图2) —
+    /// 48pt cover, callout title, footnote artist, heart
+    /// before fixed-width duration, no platform badge.
     private func entryRow(_ entry: LocalPlaylistEntry) -> some View {
-        HStack(spacing: 10) {
-            CachedAsyncImage(url: entry.track.album.picUrl?.resizedImageURL(96),
+        HStack(spacing: 12) {
+            CachedAsyncImage(url: entry.track.album.picUrl?.resizedImageURL(160),
                              animated: false)
-                .frame(width: 44, height: 44)
+                .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small,
                                             style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.track.name)
-                    .font(.system(size: 14))
+                    .font(.callout.weight(.medium))
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    if let ref = entry.track.platformRef {
-                        PlatformBadge(platformID: ref.platformID)
-                    } else {
-                        Text("网易云")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.accent.opacity(0.12), in: Capsule())
-                            .foregroundStyle(Theme.accent)
-                    }
-                    Text(entry.track.artistNames)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                Text(entry.track.artistNames)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            heartButton(entry)
             if entry.track.durationMS > 0 {
                 Text(Formatters.duration(entry.track.duration))
-                    .font(.caption)
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.tertiary)
+                    .frame(width: 36, alignment: .trailing)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func heartButton(_ entry: LocalPlaylistEntry) -> some View {
+        if let ref = entry.track.platformRef {
+            let liked = favorites.contains(ref)
+            Button {
+                favorites.toggle(ref)
+            } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 12))
+                    .foregroundStyle(liked
+                                     ? Theme.favoriteRed : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(liked ? "取消收藏" : "收藏")
+        } else if entry.track.id > 0 {
+            let liked = account.isLiked(entry.track.id)
+            Button {
+                Task { await account.toggleLike(trackID: entry.track.id) }
+            } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 12))
+                    .foregroundStyle(liked
+                                     ? Theme.favoriteRed : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(liked ? "取消收藏" : "收藏")
+        }
     }
 
     /// Writes the backup to a temp file so ShareLink can hand it to

@@ -7,6 +7,26 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta24 - 2026-12-25
+
+### Fixed
+
+- Soda Music played only a 1-minute preview: Beta23's search-direct accepted the preview variant's plaintext address as success. Full and preview are now kept apart everywhere — only the full variant's plaintext, or a GetPlayInfo stream whose Duration matches the track length, counts as the song; a preview is collected as a last resort while other routes keep trying. Routes per account id candidate: client_token media/mget, ticket-guard-signed media/mget (access-token=ticket plus guard signature headers, account identity carried in full), client_token search, ticket-signed search, then anonymous mget+search (the anonymous catalogue read issued the full track in the 2026-12-25 probe, while an account treated as non-VIP may be issued preview only), and finally the h5/pc web-login routes before any preview is accepted. The run log records which route issued the full track and each stream's duration.
+
+### Improved
+
+- QQ Music / Soda Music playlist and liked lists, cross-platform favorites, and local playlist detail now mirror NetEase's playlist page: no large title duplicating the header, 120pt header cover, 48pt row covers, callout titles, footnote artists, heart before a fixed-width duration, no platform badge and no row separators. Aggregate search and artist pages keep the platform badge where platforms mix.
+
+---
+
+### 修复
+
+- 汽水音乐只能播 1 分钟试听：Beta23 搜索直取把 preview 试听片段的明文地址当成功直接播了。现在整曲和试听全程分开——只有 full 变体的明文、或 GetPlayInfo 时长与曲目时长对得上的流才算整曲；试听只收集作最后兜底，继续试其他路。每个账号 id 候选依次试：client_token media/mget、票据签名 media/mget（access-token=ticket 加 guard 签名头，账号身份带全）、client_token 搜索、票据签名搜索，最后匿名 mget+搜索（2026-12-25 实测匿名曲库读给整曲，账号被当非会员时反而可能只给试听），试听被接受前 h5/pc 网页登录路也先走完。运行日志记录哪条路拿到的整曲和每条流的时长。
+
+### 改进
+
+- QQ音乐/汽水音乐歌单与我喜欢、跨平台收藏、本地歌单详情统一成网易云歌单页样式：去掉与头图重复的大标题，头图封面 120，行封面 48，标题 callout，歌手 footnote，爱心在固定宽度时长前面，无平台徽章、无行分隔线。聚合搜索和歌手页平台混排，徽章保留。
+
 ## iOS 0.1.7-Beta23 - 2026-12-25
 
 ### Fixed

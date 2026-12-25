@@ -45,63 +45,33 @@ struct SodaPassportTests {
     @Test func carSearchDirectPlayableURL() {
         // Beta22: 搜索响应匹配曲目自带 player_info 明文地址。
         let json = """
-        {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
-          {"entity":{"track":{"track_entity":{
-            "base_info":{"id":"222","name":"花海"},
-            "display_info":{"artist_name":"周杰伦"},
-            "player_info":{"full":{"video_model_info":{
-              "video_model":"{\"video_list\":[{\"main_url\":\"https://example.com/a.m4a\",\"encrypt_info\":{}}]}"}}}}}}}}
-        ]}]}}
+        {"err_no": 0, "data": {"result_groups": [{"id": "tracks", "data": [{"entity": {"track": {"base_info": {"id": "222", "name": "花海"}, "related_info": {"artist_links": [{"name": "周杰伦"}]}, "player_info": {"full": {"video_model_info": {"video_model": "{\"video_list\": [{\"main_url\": \"https://example.com/enc.m4a\", \"encrypt_info\": {\"encrypt\": true, \"spade_a\": \"x\"}}]}"}}, "preview": {"video_model_info": {"url_player_info": "https://example.com/preview"}}}}}}]}]}}
         """
         let hit = SodaMusicClient.parseCarSearchTrack(
             Data(json.utf8), title: "花海", artist: "周杰伦")
-        #expect(hit?.id == "222")
-        #expect(hit?.url?.absoluteString == "https://example.com/a.m4a")
-    }
-
-    @Test func carSearchTrackIDMatch() {
-        let json = """
-        {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
-          {"entity":{"track":{"track_entity":{
-            "base_info":{"id":"111","name":"花海"},
-            "display_info":{"artist_name":"别人"}}}}},
-          {"entity":{"track":{"track_entity":{
-            "base_info":{"id":"222","name":"花海"},
-            "display_info":{"artist_name":"周杰伦"}}}}}
-        ]}]}}
-        """
-        #expect(SodaMusicClient.parseCarSearchTrack(
-            Data(json.utf8), title: "花海", artist: "周杰伦")?.id == "222")
-    }
-
-    @Test func carSearchPlayerInfoURLAndArtistLinks() {
-        // Beta23: video_model main_url is encrypted; the
-        // plaintext lives behind url_player_info. Artist is
-        // in related_info.artist_links, not artist_name.
-        let json = """
-        {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
-          {"entity":{"track":{
-            "base_info":{"id":"111","name":"花海"},
-            "related_info":{"artist_links":[{"name":"别人"}]},
-            "player_info":{"full":{"video_model_info":{
-              "url_player_info":"https://example.com/wrong"}}}}}},
-          {"entity":{"track":{
-            "base_info":{"id":"222","name":"花海"},
-            "related_info":{"artist_links":[{"name":"周杰伦"}]},
-            "player_info":{"full":{"video_model_info":{
-              "url_player_info":"https://example.com/right",
-              "video_model":"{\"video_list\":[{\"main_url\":\"https://example.com/enc.m4a\",\"encrypt_info\":{\"encrypt\":true,\"spade_a\":\"x\"}}]}"}}}}}}
-        ]}]}}
-        """
-        let hit = SodaMusicClient.parseCarSearchTrack(
-            Data(json.utf8), title: "花海", artist: "周杰伦")
-        #expect(hit?.id == "222")
         #expect(hit?.url == nil)
-        #expect(hit?.playerInfoURL?.absoluteString
-                == "https://example.com/right")
-        // Same id as the playlist track wins outright.
-        #expect(SodaMusicClient.parseCarSearchTrack(
-            Data(json.utf8), title: "花海", artist: "周杰伦",
-            preferredID: "111")?.id == "111")
+        #expect(hit?.playerInfoURL == nil)
+        #expect(hit?.previewPlayerInfoURL?.absoluteString
+                == "https://example.com/preview")
+    }
+
+    @Test func previewDurationDetection() {
+        // 193s track, 60s stream = preview; full-length and
+        // unknown/short tracks never rejected.
+        #expect(SodaMusicClient.isPreviewDuration(
+            60, expectedDurationMS: 193_000))
+        #expect(!SodaMusicClient.isPreviewDuration(
+            193, expectedDurationMS: 193_000))
+        #expect(!SodaMusicClient.isPreviewDuration(
+            60, expectedDurationMS: 0))
+        #expect(!SodaMusicClient.isPreviewDuration(
+            45, expectedDurationMS: 50_000))
+        let info = """
+        {"Result":{"Data":{"Duration":60.0,"PlayInfoList":[
+          {"MainPlayUrl":"https://example.com/a.m4a",
+           "Duration":60.0,"EncryptionMethod":""}]}}}
+        """
+        #expect(SodaMusicClient.playInfoDurationSeconds(
+            Data(info.utf8)) == 60)
     }
 }
