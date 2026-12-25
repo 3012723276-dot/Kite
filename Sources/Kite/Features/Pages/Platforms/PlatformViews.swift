@@ -104,6 +104,9 @@ struct PlatformTrackRow: View {
 /// NetEase; each group loads and fails independently.
 struct AggregateSearchView: View {
     let query: String
+    /// Beta17: single QQ/汽水 source gets NetEase-style category
+    /// tabs （综合/单曲/歌手/专辑/歌单）; aggregate/plugins stay grouped.
+    var categorizedPlatformID: String? = nil
     var includeQQ: Bool
     var includeSoda: Bool = false
     var includePlugins: Bool
@@ -119,9 +122,10 @@ struct AggregateSearchView: View {
     /// sources kept the previous source's content on screen).
     @State private var cache: [String: [PlatformResultGroup]] = [:]
     @State private var generation = 0
+    @State private var category: PlatformSearchCategory = .all
 
     private var cacheKey: String {
-        "\(query)|\(includeNetease)|\(includeQQ)|\(includeSoda)|\(includePlugins)"
+        "\(query)|\(includeNetease)|\(includeQQ)|\(includeSoda)|\(includePlugins)|\(categorizedPlatformID ?? "")|\(category.rawValue)"
     }
 
     private var hasSearchPlugins: Bool {
@@ -129,6 +133,26 @@ struct AggregateSearchView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if categorizedPlatformID != nil {
+                Picker("", selection: $category) {
+                    ForEach(PlatformSearchCategory.allCases) { tab in
+                        Text(LocalizedStringKey(tab.rawValue)).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.top, 8)
+            }
+            resultsScroll
+        }
+        .task(id: cacheKey) {
+            await load()
+        }
+    }
+
+    private var resultsScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isLoading && groups.isEmpty {
@@ -145,9 +169,6 @@ struct AggregateSearchView: View {
                 PlayerClearanceSpacer()
             }
             .padding(.top, 12)
-        }
-        .task(id: cacheKey) {
-            await load()
         }
     }
 
@@ -179,13 +200,15 @@ struct AggregateSearchView: View {
     @ViewBuilder
     private func groupSection(_ group: PlatformResultGroup) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(group.displayName)
-                    .font(.headline)
-                PlatformBadge(platformID: group.platformID)
-                Spacer()
+            if categorizedPlatformID == nil {
+                HStack(spacing: 8) {
+                    Text(group.displayName)
+                        .font(.headline)
+                    PlatformBadge(platformID: group.platformID)
+                    Spacer()
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
             }
-            .padding(.horizontal, Theme.Layout.contentInset)
 
             if let errorMessage = group.errorMessage, group.isEmpty {
                 HStack(spacing: 8) {
@@ -202,6 +225,9 @@ struct AggregateSearchView: View {
                 .padding(.horizontal, Theme.Layout.contentInset)
             }
 
+            if categorizedPlatformID != nil {
+                categorizedSection(group)
+            } else {
             if !group.nativePlaylists.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 14) {
@@ -222,6 +248,15 @@ struct AggregateSearchView: View {
             if !group.nativeTracks.isEmpty {
                 TrackListView(tracks: group.nativeTracks)
                     .padding(.horizontal, Theme.Layout.contentInset - 10)
+            }
+
+            if !group.albums.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        playlistCards(group.albums)
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
             }
 
             if !group.playlists.isEmpty {
@@ -255,6 +290,99 @@ struct AggregateSearchView: View {
                 }
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    /// Beta17 single-platform categories, mirroring NetEase:
+    /// 综合 = 单曲 preview + 歌手/专辑/歌单 shelves with see-all;
+    /// a category tab is the full list/grid for that kind.
+    @ViewBuilder
+    private func categorizedSection(_ group: PlatformResultGroup) -> some View {
+        switch category {
+        case .all:
+            if !group.tracks.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "单曲") { category = .songs }
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    trackRows(Array(group.tracks.prefix(6)), in: group)
+                }
+            }
+            if !group.artists.isEmpty {
+                Shelf(title: "歌手", seeAll: { category = .artists }) {
+                    artistCards(group.artists.prefix(8))
+                }
+            }
+            if !group.albums.isEmpty {
+                Shelf(title: "专辑", seeAll: { category = .albums }) {
+                    playlistCards(group.albums.prefix(8))
+                }
+            }
+            if !group.playlists.isEmpty {
+                Shelf(title: "歌单", seeAll: { category = .playlists }) {
+                    playlistCards(group.playlists.prefix(8))
+                }
+            }
+        case .songs:
+            trackRows(group.tracks, in: group)
+        case .artists:
+            CardGrid(minWidth: 140) { artistCards(group.artists) }
+                .padding(.horizontal, Theme.Layout.contentInset)
+        case .albums:
+            CardGrid { playlistCards(group.albums) }
+                .padding(.horizontal, Theme.Layout.contentInset)
+        case .playlists:
+            CardGrid { playlistCards(group.playlists) }
+                .padding(.horizontal, Theme.Layout.contentInset)
+        }
+    }
+
+    private func trackRows(_ refs: [PlatformTrackRef],
+                           in group: PlatformResultGroup) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(refs) { ref in
+                Button { play(ref, in: group) } label: {
+                    PlatformTrackRow(ref: ref)
+                }
+                .buttonStyle(.plain)
+                Divider().opacity(0.25).padding(.leading, 54)
+            }
+        }
+        .padding(.horizontal, Theme.Layout.contentInset)
+    }
+
+    private func artistCards(
+        _ items: some Collection<PlatformArtistRef>) -> some View {
+        ForEach(Array(items)) { artist in
+            NavigationLink(value: Destination.platformArtist(artist)) {
+                VStack(spacing: 10) {
+                    CachedAsyncImage(
+                        url: artist.avatarURL?.resizedImageURL(256))
+                        .frame(width: 128, height: 128)
+                        .clipShape(Circle())
+                    Text(artist.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                .frame(width: 140)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func playlistCards(
+        _ items: some Collection<PlatformPlaylistRef>) -> some View {
+        ForEach(Array(items)) { playlist in
+            NavigationLink(value: Destination.platformPlaylist(playlist)) {
+                CoverCardBody(
+                    coverURL: playlist.coverURL?.resizedImageURL(384),
+                    title: playlist.title,
+                    subtitle: playlist.trackCount.map {
+                        String(localized: "\($0) 首")
+                    })
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -280,6 +408,16 @@ struct AggregateSearchView: View {
         generation += 1
         let ticket = generation
         isLoading = true
+        if let platformID = categorizedPlatformID {
+            let group = await AggregatePlatformService.searchCategory(
+                platformID: platformID, keyword: trimmed,
+                category: category)
+            guard ticket == generation, !Task.isCancelled else { return }
+            isLoading = false
+            groups = [group]
+            if !group.isEmpty { cache[key] = [group] }
+            return
+        }
         let result = await AggregatePlatformService.search(
             keyword: trimmed, includeQQ: includeQQ,
             includeSoda: includeSoda, includePlugins: includePlugins,
@@ -307,6 +445,8 @@ struct PlatformPlaylistView: View {
     var isLikedList = false
 
     @EnvironmentObject private var player: PlayerService
+    @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var tracks: [PlatformTrackRef] = []
     @State private var title: String
     @State private var loadedCoverURL: String?
@@ -335,7 +475,19 @@ struct PlatformPlaylistView: View {
                 }
             } else if tracks.isEmpty {
                 EmptyStateView(icon: "music.note.list", title: "歌单里还没有歌曲")
-            } else {
+            }
+            #if os(iOS)
+            else if showsTrackCoverFlow {
+                // Beta17: iPhone landscape shows the tracks as a
+                // Cover Flow, same wall as the playlist flow.
+                TrackCoverFlowView(
+                    tracks: tracks.map { Track(platformRef: $0) }
+                ) { index in
+                    play(tracks[index])
+                }
+            }
+            #endif
+            else {
                 List {
                     Section {
                         playlistHeader
@@ -383,6 +535,14 @@ struct PlatformPlaylistView: View {
             }
         }
         .task { await load() }
+    }
+
+    private var showsTrackCoverFlow: Bool {
+        #if os(iOS)
+        settings.coverFlowEnabled && verticalSizeClass == .compact
+        #else
+        false
+        #endif
     }
 
     /// NetEase playlist header mirrored for every platform
@@ -575,5 +735,130 @@ struct CrossPlatformFavoritesView: View {
             }
         }
         .navigationTitle("跨平台收藏")
+    }
+}
+
+// MARK: - Platform artist
+
+/// Beta17: QQ/汽水 singer page from categorized search. Header
+/// mirrors the platform playlist header; tracks come from
+/// `AggregatePlatformService.artistTracks` (name search filtered
+/// to the artist — no unsigned singer-song-list endpoint).
+struct PlatformArtistView: View {
+    let artist: PlatformArtistRef
+
+    @EnvironmentObject private var player: PlayerService
+    @State private var tracks: [PlatformTrackRef] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Group {
+            if isLoading && tracks.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage, tracks.isEmpty {
+                VStack(spacing: 12) {
+                    EmptyStateView(icon: "wifi.exclamationmark",
+                                   title: "歌手加载失败",
+                                   subtitle: LocalizedStringKey(errorMessage))
+                        .frame(minHeight: 200)
+                    Button("重试") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.updateBlue)
+                }
+            } else {
+                List {
+                    Section {
+                        header
+                            .listRowInsets(EdgeInsets(
+                                top: 12, leading: 16,
+                                bottom: 8, trailing: 16))
+                            .listRowSeparator(.hidden)
+                    }
+                    Section {
+                        ForEach(tracks) { ref in
+                            Button { play(ref) } label: {
+                                PlatformTrackRow(ref: ref)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Section {
+                        PlayerClearanceSpacer()
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle(artist.name)
+        .task { await load() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                CachedAsyncImage(
+                    url: artist.avatarURL?.resizedImageURL(384))
+                    .frame(width: 120, height: 120)
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(artist.name)
+                        .font(.system(size: 16, weight: .bold))
+                        .lineLimit(3)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Button {
+                player.play(tracks: tracks.map { Track(platformRef: $0) },
+                            source: .none, preserveTrackSources: true)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                    Text("播放全部 (\(tracks.count))")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(Theme.accentGradient, in: Capsule())
+                .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
+            }
+            .buttonStyle(.pressable)
+            .disabled(tracks.isEmpty)
+        }
+    }
+
+    private var subtitle: String {
+        var parts = [AggregatePlatformService.displayName(
+            for: artist.platformID)]
+        if let count = artist.trackCount {
+            parts.append(String(localized: "\(count) 首"))
+        }
+        if let count = artist.albumCount {
+            parts.append(String(localized: "\(count) 张专辑"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func play(_ ref: PlatformTrackRef) {
+        player.play(tracks: tracks.map { Track(platformRef: $0) },
+                    source: .none, startAt: Track(platformRef: ref),
+                    preserveTrackSources: true)
+    }
+
+    private func load() async {
+        guard tracks.isEmpty else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            tracks = try await AggregatePlatformService.artistTracks(artist)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

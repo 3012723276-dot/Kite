@@ -13,6 +13,8 @@ struct PlatformResultGroup: Identifiable {
     var displayName: String
     var tracks: [PlatformTrackRef] = []
     var playlists: [PlatformPlaylistRef] = []
+    var artists: [PlatformArtistRef] = []
+    var albums: [PlatformPlaylistRef] = []
     /// NetEase native results (aggregate search): kept as real
     /// `Track`s so playback/scrobbling stay on the native path
     /// instead of masquerading as a platform ref.
@@ -22,7 +24,8 @@ struct PlatformResultGroup: Identifiable {
 
     var id: String { platformID }
     var isEmpty: Bool {
-        tracks.isEmpty && playlists.isEmpty
+        tracks.isEmpty && playlists.isEmpty && artists.isEmpty
+            && albums.isEmpty
             && nativeTracks.isEmpty && nativePlaylists.isEmpty
     }
 }
@@ -63,9 +66,22 @@ enum AggregatePlatformService {
             if ref.platformID.isEmpty { ref.platformID = platformID }
             return ref
         }.filter { seenPlaylists.insert($0.id).inserted }
+        var seenArtists = Set<String>()
+        let artists = result.artists.map { ref -> PlatformArtistRef in
+            var ref = ref
+            if ref.platformID.isEmpty { ref.platformID = platformID }
+            return ref
+        }.filter { seenArtists.insert($0.id).inserted }
+        var seenAlbums = Set<String>()
+        let albums = result.albums.map { ref -> PlatformPlaylistRef in
+            var ref = ref
+            if ref.platformID.isEmpty { ref.platformID = platformID }
+            return ref
+        }.filter { seenAlbums.insert($0.id).inserted }
         return PlatformResultGroup(
             platformID: platformID, displayName: displayName,
-            tracks: tracks, playlists: playlists)
+            tracks: tracks, playlists: playlists,
+            artists: artists, albums: albums)
     }
 
     /// Searches QQ Music plus every enabled search-capable plugin.
@@ -214,6 +230,48 @@ enum AggregatePlatformService {
         }
     }
 
+    /// Beta17 categorized single-platform search (QQ/汽水 tabs
+    /// like NetEase). Nil platform = unsupported.
+    @MainActor
+    static func searchCategory(platformID: String, keyword: String,
+                               category: PlatformSearchCategory)
+        async -> PlatformResultGroup {
+        let name = displayName(for: platformID)
+        if platformID == QQMusicClient.platformID {
+            return await sourceGroup(platformID: platformID,
+                                     displayName: name) {
+                try await QQMusicClient.searchCategory(
+                    keyword: keyword, category: category)
+            }
+        }
+        return await sourceGroup(platformID: platformID,
+                                 displayName: name) {
+            try await SodaMusicClient.searchCategory(
+                keyword: keyword, category: category)
+        }
+    }
+
+    /// Artist page tracks: no unsigned singer-song-list endpoint
+    /// answered for either platform (probed 2026-12-25), so the
+    /// page searches the artist name and keeps rows actually by
+    /// that artist — never unrelated search hits.
+    @MainActor
+    static func artistTracks(_ artist: PlatformArtistRef) async throws
+        -> [PlatformTrackRef] {
+        let result: PlatformSearchResult
+        if artist.platformID == QQMusicClient.platformID {
+            result = try await QQMusicClient.searchSongs(
+                keyword: artist.name, pageSize: 50)
+        } else {
+            result = try await SodaMusicClient.searchSongs(
+                keyword: artist.name)
+        }
+        let mine = result.tracks.filter {
+            $0.artist.localizedCaseInsensitiveContains(artist.name)
+        }
+        return mine.isEmpty ? result.tracks : mine
+    }
+
     @MainActor
     static func playlistDetail(ref: PlatformPlaylistRef) async throws -> PlatformPlaylistResult {
         if ref.platformID == QQMusicClient.platformID {
@@ -228,6 +286,19 @@ enum AggregatePlatformService {
             return try await QQMusicClient.playlistDetail(id: ref.playlistID)
         }
         if ref.platformID == SodaMusicClient.platformID {
+            if ref.playlistID.hasPrefix("album:") {
+                // No unsigned album-detail endpoint (404 probed
+                // 2026-12-25): the album page is the album's own
+                // tracks from search, filtered by album name.
+                let result = try await SodaMusicClient.searchSongs(
+                    keyword: ref.title)
+                let mine = result.tracks.filter {
+                    $0.album == ref.title
+                }
+                return PlatformPlaylistResult(
+                    playlist: ref,
+                    tracks: mine.isEmpty ? result.tracks : mine)
+            }
             return try await SodaMusicClient.playlistDetail(id: ref.playlistID)
         }
         guard let plugin = PluginManager.shared.plugin(id: ref.platformID),

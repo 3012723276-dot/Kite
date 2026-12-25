@@ -13,6 +13,7 @@ struct PlaylistDetailView: View {
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showFullDescription = false
     #if os(iOS)
     @State private var showSearch = false
@@ -35,6 +36,17 @@ struct PlaylistDetailView: View {
         return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
         #else
         return false
+        #endif
+    }
+
+    /// Beta17: iPhone landscape shows playlist tracks as a
+    /// Cover Flow, same wall as the playlist flow.
+    private var showsTrackCoverFlow: Bool {
+        #if os(iOS)
+        settings.coverFlowEnabled && verticalSizeClass == .compact
+            && !isSearchActive
+        #else
+        false
         #endif
     }
 
@@ -139,6 +151,31 @@ struct PlaylistDetailView: View {
         .clipped()
         .navigationTitle(model.detail?.name ?? AppLanguageBundle.localizedString("歌单"))
         #else
+        Group {
+            if showsTrackCoverFlow,
+               model.loadedScope == account.offlineScope,
+               model.detail != nil, !model.filteredTracks.isEmpty {
+                TrackCoverFlowView(tracks: model.filteredTracks) { index in
+                    let tracks = model.filteredTracks
+                    player.play(tracks: tracks, source: .playlist(playlistID),
+                                startAt: tracks[index],
+                                context: model.detail.map {
+                                    .playlist(id: playlistID, name: $0.name)
+                                })
+                }
+            } else {
+                playlistScrollView
+            }
+        }
+        .detailArtworkBackground(coverURLString: model.detail?.coverImgUrl)
+        .navigationTitle(isSearchActive ? AppLanguageBundle.localizedString("搜索歌单内歌曲") : (showsTrackCoverFlow ? (model.detail?.name ?? "") : ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
+    }
+
+    #if os(iOS)
+    private var playlistScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: isCompact ? 16 : 20) {
                 playlistContents
@@ -158,12 +195,8 @@ struct PlaylistDetailView: View {
             }
             #endif
         }
-        .detailArtworkBackground(coverURLString: model.detail?.coverImgUrl)
-        .navigationTitle(isSearchActive ? AppLanguageBundle.localizedString("搜索歌单内歌曲") : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.interactively)
-        #endif
     }
+    #endif
 
     #if os(macOS)
     private func desktopFooterHeight(_ detail: PlaylistDetail) -> CGFloat {

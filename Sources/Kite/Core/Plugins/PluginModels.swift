@@ -364,17 +364,49 @@ struct PlatformSearchRequest: Codable, Hashable {
     var pageSize: Int = 30
 }
 
+/// Beta17: QQ/汽水 search tabs, same five as NetEase search.
+enum PlatformSearchCategory: String, CaseIterable, Identifiable {
+    case all = "综合"
+    case songs = "单曲"
+    case artists = "歌手"
+    case albums = "专辑"
+    case playlists = "歌单"
+    var id: String { rawValue }
+}
+
+/// An artist as another platform knows it (Beta17 categorized
+/// QQ/汽水 search: 综合/单曲/歌手/专辑/歌单 like NetEase).
+struct PlatformArtistRef: Codable, Hashable, Identifiable {
+    var platformID: String
+    var artistID: String
+    var name: String
+    var avatarURL: String?
+    var trackCount: Int?
+    var albumCount: Int?
+
+    var id: String { "\(platformID):\(artistID)" }
+}
+
 struct PlatformSearchResult: Codable, Hashable {
     var tracks: [PlatformTrackRef] = []
     var playlists: [PlatformPlaylistRef] = []
+    var artists: [PlatformArtistRef] = []
+    /// Albums ride as playlist refs with playlistID "album:<id>".
+    var albums: [PlatformPlaylistRef] = []
     var hasMore: Bool = false
 
-    private enum CodingKeys: String, CodingKey { case tracks, playlists, hasMore }
+    private enum CodingKeys: String, CodingKey {
+        case tracks, playlists, artists, albums, hasMore
+    }
 
     init(tracks: [PlatformTrackRef] = [], playlists: [PlatformPlaylistRef] = [],
+         artists: [PlatformArtistRef] = [],
+         albums: [PlatformPlaylistRef] = [],
          hasMore: Bool = false) {
         self.tracks = tracks
         self.playlists = playlists
+        self.artists = artists
+        self.albums = albums
         self.hasMore = hasMore
     }
 
@@ -382,6 +414,8 @@ struct PlatformSearchResult: Codable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         tracks = (try? container.decode([PlatformTrackRef].self, forKey: .tracks)) ?? []
         playlists = (try? container.decode([PlatformPlaylistRef].self, forKey: .playlists)) ?? []
+        artists = (try? container.decode([PlatformArtistRef].self, forKey: .artists)) ?? []
+        albums = (try? container.decode([PlatformPlaylistRef].self, forKey: .albums)) ?? []
         hasMore = (try? container.decode(Bool.self, forKey: .hasMore)) ?? false
     }
 }

@@ -54,30 +54,59 @@ enum SodaMusicClient {
         // return full result_groups without signing or login.
         // So search goes through those two; the stored cookie is
         // still attached when signed in.
-        func search(_ path: String) async throws -> Data {
-            var components = URLComponents(
-                string: "https://api.qishui.com/luna/pc/search/\(path)")!
-            components.queryItems = baseQueryItems() + [
-                .init(name: "q", value: keyword),
-                .init(name: "cursor", value: ""),
-                .init(name: "search_id", value: ""),
-                .init(name: "search_method", value: "input"),
-                .init(name: "from_search_id", value: ""),
-                .init(name: "search_scene", value: ""),
-            ]
-            return try await fetch(components.url!)
-        }
-        let all = try parseSearch(try await search("all"))
+        let all = try parseSearch(try await searchData("all", keyword))
         var playlists = all.playlists
-        if let data = try? await search("playlist"),
+        if let data = try? await searchData("playlist", keyword),
            let more = try? parseSearch(data) {
             let known = Set(playlists.map(\.playlistID))
             playlists += more.playlists.filter {
                 !known.contains($0.playlistID)
             }
         }
-        return PlatformSearchResult(tracks: all.tracks,
-                                    playlists: playlists)
+        return PlatformSearchResult(
+            tracks: all.tracks, playlists: playlists,
+            artists: all.artists, albums: all.albums)
+    }
+
+    private static func searchData(_ path: String,
+                                   _ keyword: String) async throws -> Data {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/search/\(path)")!
+        components.queryItems = baseQueryItems() + [
+            .init(name: "q", value: keyword),
+            .init(name: "cursor", value: ""),
+            .init(name: "search_id", value: ""),
+            .init(name: "search_method", value: "input"),
+            .init(name: "from_search_id", value: ""),
+            .init(name: "search_scene", value: ""),
+        ]
+        return try await fetch(components.url!)
+    }
+
+    /// Beta17 categorized search, same tabs as NetEase
+    /// （综合/单曲/歌手/专辑/歌单）. Verified live 2026-12-25
+    /// unauthenticated: search/all groups top_results/artists/
+    /// tracks/albums/playlists; search/artist, search/album and
+    /// search/playlist each return their own full group.
+    /// 单曲 has no unsigned endpoint (search/track is empty),
+    /// so it reads the tracks group of search/all.
+    static func searchCategory(keyword: String,
+                               category: PlatformSearchCategory)
+        async throws -> PlatformSearchResult {
+        switch category {
+        case .all, .songs:
+            return try parseSearch(
+                try await searchData("all", keyword))
+        case .artists:
+            return try parseSearch(
+                try await searchData("artist", keyword))
+        case .albums:
+            return try parseSearch(
+                try await searchData("album", keyword))
+        case .playlists:
+            return try parseSearch(
+                try await searchData("playlist", keyword))
+        }
     }
 
     // MARK: - Playback
@@ -500,6 +529,8 @@ enum SodaMusicClient {
         case expired
         case refused
         case verificationRequired
+        /// error_code 4031: risk gate refused the poll.
+        case riskBlocked
     }
 
     private struct PassportCandidate {
@@ -510,7 +541,24 @@ enum SodaMusicClient {
         var service: String
     }
 
+    // Beta17 probe (2026-12-25, unauthenticated): aid 386088
+    // (luna_pc) answers get_qrcode with error_code 4031
+    // "当前版本过低，需要 2.8.8 及以上版本" on every host —
+    // that was the Beta16 二维码获取失败. Douyin web (aid
+    // 6383) and Fanqie same-origin passport (aid 2503) both
+    // return error_code 0 + token + QR image once the
+    // passport_jssdk_* params below are present (without
+    // them 6383 also 4031s). Same account system, so the
+    // sessionid is the one Luna account endpoints accept;
+    // 386088 candidates stay as later fallbacks.
     private static let passportCandidates: [PassportCandidate] = [
+        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
+              aid: "6383", appName: "douyin_web",
+              service: "https://www.douyin.com"),
+        .init(host: "www.fanqienovel.com",
+              pathPrefix: "/passport/web/",
+              aid: "2503", appName: "fanqie_web",
+              service: "https://fanqienovel.com"),
         .init(host: "www.qishui.com", pathPrefix: "/passport/web/",
               aid: "386088", appName: "luna_pc",
               service: "https://www.qishui.com"),
@@ -554,13 +602,18 @@ enum SodaMusicClient {
         return made
     }
 
-    private static func passportQueryItems(
+    static func passportQueryItems(
         session: PassportQRSession, extra: [URLQueryItem] = []
     ) -> [URLQueryItem] {
         [
+            .init(name: "passport_jssdk_version", value: "3.4.4"),
+            .init(name: "passport_jssdk_type", value: "normal"),
+            .init(name: "is_from_ttaccountsdk", value: "1"),
+            .init(name: "is_from_iesaccountsaas", value: "1"),
+            .init(name: "account_sdk_source", value: "web"),
             .init(name: "aid", value: session.aid),
             .init(name: "app_name", value: session.appName),
-            .init(name: "device_platform", value: "web"),
+            .init(name: "device_platform", value: "web_app"),
             .init(name: "language", value: "zh"),
             .init(name: "account_app_language", value: "zh-CN"),
             .init(name: "service", value: session.service),
@@ -686,6 +739,7 @@ enum SodaMusicClient {
                     "汽水passport二维码 host=\(candidate.host) "
                     + "aid=\(candidate.aid) HTTP \(http.statusCode) "
                     + "error_code \(payload?.errorCode.map(String.init) ?? "无") "
+                    + "说明=\(payload?.description ?? "无") "
                     + "token=\(payload?.token != nil) "
                     + "图片=\(payload?.imageData != nil) "
                     + "内容=\(payload?.content != nil) cookie名 "
@@ -753,6 +807,9 @@ enum SodaMusicClient {
         }
         if payload.errorCode == 2046 {
             return .verificationRequired
+        }
+        if payload.errorCode == 4031 {
+            return .riskBlocked
         }
         switch payload.status {
         case "scanned":
@@ -847,6 +904,7 @@ enum SodaMusicClient {
         var content: String?
         var expireSeconds: Int?
         var errorCode: Int?
+        var description: String?
     }
 
     static func parsePassportQRCode(
@@ -857,10 +915,14 @@ enum SodaMusicClient {
         let inner = (root["data"] as? [String: Any]) ?? root
         var payload = PassportQRCodePayload(
             token: nil, imageData: nil, content: nil,
-            expireSeconds: nil, errorCode: nil)
+            expireSeconds: nil, errorCode: nil,
+            description: nil)
         payload.errorCode =
             ((inner["error_code"] as? NSNumber)
              ?? (root["error_code"] as? NSNumber))?.intValue
+        payload.description =
+            (inner["description"] as? String)
+            ?? (root["description"] as? String)
         payload.token = ["token", "qr_token", "qrcode_token"]
             .compactMap { inner[$0] as? String }
             .first { !$0.isEmpty }
@@ -1091,46 +1153,241 @@ enum SodaMusicClient {
 
     // MARK: - Roaming (recommendation feed)
 
-    /// Soda roaming batch for one of Soda's own feed modes
-    /// （默认模式 `default` / 熟悉模式 `familiar` / 新鲜模式 `fresh`),
-    /// passed as the `mode` parameter. Luna's feed endpoints are
-    /// undocumented and may demand request signing (a_bogus) or a
-    /// signed-in session; candidates are tried in order and when
-    /// none returns parseable tracks this throws
-    /// `roamingUnavailable` instead of inventing songs. The stored
-    /// session cookie is attached by `fetch` when signed in.
+    /// Soda roaming batch for one of Soda's own modes: the three
+    /// preference modes （默认模式 / 熟悉模式 / 新鲜模式） and every
+    /// scene mode (DJ / 深夜 EMO / 驾车 / 抖音漫游 / Chill / 助眠 /
+    /// 怀旧 / 失恋 / 打游戏 / 快乐 / 洗澡 / 通勤 / 健身 / 电音 /
+    /// 好运 / 图书馆 / 粤语 / 躺平； see `SodaRoamingMode`).
+    ///
+    /// Beta17 真修： the old implementation GET-guessed
+    /// `pc/feed/mode` & friends — but `pc/feed/mode` is only the
+    /// mode *catalog* (feed_mode_block, no songs) and the rest
+    /// 404, so roaming could never return a song. The real feed
+    /// is `POST pc/feed/song-tab` with a `feed_preference` body
+    /// (official Luna open-platform FeedSongTab schema; the PC
+    /// shape answers unsigned and the stored session cookie,
+    /// attached by `fetch`, personalizes it — both verified live
+    /// 2026-12-25 anonymous: default/familiar/fresh and scene
+    /// ids 7/4 each returned 10 track items). If the PC feed
+    /// ever signature-gates, the car open-platform twin
+    /// (`open.douyin.com/api/luna/v1/platform/feed/song-tab/`,
+    /// client-token auth, also verified live) is the fallback.
     static func roamingTracks(mode: SodaRoamingMode) async throws -> [Track] {
-        for path in ["pc/feed/mode", "feed/mode", "pc/radio/tracks",
-                     "pc/feed/recommend", "pc/recommend/feed"] {
-            var components = URLComponents(
-                string: "https://api.qishui.com/luna/\(path)")!
-            components.queryItems = baseQueryItems() + [
-                .init(name: "mode", value: mode.rawValue),
-                .init(name: "feed_mode", value: mode.rawValue),
-                .init(name: "cursor", value: ""),
-                .init(name: "count", value: "20"),
-            ]
-            guard let url = components.url,
-                  let data = try? await fetch(url),
-                  let tracks = parseRoaming(data), !tracks.isEmpty
-            else { continue }
+        let counts = nextRoamingCounts(for: mode)
+        let body = roamingFeedBody(
+            mode: mode, totalCount: counts.total,
+            modeCount: counts.mode, currentModeCount: counts.current,
+            isFirstRequest: counts.total == 1,
+            queuedTrackIDs: lastRoamingBatchIDs)
+        var reasons: [String] = []
+        // PC feed first: carries the signed-in session.
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/feed/song-tab")!
+        components.queryItems = baseQueryItems()
+        if let url = components.url {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json",
+                             forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(
+                withJSONObject: body)
+            do {
+                let data = try await fetchWithWebFallback(request)
+                if let tracks = parseRoaming(data), !tracks.isEmpty {
+                    rememberRoamingBatch(tracks)
+                    return tracks
+                }
+                reasons.append(
+                    "pc/feed/song-tab 无歌曲（status_code "
+                    + "\(statusCode(data).map(String.init) ?? "无")）")
+            } catch {
+                reasons.append(
+                    "pc/feed/song-tab: \(error.localizedDescription)")
+            }
+        }
+        // Car open-platform feed: anonymous client token, no
+        // signing; the signed-in open id rides along when present.
+        if let tracks = await carRoamingTracks(body: body),
+           !tracks.isEmpty {
+            rememberRoamingBatch(tracks)
             return tracks
         }
-        await logFailure("汽水漫游不可用：接口未返回推荐歌曲")
+        reasons.append("车机 feed/song-tab 无歌曲")
+        await logFailure(
+            "汽水漫游不可用 mode=\(mode.rawValue)："
+                + reasons.joined(separator: "；"))
         throw ClientError.roamingUnavailable
     }
 
-    /// Pure parser for a roaming feed payload: reuses the tolerant
-    /// track collector, so any entity/track envelope Luna nests the
-    /// songs in is found. Returns nil when nothing parseable.
+    /// Pure FeedSongTab body builder (testable). Preference modes
+    /// send `preference_mode`; scene modes send `scene_mode_id`
+    /// plus the select time. `played_media` carries the previous
+    /// batch as queued-but-unplayed (`played_mills: -1`) so the
+    /// next batch does not repeat songs still in the queue.
+    static func roamingFeedBody(
+        mode: SodaRoamingMode, totalCount: Int, modeCount: Int,
+        currentModeCount: Int, isFirstRequest: Bool,
+        queuedTrackIDs: [String], count: Int = 10,
+        now: Int = Int(Date().timeIntervalSince1970)
+    ) -> [String: Any] {
+        var preference: [String: Any] = [
+            "total_request_count": max(1, totalCount),
+            "current_mode_request_count": max(1, currentModeCount),
+        ]
+        if let sceneID = mode.sceneModeID {
+            preference["scene_mode_id"] = sceneID
+            preference["scene_mode_select_time"] = now
+        } else {
+            preference["preference_mode"] = mode.rawValue
+            preference["preference_mode_request_count"] =
+                max(1, modeCount)
+        }
+        return [
+            "is_first_request": isFirstRequest,
+            "played_media": queuedTrackIDs.map {
+                ["media_id": $0, "media_type": "track",
+                 "played_mills": -1] as [String: Any]
+            },
+            "count": count,
+            "feed_preference": preference,
+            "common_params": [String: Any](),
+        ]
+    }
+
+    // Feed request counters (FeedSongTab schema: total across
+    // modes, per-preference-mode, and current-mode counts).
+    // In-memory only; a cold start resets them, as the schema
+    // describes. Guarded by a lock — roaming fetches can race
+    // with the player's prefetch of the next batch.
+    private static let roamingCounterLock = NSLock()
+    private nonisolated(unsafe) static var roamingTotalCount = 0
+    private nonisolated(unsafe) static var roamingModeCounts: [String: Int] = [:]
+    private nonisolated(unsafe) static var lastRoamingBatchIDs: [String] = []
+
+    private static func nextRoamingCounts(
+        for mode: SodaRoamingMode
+    ) -> (total: Int, mode: Int, current: Int) {
+        roamingCounterLock.lock()
+        defer { roamingCounterLock.unlock() }
+        roamingTotalCount += 1
+        let modeCount = (roamingModeCounts[mode.rawValue] ?? 0) + 1
+        roamingModeCounts[mode.rawValue] = modeCount
+        return (roamingTotalCount, modeCount, modeCount)
+    }
+
+    private static func rememberRoamingBatch(_ tracks: [Track]) {
+        roamingCounterLock.lock()
+        defer { roamingCounterLock.unlock() }
+        lastRoamingBatchIDs = tracks.compactMap {
+            $0.platformRef?.trackID
+        }
+    }
+
+    /// Car open-platform FeedSongTab (same body as the PC feed,
+    /// client-token auth like `carPlaybackURL`). Returns nil on
+    /// any failure; the caller then reports roaming unavailable.
+    private static func carRoamingTracks(
+        body: [String: Any]
+    ) async -> [Track]? {
+        var tokenComponents = URLComponents(
+            string: "https://open.qishui.com/api/luna/v1/platform/"
+                + "client/token/get/")!
+        tokenComponents.queryItems = carQueryItems() + [
+            .init(name: "trigger_type", value: "cold_start"),
+        ]
+        guard let tokenData = try? await fetch(tokenComponents.url!),
+              let tokenRoot = try? JSONSerialization.jsonObject(
+                with: tokenData) as? [String: Any],
+              let token = tokenRoot["client_token"] as? String
+        else { return nil }
+        var payload = body
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
+        if let userID = fields["luna_open_id"] {
+            payload["common_params"] = ["user_id": userID]
+        }
+        var components = URLComponents(
+            string: "https://open.douyin.com/api/luna/v1/platform/"
+                + "feed/song-tab/")!
+        components.queryItems = carQueryItems()
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "access-token")
+        request.setValue("LunaOpenSDK/1.0.10",
+                         forHTTPHeaderField: "User-Agent")
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: payload)
+        guard let data = try? await fetch(request) else { return nil }
+        return parseRoaming(data)
+    }
+
+    /// Pure parser for a roaming feed payload. Two live shapes:
+    /// PC items nest `entity.track_wrapper.track` (the tolerant
+    /// collector finds those), car items nest
+    /// `entity.media.track_entity` with base_info / related_info
+    /// (handled explicitly). Returns nil when nothing parseable —
+    /// e.g. the `pc/feed/mode` catalog, which must never be
+    /// mistaken for songs.
     static func parseRoaming(_ data: Data) -> [Track]? {
         guard let object = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         var refs: [PlatformTrackRef] = []
         var seen = Set<String>()
         collectTracks(from: object, into: &refs, seen: &seen)
+        if refs.isEmpty {
+            collectCarFeedTracks(from: object, into: &refs, seen: &seen)
+        }
         guard !refs.isEmpty else { return nil }
         return refs.map { Track(platformRef: $0) }
+    }
+
+    /// Car feed rows: `track_entity.base_info` (id/name/
+    /// duration_ms), artists/album under `related_info`
+    /// (artist_links / album_link), cover under
+    /// `display_info.cover_url` (Luna image envelope).
+    private static func collectCarFeedTracks(
+        from node: Any, into refs: inout [PlatformTrackRef],
+        seen: inout Set<String>
+    ) {
+        if let dict = node as? [String: Any] {
+            if let entity = dict["track_entity"] as? [String: Any],
+               let base = entity["base_info"] as? [String: Any],
+               let id = idString(base, ["id"]), !id.isEmpty,
+               let name = string(base, ["name"]), !name.isEmpty {
+                let related = entity["related_info"] as? [String: Any]
+                let artists = (related?["artist_links"]
+                    as? [[String: Any]] ?? [])
+                    .compactMap { string($0, ["name"]) }
+                if !artists.isEmpty, seen.insert(id).inserted {
+                    let display = entity["display_info"]
+                        as? [String: Any]
+                    let cover = (display?["cover_url"]
+                        as? [String: Any])
+                        .flatMap { lunaImageURL(from: $0) }
+                    refs.append(PlatformTrackRef(
+                        platformID: platformID, trackID: id,
+                        title: name,
+                        artist: artists.joined(separator: " / "),
+                        album: (related?["album_link"]
+                            as? [String: Any])
+                            .flatMap { string($0, ["name"]) },
+                        durationMS: intValue(base, ["duration_ms"]),
+                        coverURL: cover?.absoluteString))
+                }
+                return
+            }
+            for value in dict.values {
+                collectCarFeedTracks(from: value, into: &refs,
+                                     seen: &seen)
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                collectCarFeedTracks(from: value, into: &refs,
+                                     seen: &seen)
+            }
+        }
     }
 
     // MARK: - Signed-in user's playlists
@@ -1552,40 +1809,127 @@ enum SodaMusicClient {
 
     // MARK: - Play reporting
 
-    /// Start writes the track into the account's recently-played
-    /// list (`/luna/me/recently-played`); finish posts the actual
-    /// played seconds to the Luna action endpoint. Both may demand
-    /// signing we cannot produce; failures are swallowed, signed
-    /// out is a no-op.
+    /// Play reporting. Unlike NetEase's weblog (server counts
+    /// startplay+play directly), Soda has no public scrobble:
+    /// POST /luna/me/recently-played is the real auth-gated
+    /// write (anonymous probe 2026-12-25: status_code 1000016
+    /// 登录状态已失效）, while pc/action answers 200 with no
+    /// status_code even anonymous — a catch-all, not a counter,
+    /// which is why Beta7-16 reports never moved anything and
+    /// try? swallowed the evidence. Now: one POST at finish
+    /// (start+finish would double-write), status_code checked
+    /// and logged, success verified by reading recently-played
+    /// back; failures stay in an outbox and retry next play.
     static func reportPlayStart(ref: PlatformTrackRef) async {
-        guard PlatformAccountStore.storedQishuiCookie != nil,
-              !ref.trackID.isEmpty else { return }
-        _ = try? await post(path: "me/recently-played",
-                            body: recentlyPlayedBody(trackID: ref.trackID))
+        await flushSodaReportOutbox()
     }
+
+    struct SodaReportEntry: Codable, Equatable {
+        var id = UUID()
+        var trackID: String
+        var seconds: Int
+    }
+    private static let sodaOutboxKey = "sodaPlayReportOutbox.v1"
+    private static let sodaOutboxLock = NSLock()
 
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
-        guard PlatformAccountStore.storedQishuiCookie != nil,
-              !ref.trackID.isEmpty, seconds > 0 else { return }
-        _ = try? await post(
-            path: "pc/action",
-            body: playFinishBody(trackID: ref.trackID, seconds: seconds))
+        guard seconds >= 5, !ref.trackID.isEmpty else { return }
+        guard let cookie = PlatformAccountStore.storedQishuiCookie
+        else {
+            await logFailure("汽水播放上报跳过：未登录 track=\(ref.trackID)")
+            return
+        }
+        let fields = PlatformAccountStore.cookieFields(cookie)
+        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
+            await logFailure(
+                "汽水播放上报：无 sessionid（只有车机凭证），"
+                + "接口必回1000016，请 passport 扫码重登")
+        }
+        sodaOutboxLock.lock()
+        var entries = loadSodaOutbox()
+        entries.append(SodaReportEntry(trackID: ref.trackID,
+                                       seconds: seconds))
+        if entries.count > 500 {
+            entries.removeFirst(entries.count - 500)
+        }
+        saveSodaOutbox(entries)
+        sodaOutboxLock.unlock()
+        await flushSodaReportOutbox()
     }
 
-    /// Pure body builders (testable).
-    static func recentlyPlayedBody(trackID: String) -> [String: Any] {
-        ["track_ids": [trackID]]
+    static func loadSodaOutbox(
+        defaults: UserDefaults = .standard) -> [SodaReportEntry] {
+        guard let data = defaults.data(forKey: sodaOutboxKey),
+              let e = try? JSONDecoder().decode(
+                [SodaReportEntry].self, from: data) else { return [] }
+        return e
+    }
+    static func saveSodaOutbox(
+        _ entries: [SodaReportEntry],
+        defaults: UserDefaults = .standard) {
+        if entries.isEmpty {
+            defaults.removeObject(forKey: sodaOutboxKey)
+        } else if let d = try? JSONEncoder().encode(entries) {
+            defaults.set(d, forKey: sodaOutboxKey)
+        }
     }
 
-    static func playFinishBody(trackID: String,
-                               seconds: Int) -> [String: Any] {
-        [
-            "action": "play_finish",
-            "track_id": trackID,
-            "play_duration": max(0, seconds),
-            "media_type": "track",
-        ]
+    static func flushSodaReportOutbox() async {
+        guard PlatformAccountStore.storedQishuiCookie != nil
+        else { return }
+        sodaOutboxLock.lock()
+        let entries = loadSodaOutbox()
+        sodaOutboxLock.unlock()
+        guard !entries.isEmpty else { return }
+        var done = Set<UUID>()
+        for entry in entries {
+            do {
+                let data = try await post(
+                    path: "me/recently-played",
+                    body: recentlyPlayedBody(trackID: entry.trackID,
+                                             seconds: entry.seconds))
+                let code = statusCode(data)
+                guard code == nil || code == 0 else {
+                    await logFailure(
+                        "汽水播放上报被拒 track=\(entry.trackID) "
+                        + "status_code=\(code!)，待重试")
+                    continue
+                }
+                // Verify it landed in recently-played.
+                let rows = (try? await recentPlays(week: false)) ?? []
+                guard rows.contains(where: {
+                    $0.ref.trackID == entry.trackID }) else {
+                    await logFailure(
+                        "汽水播放上报未生效 track=\(entry.trackID) "
+                        + "status_code=\(code.map(String.init) ?? "无")"
+                        + " 回读无此曲，待重试")
+                    continue
+                }
+                done.insert(entry.id)
+                await logFailure(
+                    "汽水播放上报成功 track=\(entry.trackID) "
+                    + "秒数\(entry.seconds)")
+            } catch {
+                await logFailure(
+                    "汽水播放上报失败 track=\(entry.trackID)："
+                    + error.localizedDescription + "，待重试")
+            }
+        }
+        if !done.isEmpty {
+            sodaOutboxLock.lock()
+            saveSodaOutbox(loadSodaOutbox().filter {
+                !done.contains($0.id) })
+            sodaOutboxLock.unlock()
+        }
+    }
+
+    /// Pure body builder (testable).
+    static func recentlyPlayedBody(trackID: String,
+                                   seconds: Int = 0) -> [String: Any] {
+        ["track_ids": [trackID], "track_id": trackID,
+         "play_duration": max(0, seconds),
+         "duration": max(0, seconds)]
     }
 
     private static func post(path: String,
@@ -1642,6 +1986,15 @@ enum SodaMusicClient {
             #endif
             throw error
         }
+    }
+
+    /// POST variant (roaming feed): the web bridge only replays
+    /// GETs, so a native failure is rethrown and the caller falls
+    /// back to the car channel instead.
+    private static func fetchWithWebFallback(
+        _ request: URLRequest
+    ) async throws -> Data {
+        try await fetch(request)
     }
 
     /// Web channel first (playlist sync verification path),
@@ -1780,8 +2133,15 @@ enum SodaMusicClient {
         var seenPlaylists = Set<String>()
         collectPlaylists(from: object, into: &playlists,
                          seen: &seenPlaylists)
+        var artists: [PlatformArtistRef] = []
+        var seenArtists = Set<String>()
+        collectArtists(from: object, into: &artists, seen: &seenArtists)
+        var albums: [PlatformPlaylistRef] = []
+        var seenAlbums = Set<String>()
+        collectAlbums(from: object, into: &albums, seen: &seenAlbums)
         return PlatformSearchResult(tracks: tracks,
-                                    playlists: playlists)
+                                    playlists: playlists,
+                                    artists: artists, albums: albums)
     }
 
     /// Collects playlist-shaped dicts (id + title + a track count or
@@ -1815,6 +2175,68 @@ enum SodaMusicClient {
         } else if let array = node as? [Any] {
             for value in array {
                 collectPlaylists(from: value, into: &playlists, seen: &seen)
+            }
+        }
+    }
+
+    /// entity.artist rows (verified live 2026-12-25):
+    /// {id, name, count_tracks, count_albums, url_avatar}.
+    private static func collectArtists(
+        from node: Any, into artists: inout [PlatformArtistRef],
+        seen: inout Set<String>
+    ) {
+        if let dict = node as? [String: Any] {
+            if let inner = dict["artist"] as? [String: Any],
+               let name = string(inner, ["name"]), !name.isEmpty,
+               let id = idString(inner, ["id"]), !id.isEmpty,
+               inner["count_tracks"] != nil || inner["url_avatar"] != nil {
+                if seen.insert(id).inserted {
+                    artists.append(PlatformArtistRef(
+                        platformID: platformID, artistID: id, name: name,
+                        avatarURL: coverURL(from: inner)?.absoluteString,
+                        trackCount: intValue(inner, ["count_tracks"]),
+                        albumCount: intValue(inner, ["count_albums"])))
+                }
+                return
+            }
+            for value in dict.values {
+                collectArtists(from: value, into: &artists, seen: &seen)
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                collectArtists(from: value, into: &artists, seen: &seen)
+            }
+        }
+    }
+
+    /// entity.album rows: {id, name, artists[], url_cover}.
+    /// A track's nested album dict has no artists list, so it
+    /// never masquerades as a search album.
+    private static func collectAlbums(
+        from node: Any, into albums: inout [PlatformPlaylistRef],
+        seen: inout Set<String>
+    ) {
+        if let dict = node as? [String: Any] {
+            if let inner = dict["album"] as? [String: Any],
+               let name = string(inner, ["name", "title"]), !name.isEmpty,
+               let id = idString(inner, ["id"]), !id.isEmpty,
+               !artistNames(from: inner).isEmpty {
+                if seen.insert(id).inserted {
+                    albums.append(PlatformPlaylistRef(
+                        platformID: platformID,
+                        playlistID: "album:\(id)", title: name,
+                        coverURL: coverURL(from: inner)?.absoluteString,
+                        trackCount: intValue(
+                            inner, ["count_tracks", "track_count"])))
+                }
+                return
+            }
+            for value in dict.values {
+                collectAlbums(from: value, into: &albums, seen: &seen)
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                collectAlbums(from: value, into: &albums, seen: &seen)
             }
         }
     }
@@ -1981,12 +2403,24 @@ enum SodaMusicClient {
         ]).flatMap { URL(string: $0) }
     }
 
-    /// Finds a playable audio URL: `main_url` (plain or base64, as
-    /// Douyin play-info payloads use) or any https audio-looking URL.
+    /// Finds a playable audio URL. Beta17 真修： the GetPlayInfo
+    /// payload behind `url_player_info` carries
+    /// `Result.Data.PlayInfoList[]` with `MainPlayUrl` per
+    /// bitrate (verified live 2026-12-25 on a roaming track) —
+    /// the old parser only looked for `main_url`, so every Soda
+    /// track that reached this stage failed with no playable
+    /// URL. Highest unencrypted bitrate wins; then `main_url`
+    /// (plain or base64, as Douyin play-info payloads use); then
+    /// any https audio-looking URL.
     static func parsePlayableURL(_ data: Data) -> URL? {
         guard let object = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
-        if let main = findString(in: object, keys: ["main_url", "mainUrl"]) {
+        if let playInfo = bestPlayInfoURL(in: object) {
+            return playInfo
+        }
+        if let main = findString(in: object, keys: ["main_url", "mainUrl",
+                                                     "MainPlayUrl",
+                                                     "BackupPlayUrl"]) {
             if let url = URL(string: main), url.scheme == "https" {
                 return url
             }
@@ -2006,6 +2440,37 @@ enum SodaMusicClient {
             }
         }
         return found
+    }
+
+    /// Highest-bitrate unencrypted `MainPlayUrl` in any
+    /// `PlayInfoList` in the payload.
+    private static func bestPlayInfoURL(in node: Any) -> URL? {
+        var best: (bitrate: Int, url: URL)?
+        func walk(_ node: Any) {
+            if let dict = node as? [String: Any] {
+                if let list = dict["PlayInfoList"] as? [[String: Any]] {
+                    for entry in list {
+                        let encryption = entry["EncryptionMethod"]
+                            as? String ?? ""
+                        guard encryption.isEmpty,
+                              let raw = (entry["MainPlayUrl"] as? String)
+                                ?? (entry["BackupPlayUrl"] as? String),
+                              let url = URL(string: raw),
+                              url.scheme == "https" else { continue }
+                        let bitrate = (entry["Bitrate"] as? NSNumber)?
+                            .intValue ?? 0
+                        if best == nil || bitrate > best!.bitrate {
+                            best = (bitrate, url)
+                        }
+                    }
+                }
+                dict.values.forEach(walk)
+            } else if let array = node as? [Any] {
+                array.forEach(walk)
+            }
+        }
+        walk(node)
+        return best?.url
     }
 
     private static func findString(in node: Any, keys: [String]) -> String? {

@@ -82,33 +82,47 @@ enum PlaybackSourceID: String, CaseIterable, Identifiable, Codable {
     // MARK: - Quality tiers per source (pure, tested)
 
     /// Tiers each source actually offers, mapped onto the shared
-    /// `AudioQuality` ladder the clients already take. QQ and Soda
-    /// have no separate「较高」step, so it is not offered there.
+    /// `AudioQuality` ladder the clients already take. QQ音乐
+    /// offers its own six tiers （标准 / NAC / HQ / SQ无损 /
+    /// 臻品音质 / 臻品全景声）; 汽水音乐 has no separate「较高」
+    /// step, so it is not offered there. NetEase/plugin keep the
+    /// classic five (never the QQ-only tiers).
     var qualityTiers: [AudioQuality] {
         switch self {
         case .netease, .plugin:
-            return AudioQuality.allCases
-        case .qqmusic, .qishui:
+            return [.standard, .higher, .exhigh, .lossless, .hires]
+        case .qqmusic:
+            return [.standard, .nac, .exhigh, .lossless,
+                    .zhenpin, .atmos]
+        case .qishui:
             return [.standard, .exhigh, .lossless, .hires]
         }
     }
 
-    /// Each platform's own quality names: QQ calls 320k「高品质」and
-    /// FLAC「SQ无损」; NetEase keeps 标准/较高/极高/无损/Hi-Res.
+    /// Each platform's own quality names: QQ音乐 calls 320k
+    /// 「HQ」, FLAC「SQ无损」, and its top tiers 臻品音质 /
+    /// 臻品全景声； NetEase keeps 标准/较高/极高/无损/Hi-Res.
     func qualityName(_ quality: AudioQuality) -> String {
         switch (self, quality) {
         case (.qqmusic, .standard), (.qishui, .standard):
             return AppLanguageBundle.localizedString("标准")
-        case (.qqmusic, .higher), (.qqmusic, .exhigh),
-             (.qishui, .higher), (.qishui, .exhigh):
+        case (.qqmusic, .nac):
+            return "NAC"
+        case (.qqmusic, .higher), (.qqmusic, .exhigh):
+            return "HQ"
+        case (.qishui, .higher), (.qishui, .exhigh):
             return AppLanguageBundle.localizedString("高品质")
         case (.qqmusic, .lossless):
             return AppLanguageBundle.localizedString("SQ无损")
         case (.qishui, .lossless):
             return AppLanguageBundle.localizedString("无损")
+        case (.qqmusic, .zhenpin):
+            return AppLanguageBundle.localizedString("臻品音质")
+        case (.qqmusic, .atmos):
+            return AppLanguageBundle.localizedString("臻品全景声")
         case (.qqmusic, .hires), (.qishui, .hires):
             return "Hi-Res"
-        case (.netease, _), (.plugin, _):
+        case (.netease, _), (.plugin, _), (.qishui, _):
             return quality.displayName
         }
     }
@@ -120,6 +134,9 @@ enum PlaybackSourceID: String, CaseIterable, Identifiable, Codable {
     func selectedTier(for quality: AudioQuality) -> AudioQuality {
         let tiers = qualityTiers
         if tiers.contains(quality) { return quality }
+        // A stored Hi-Res on QQ音乐 is served by the 臻品音质
+        // rung (RS01 sits inside its downgrade ladder).
+        if self == .qqmusic, quality == .hires { return .zhenpin }
         let ladder = AudioQuality.allCases
         let wanted = ladder.firstIndex(of: quality) ?? 0
         return tiers.last {

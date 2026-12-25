@@ -159,6 +159,10 @@ struct SearchView: View {
                     .padding(.bottom, 4)
                 AggregateSearchView(
                     query: searchText,
+                    categorizedPlatformID: source == .qq
+                        ? QQMusicClient.platformID
+                        : source == .soda
+                            ? SodaMusicClient.platformID : nil,
                     includeQQ: source.includeQQ,
                     includeSoda: source.includeSoda,
                     includePlugins: source.includePlugins,

@@ -94,17 +94,17 @@ struct FMView: View {
                     }
                 }
             } else {
-                ForEach(SodaRoamingMode.allCases, id: \.self) { mode in
-                    Button {
-                        roaming.setSodaMode(mode)
-                        player.applyRoamingPreferences()
-                    } label: {
-                        if roaming.preferences.sodaMode == mode {
-                            Label(AppLanguageBundle.localizedString(mode.titleKey),
-                                  systemImage: "checkmark")
-                        } else {
-                            Text(AppLanguageBundle.localizedString(mode.titleKey))
-                        }
+                // 汽水音乐：偏好模式 + 全部场景模式，分组列出。
+                Section(AppLanguageBundle.localizedString("偏好模式")) {
+                    ForEach(SodaRoamingMode.preferenceModes,
+                            id: \.self) { mode in
+                        sodaModeButton(mode)
+                    }
+                }
+                Section(AppLanguageBundle.localizedString("场景模式")) {
+                    ForEach(SodaRoamingMode.sceneModes,
+                            id: \.self) { mode in
+                        sodaModeButton(mode)
                     }
                 }
             }
@@ -118,6 +118,20 @@ struct FMView: View {
             }
         }
         .accessibilityLabel("切换模式")
+    }
+
+    private func sodaModeButton(_ mode: SodaRoamingMode) -> some View {
+        Button {
+            roaming.setSodaMode(mode)
+            player.applyRoamingPreferences()
+        } label: {
+            if roaming.preferences.sodaMode == mode {
+                Label(AppLanguageBundle.localizedString(mode.titleKey),
+                      systemImage: "checkmark")
+            } else {
+                Text(AppLanguageBundle.localizedString(mode.titleKey))
+            }
+        }
     }
     #endif
 

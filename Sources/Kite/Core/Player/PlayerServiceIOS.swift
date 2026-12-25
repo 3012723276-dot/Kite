@@ -1008,7 +1008,7 @@ final class PlayerService: ObservableObject {
             trackID: track.id, quality: quality))
         if prefetched == nil {
         do {
-            data = try await NeteaseAPI.songURL(ids: [track.id], level: quality).first
+            data = try await NeteaseAPI.songURL(ids: [track.id], level: SettingsManager.shared.audioQuality.neteaseLevel).first
             if data?.url == nil, quality != AudioQuality.standard.rawValue {
                 data = try await NeteaseAPI.songURL(ids: [track.id], level: AudioQuality.standard.rawValue).first
             }
@@ -1676,7 +1676,8 @@ final class PlayerService: ObservableObject {
         let key = Self.prefetchKey(trackID: target.id, quality: quality)
         guard prefetchedURL(forKey: key) == nil else { return }
         var data = try? await NeteaseAPI.songURL(
-            ids: [target.id], level: quality).first
+            ids: [target.id],
+            level: SettingsManager.shared.audioQuality.neteaseLevel).first
         if data?.url == nil, quality != AudioQuality.standard.rawValue,
            !Task.isCancelled {
             data = try? await NeteaseAPI.songURL(

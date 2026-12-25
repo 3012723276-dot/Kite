@@ -142,7 +142,7 @@ struct QQQRLoginView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 24)
-            .onChange(of: channel) { start() }
+            .onChange(of: channel) { _ in start() }
 
             Text(channel == .qq
                  ? "使用 QQ 扫码登录 QQ音乐"
@@ -374,8 +374,16 @@ struct QQQRLoginView: View {
 /// against pc/me, merged over any stored luna_* fields (car
 /// playback keeps working), and saved to the Keychain.
 struct QishuiLoginView: View {
-    private enum Mode {
-        case passport, car, web
+    /// Beta17: switcher sits under the title as a segmented
+    /// picker, same shape as NetEase 扫码登录/手机验证码
+    /// (`LoginSheet`) and QQ/微信扫码 above — the old
+    /// bottom-of-page「改用…」buttons are gone.
+    private enum Mode: String, CaseIterable, Identifiable {
+        case passport = "抖音扫码"
+        case car = "汽水扫码"
+        case web = "网页登录"
+
+        var id: String { rawValue }
     }
 
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
@@ -392,6 +400,28 @@ struct QishuiLoginView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Picker("", selection: $mode) {
+                ForEach(Mode.allCases) { mode in
+                    Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 300)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
+            .onChange(of: mode) { newMode in
+                saveError = nil
+                finished = false
+                if newMode == .web {
+                    // Stop QR polling; the web view takes over.
+                    qrToken = nil
+                    qrImage = nil
+                    checkCookies()
+                } else {
+                    Task { await loadQR() }
+                }
+            }
             if mode == .web {
                 Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" : "网页端登录：用另一台设备的抖音扫码，登录后点右上角「保存登录态」。")
                     .font(.caption)
@@ -432,24 +462,6 @@ struct QishuiLoginView: View {
                 }
                 Button("刷新二维码") { Task { await loadQR() } }
                     .padding(.top, 16)
-                if mode == .passport {
-                    Button("改用汽水 App 扫码（仅播放）") {
-                        mode = .car
-                        Task { await loadQR() }
-                    }
-                    .font(.caption)
-                    .padding(.top, 8)
-                } else {
-                    Button("改用抖音扫码（可同步歌单）") {
-                        mode = .passport
-                        Task { await loadQR() }
-                    }
-                    .font(.caption)
-                    .padding(.top, 8)
-                }
-                Button("改用网页端登录") { mode = .web }
-                    .font(.caption)
-                    .padding(.top, 8)
                 Spacer()
             }
             if let saveError {
@@ -493,6 +505,9 @@ struct QishuiLoginView: View {
                     case .verificationRequired:
                         qrStatus = String(localized:
                             "抖音要求身份验证，请在手机上完成验证；如一直无法通过，请改用网页端登录")
+                    case .riskBlocked:
+                        qrStatus = String(localized:
+                            "抖音扫码被风控拦截，点刷新二维码重试，或改用网页端登录")
                     case .expired, .refused:
                         qrStatus = String(localized: "二维码已失效，正在刷新…")
                         Task { await loadQR() }

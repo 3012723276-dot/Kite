@@ -34,12 +34,19 @@ struct PlaybackSourceTests {
     @Test("Quality tiers and names follow each platform's own naming")
     func qualityTiers() {
         #expect(PlaybackSourceID.netease.qualityTiers
-                == AudioQuality.allCases)
+                == [.standard, .higher, .exhigh, .lossless, .hires])
+        // QQ音乐's own six tiers; QQ-only tiers never leak to
+        // NetEase/plugin/汽水音乐.
         #expect(PlaybackSourceID.qqmusic.qualityTiers
-                == [.standard, .exhigh, .lossless, .hires])
+                == [.standard, .nac, .exhigh, .lossless,
+                    .zhenpin, .atmos])
         #expect(PlaybackSourceID.qishui.qualityTiers
                 == [.standard, .exhigh, .lossless, .hires])
-        // QQ: 320k is 高品质, FLAC is SQ无损.
+        #expect(PlaybackSourceID.qqmusic.qualityName(.exhigh) == "HQ")
+        #expect(PlaybackSourceID.qqmusic.qualityName(.nac) == "NAC")
+        #expect(AudioQuality.atmos.neteaseLevel == "hires")
+        #expect(AudioQuality.nac.neteaseLevel == "standard")
+        // QQ: FLAC is SQ无损.
         #expect(PlaybackSourceID.qqmusic.qualityName(.exhigh)
                 != PlaybackSourceID.netease.qualityName(.exhigh)
                 || PlaybackSourceID.qqmusic.qualityName(.lossless)
@@ -49,6 +56,10 @@ struct PlaybackSourceTests {
                 == .standard)
         #expect(PlaybackSourceID.qqmusic.selectedTier(for: .lossless)
                 == .lossless)
+        #expect(PlaybackSourceID.qqmusic.selectedTier(for: .hires)
+                == .zhenpin)
+        #expect(PlaybackSourceID.netease.selectedTier(for: .atmos)
+                == .hires)
         #expect(PlaybackSourceID.netease.selectedTier(for: .higher)
                 == .higher)
     }

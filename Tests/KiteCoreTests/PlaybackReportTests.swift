@@ -68,13 +68,69 @@ struct PlaybackReportTests {
         #expect(row["lastTime"] as? Int == 1_700_000_000)
     }
 
+    @Test("QQ outbox merges pending plays and tracks stages")
+    func qqOutboxMerge() {
+        let a = QQMusicClient.PlayReportEntry(
+            uin: "1", songMid: "m1", songID: "10", seconds: 100,
+            lastTime: 1000)
+        let b = QQMusicClient.PlayReportEntry(
+            uin: "1", songMid: "m1", songID: nil, seconds: 50,
+            lastTime: 2000, countDone: true)
+        let c = QQMusicClient.PlayReportEntry(
+            uin: "1", songMid: "m2", songID: "20", seconds: 30,
+            lastTime: 1500)
+        let merged = QQMusicClient.mergePlayReports([a, b, c])
+        #expect(merged.count == 2)
+        // m1: two plays total, but one count already uploaded —
+        // only one more count and both durations still owe.
+        #expect(merged[0].plays == 1)
+        #expect(merged[0].seconds == 150)
+        #expect(merged[0].lastTime == 2000)
+        #expect(merged[0].countPending)
+        #expect(merged[0].durationPending)
+        #expect(merged[0].entryIDs.count == 2)
+        #expect(merged[1].plays == 1)
+        #expect(merged[1].seconds == 30)
+    }
+
+    @Test("QQ outbox persists across save/load")
+    func qqOutboxPersistence() {
+        let suite = "qq-outbox-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entry = QQMusicClient.PlayReportEntry(
+            uin: "42", songMid: "m1", songID: nil, seconds: 61,
+            lastTime: 1234)
+        QQMusicClient.savePlayReportOutbox([entry],
+                                           defaults: defaults)
+        #expect(QQMusicClient.loadPlayReportOutbox(
+            defaults: defaults) == [entry])
+        QQMusicClient.savePlayReportOutbox([], defaults: defaults)
+        #expect(QQMusicClient.loadPlayReportOutbox(
+            defaults: defaults).isEmpty)
+    }
+
+    @Test("QQ musicu module code gates upload success")
+    func qqMusicuCode() {
+        #expect(QQMusicClient.musicuCode(
+            Data(#"{"code":0,"req_1":{"code":0}}"#.utf8)) == 0)
+        // Anonymous/refused writes answer req_1.code 1000
+        // (verified live 2026-12-25) and must not count as done.
+        #expect(QQMusicClient.musicuCode(
+            Data(#"{"code":0,"req_1":{"code":1000}}"#.utf8)) == 1000)
+        #expect(QQMusicClient.musicuCode(Data("nope".utf8)) == nil)
+    }
+
     @Test("Soda report bodies carry track id and actual seconds")
     func sodaBodies() {
-        let recent = SodaMusicClient.recentlyPlayedBody(trackID: "t1")
+        let recent = SodaMusicClient.recentlyPlayedBody(
+            trackID: "t1", seconds: 61)
         #expect(recent["track_ids"] as? [String] == ["t1"])
-        let finish = SodaMusicClient.playFinishBody(trackID: "t1",
-                                                    seconds: 61)
-        #expect(finish["track_id"] as? String == "t1")
-        #expect(finish["play_duration"] as? Int == 61)
+        #expect(recent["track_id"] as? String == "t1")
+        #expect(recent["play_duration"] as? Int == 61)
+        // status_code gate: 1000016 = session invalid (probed
+        // anonymous 2026-12-25), must not count as reported.
+        #expect(SodaMusicClient.statusCode(
+            Data(#"{"status_code":1000016}"#.utf8)) == 1000016)
     }
 }

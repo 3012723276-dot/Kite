@@ -67,7 +67,7 @@ struct SettingsView: View {
                 .tint(.secondary)
                 #else
                 Picker("音质", selection: $settings.audioQuality) {
-                    ForEach(AudioQuality.allCases) { quality in
+                    ForEach(PlaybackSourceID.netease.qualityTiers) { quality in
                         Text(quality.displayName).tag(quality)
                             .foregroundStyle(quality == settings.audioQuality ? .primary : .secondary)
                     }
@@ -200,6 +200,17 @@ struct SettingsView: View {
                 #if os(iOS)
                 Toggle("显示会员标识", isOn: $settings.showMembershipBadge)
                     .tint(.green)
+                // Beta17: idle time before the bottom mini player
+                // collapses to the small bar by itself; 关闭 keeps
+                // it expanded until scroll-down minimises it.
+                Picker("播放条自动收起", selection: $settings.miniPlayerAutoCollapseDelay) {
+                    Text("2秒").tag(2)
+                    Text("3秒").tag(3)
+                    Text("4秒").tag(4)
+                    Text("5秒").tag(5)
+                    Text("关闭").tag(0)
+                }
+                .tint(.secondary)
                 #endif
                 Toggle("点击封面打开专辑", isOn: $settings.openAlbumOnArtworkClick)
                     .tint(.green)

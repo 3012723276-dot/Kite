@@ -11,6 +11,7 @@ public struct IOSMainWindow: View {
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
@@ -218,12 +219,68 @@ public struct IOSMainWindow: View {
         .modifier(NowPlayingLoginPresenter())
     }
 
+    /// Beta17: in iPhone landscape Cover Flow (the「我的」playlist
+    /// wall and playlist-track flow) the whole bottom tab row —
+    /// 推荐/精选/漫游/我的 plus search — is removed and only the
+    /// mini player stays, pinned to the very bottom. Rotating back
+    /// to portrait restores the tab bar. Other landscape pages keep
+    /// the tab bar; this only applies where Cover Flow is showing.
+    private var hidesTabBarForLandscapeCoverFlow: Bool {
+        guard settings.coverFlowEnabled, verticalSizeClass == .compact else {
+            return false
+        }
+        if selectedTab == .library, libraryPath.isEmpty {
+            // Same gate as IOSLibraryView.showsCoverFlow: the wall
+            // only replaces the list when an account is signed in.
+            return account.hasAuthCookie
+                || PlatformAccountStore.storedQQUin != nil
+                || PlatformAccountStore.storedQishuiCookie != nil
+        }
+        switch binding(for: selectedTab).wrappedValue.last {
+        case .playlist(_), .radarPlaylist(_), .platformPlaylist(_):
+            return true
+        default:
+            return false
+        }
+    }
+
     @ViewBuilder
     private var tabInterface: some View {
-        if #available(iOS 26.0, *) {
+        if hidesTabBarForLandscapeCoverFlow {
+            landscapeCoverFlowInterface
+        } else if #available(iOS 26.0, *) {
             iOS26TabInterface
         } else {
             customTabInterface
+        }
+    }
+
+    /// Landscape Cover Flow chrome: the selected tab's stack with
+    /// no tab bar at all, and the mini player alone at the bottom
+    /// (material overlay form, same as the pre-iOS 26 interface).
+    private var landscapeCoverFlowInterface: some View {
+        ZStack(alignment: .bottom) {
+            selectedTabStack
+
+            if player.hasCurrentTrack {
+                IOSMiniPlayerBar(presentation: .legacyOverlay)
+                    .nowPlayingTransitionSource(in: nowPlayingTransition)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(AppAnimation.standard, value: player.hasCurrentTrack)
+    }
+
+    @ViewBuilder
+    private var selectedTabStack: some View {
+        switch selectedTab {
+        case .home: tabStack(.home) { HomeView() }
+        case .explore: tabStack(.explore) { ExploreView() }
+        case .fm: tabStack(.fm) { FMView() }
+        case .search: tabStack(.search) { SearchView(query: "") }
+        case .library: tabStack(.library) { IOSLibraryView(showLogin: $showLogin) }
         }
     }
 
@@ -473,11 +530,55 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @EnvironmentObject private var settings: SettingsManager
     let presentation: Presentation
+
+    /// Beta17: the system only minimises the tab bar (and moves this
+    /// accessory inline) on scroll — there is no API to trigger it —
+    /// so after the configured idle time with no tap on this bar we
+    /// collapse the bar's own layout to the same small inline form
+    /// (no prev/next, smaller artwork/text). Any tap on the bar
+    /// expands it again and restarts the idle timer.
+    @State private var idleCollapsed = false
+    @State private var interactionToken = 0
+
+    private var isInline: Bool { presentation.isInline || idleCollapsed }
 
     var body: some View {
         playerBarSurface
             .simultaneousGesture(expandGesture)
+            .animation(AppAnimation.standard, value: idleCollapsed)
+            .task(id: idleTimerKey) { await collapseWhenIdle() }
+            .onChange(of: presentation.isInline) { systemInline in
+                // Scrolling back up re-expands the system bar; show
+                // the full bar and restart the idle countdown.
+                if !systemInline { registerInteraction() }
+            }
+            .onChange(of: player.currentTrack?.id) { _ in
+                registerInteraction()
+            }
+            .onChange(of: settings.miniPlayerAutoCollapseDelay) { _ in
+                // Changing the delay (incl. 关闭） expands first,
+                // then the new countdown runs from zero.
+                registerInteraction()
+            }
+    }
+
+    private var idleTimerKey: String {
+        "\(interactionToken)-\(settings.miniPlayerAutoCollapseDelay)-\(presentation.isInline)"
+    }
+
+    private func collapseWhenIdle() async {
+        let delay = settings.miniPlayerAutoCollapseDelay
+        guard delay > 0, !presentation.isInline, !idleCollapsed else { return }
+        try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+        guard !Task.isCancelled else { return }
+        idleCollapsed = true
+    }
+
+    private func registerInteraction() {
+        idleCollapsed = false
+        interactionToken += 1
     }
 
     @ViewBuilder
@@ -504,8 +605,8 @@ struct IOSMiniPlayerBar: View {
             .accessibilityLabel(nowPlayingAccessibilityLabel)
             .accessibilityHint("打开正在播放")
 
-            if !presentation.isInline {
-                Button(action: player.previous) {
+            if !isInline {
+                Button(action: { registerInteraction(); player.previous() }) {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -518,18 +619,18 @@ struct IOSMiniPlayerBar: View {
                 .accessibilityLabel("上一首")
             }
 
-            Button(action: player.togglePlayPause) {
+            Button(action: { registerInteraction(); player.togglePlayPause() }) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: isInline ? 36 : 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
-            if !presentation.isInline {
-                Button(action: player.next) {
+            if !isInline {
+                Button(action: { registerInteraction(); player.next() }) {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -543,7 +644,10 @@ struct IOSMiniPlayerBar: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity)
+        // Idle-collapsed (but not system-inline): cap the width so
+        // the bar itself reads as the small bar, centred in the
+        // accessory/overlay instead of stretching full width.
+        .frame(maxWidth: idleCollapsed && !presentation.isInline ? 300 : .infinity)
     }
 
     private var trackSummary: some View {
@@ -574,19 +678,19 @@ struct IOSMiniPlayerBar: View {
     }
 
     private var artworkSize: CGFloat {
-        presentation.isInline ? 28 : 32
+        isInline ? 28 : 32
     }
 
     private var titleFont: Font {
-        .system(size: presentation.isInline ? 10 : 13, weight: .semibold)
+        .system(size: isInline ? 10 : 13, weight: .semibold)
     }
 
     private var artistFont: Font {
-        .system(size: presentation.isInline ? 8 : 10)
+        .system(size: isInline ? 8 : 10)
     }
 
     private var metadataSpacing: CGFloat {
-        presentation.isInline ? 2 : 3
+        isInline ? 2 : 3
     }
 
     private var nowPlayingAccessibilityLabel: String {
@@ -609,6 +713,13 @@ struct IOSMiniPlayerBar: View {
     }
 
     private func showNowPlaying() {
+        // First tap on the idle-collapsed bar only expands it;
+        // tapping the expanded bar opens the player as before.
+        if idleCollapsed {
+            registerInteraction()
+            return
+        }
+        registerInteraction()
         if #available(iOS 18.0, *) {
             player.showNowPlaying = true
         } else {
@@ -627,8 +738,6 @@ struct IOSLibraryView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showSettings = false
-    @State private var showNewPlaylist = false
-    @State private var newPlaylistName = ""
 
     /// Stage 3: iPhone landscape turns「我的」into a Cover Flow of the
     /// user's playlists; portrait keeps the list.
@@ -677,24 +786,6 @@ struct IOSLibraryView: View {
             // instead of the app-wide red accent. Toggles keep their own
             // green tint and the slider its primary tint inside Settings.
             .tint(.primary)
-        }
-        .alert("新建歌单", isPresented: $showNewPlaylist) {
-            TextField("歌单名称", text: $newPlaylistName)
-            Button("创建") {
-                let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
-                newPlaylistName = ""
-                guard !name.isEmpty else { return }
-                Task {
-                    do {
-                        try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
-                        await account.refreshLibrary()
-                        ToastCenter.shared.show(AppLanguageBundle.localizedString("歌单已创建"))
-                    } catch {
-                        ToastCenter.shared.show(error.localizedDescription)
-                    }
-                }
-            }
-            Button("取消", role: .cancel) { newPlaylistName = "" }
         }
     }
 
@@ -784,39 +875,6 @@ struct IOSLibraryView: View {
             }
 
             if account.hasAuthCookie {
-                if !account.createdPlaylists.isEmpty {
-                    Section {
-                        ForEach(account.createdPlaylists) { playlist in
-                            NavigationLink(value: Destination.playlist(playlist.id)) {
-                                HStack(spacing: 10) {
-                                    CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(80), animated: false)
-                                        .frame(width: 32, height: 32)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(playlist.name)
-                                            .font(.system(size: 14))
-                                            .lineLimit(1)
-                                        Text("\(playlist.trackCount) 首")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        HStack {
-                            Text("创建的歌单")
-                            Spacer()
-                            Button {
-                                showNewPlaylist = true
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-
                 if !account.subscribedPlaylists.isEmpty {
                     Section("收藏的歌单") {
                         ForEach(account.subscribedPlaylists) { playlist in

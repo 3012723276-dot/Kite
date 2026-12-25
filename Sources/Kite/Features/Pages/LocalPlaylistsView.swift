@@ -704,6 +704,7 @@ struct LocalPlaylistDetailView: View {
                     Section {
                         PlayerClearanceSpacer()
                             .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.plain)

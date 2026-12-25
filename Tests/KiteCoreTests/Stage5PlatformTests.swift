@@ -155,9 +155,9 @@ struct Stage5PlatformTests {
 
     @Test func qqVkeyQualityLadder() {
         #expect(QQMusicClient.vkeyFilenames(mediaMid: "m", quality: "standard")
-                .isEmpty)
+                == ["M500m.mp3", "C400m.m4a"])
         #expect(QQMusicClient.vkeyFilenames(mediaMid: "m", quality: "exhigh")
-                == ["M800m.mp3", "M500m.mp3"])
+                == ["M800m.mp3", "M500m.mp3", "C400m.m4a"])
         #expect(QQMusicClient.vkeyFilenames(mediaMid: "m", quality: "lossless")
                 .first == "F000m.flac")
     }

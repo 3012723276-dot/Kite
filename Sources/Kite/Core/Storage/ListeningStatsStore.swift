@@ -203,6 +203,39 @@ final class ListeningStatsStore: ObservableObject {
         persist()
     }
 
+    /// Beta17: export this scope's on-device events as a backup file
+    /// so listening statistics can move to another device.
+    func exportBackup() throws -> Data {
+        try ListeningStatsBackup.encode(events: events, scope: scope)
+    }
+
+    /// Imports a backup, merging into the current scope. Events are
+    /// deduplicated by id, so importing the same file twice (or on
+    /// the device it came from) does not double-count. Returns how
+    /// many events were newly added.
+    @discardableResult
+    func importBackup(_ data: Data) throws -> Int {
+        let incoming = try ListeningStatsBackup.decode(data)
+        let merged = Self.merged(existing: events, incoming: incoming,
+                                 capacity: capacity)
+        let added = merged.count - events.count
+        events = merged
+        persist()
+        return max(0, added)
+    }
+
+    /// Pure merge (unit-tested): union by event id, oldest first,
+    /// capped to capacity keeping the newest.
+    nonisolated static func merged(existing: [Event], incoming: [Event],
+                                   capacity: Int) -> [Event] {
+        var byID: [UUID: Event] = [:]
+        for event in existing + incoming where byID[event.id] == nil {
+            byID[event.id] = event
+        }
+        let sorted = byID.values.sorted { $0.date < $1.date }
+        return trimmed(sorted, capacity: capacity)
+    }
+
     func report(period: Period, now: Date = Date(),
                 calendar: Calendar = .current, limit: Int = 10) -> Report {
         Self.aggregate(events: events, period: period, now: now,
@@ -347,5 +380,67 @@ final class ListeningStatsStore: ObservableObject {
             // Statistics must never break playback; a failed write keeps
             // this session's events in memory only.
         }
+    }
+}
+
+/// Beta17: `.kitestats` backup of on-device listening events, same
+/// envelope shape as the local-playlist backup. Carries only the
+/// statistics themselves (track names, times, seconds) — no account
+/// credentials or cookies.
+struct ListeningStatsBackup: Codable {
+    static let formatIdentifier = "kite.listening-stats"
+    static let currentVersion = 1
+    static let fileExtension = "kitestats"
+    static let maxEvents = 50_000
+
+    var format: String
+    var version: Int
+    var exportedAt: Date
+    var scope: String
+    var events: [ListeningStatsStore.Event]
+
+    enum BackupError: LocalizedError {
+        case notABackup
+        case unsupportedVersion(Int)
+        case empty
+
+        var errorDescription: String? {
+            switch self {
+            case .notABackup:
+                return String(localized: "这不是 Kite 本机听歌统计备份文件")
+            case .unsupportedVersion(let version):
+                return String(localized: "备份文件版本 \(version) 不受支持，请更新 Kite 后再导入")
+            case .empty:
+                return String(localized: "备份文件里没有听歌记录")
+            }
+        }
+    }
+
+    static func encode(events: [ListeningStatsStore.Event],
+                       scope: String) throws -> Data {
+        let backup = ListeningStatsBackup(
+            format: formatIdentifier, version: currentVersion,
+            exportedAt: Date(), scope: scope, events: events)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(backup)
+    }
+
+    static func decode(_ data: Data) throws -> [ListeningStatsStore.Event] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let backup = try? decoder.decode(ListeningStatsBackup.self,
+                                               from: data) else {
+            throw BackupError.notABackup
+        }
+        guard backup.format == formatIdentifier else {
+            throw BackupError.notABackup
+        }
+        guard backup.version <= currentVersion else {
+            throw BackupError.unsupportedVersion(backup.version)
+        }
+        guard !backup.events.isEmpty else { throw BackupError.empty }
+        return Array(backup.events.prefix(maxEvents))
     }
 }

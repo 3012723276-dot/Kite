@@ -647,11 +647,11 @@ enum LXQuality {
 
     static func lxQuality(for quality: AudioQuality) -> String {
         switch quality {
-        case .standard: return "128k"
+        case .standard, .nac: return "128k"
         case .higher: return "192k"
         case .exhigh: return "320k"
         case .lossless: return "flac"
-        case .hires: return "flac24bit"
+        case .hires, .zhenpin, .atmos: return "flac24bit"
         }
     }
 

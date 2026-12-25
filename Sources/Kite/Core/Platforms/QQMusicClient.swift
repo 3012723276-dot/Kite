@@ -101,6 +101,49 @@ enum QQMusicClient {
         return try parseMusicuSearch(data).playlists
     }
 
+    /// Beta17 categorized search, same tabs as NetEase
+    /// （综合/单曲/歌手/专辑/歌单）. Verified live 2026-12-25:
+    /// search_type 0=song 1=singer 2=album 3=songlist, each
+    /// fills only its own body list. 综合 fans out to all four
+    /// with small pages; a category tab pages its own type.
+    static func searchCategory(keyword: String,
+                               category: PlatformSearchCategory)
+        async throws -> PlatformSearchResult {
+        switch category {
+        case .all:
+            async let songs = searchSongs(keyword: keyword, pageSize: 12)
+            async let artists = musicuSearch(keyword: keyword, page: 1,
+                                             pageSize: 10, searchType: 1)
+            async let albums = musicuSearch(keyword: keyword, page: 1,
+                                            pageSize: 10, searchType: 2)
+            async let playlists = musicuSearch(keyword: keyword, page: 1,
+                                               pageSize: 10, searchType: 3)
+            var result = try await songs
+            if let data = try? await artists,
+               let parsed = try? parseMusicuSearch(data) {
+                result.artists = parsed.artists
+            }
+            if let data = try? await albums,
+               let parsed = try? parseMusicuSearch(data) {
+                result.albums = parsed.albums
+            }
+            if let data = try? await playlists,
+               let parsed = try? parseMusicuSearch(data) {
+                result.playlists = parsed.playlists
+            }
+            return result
+        case .songs:
+            return try await searchSongs(keyword: keyword, pageSize: 50)
+        case .artists, .albums, .playlists:
+            let type = category == .artists ? 1
+                : category == .albums ? 2 : 3
+            let data = try await musicuSearch(
+                keyword: keyword, page: 1, pageSize: 50,
+                searchType: type)
+            return try parseMusicuSearch(data)
+        }
+    }
+
     /// Encrypted ag-1 channel (musics.fcg): the plaintext
     /// musicu.fcg search is risk-filtered empty (is_filter < 0)
     /// with or without a cookie — verified live 2026-12-24 —
@@ -294,9 +337,15 @@ enum QQMusicClient {
 
     // MARK: - Playback / lyrics / comments
 
-    /// Quality ladder for the vkey `filename` parameter, best first.
-    /// `standard` asks for the default (no filename) which QQ serves as
-    /// 128k mp3.
+    /// Quality ladder for the vkey `filename` parameter, best
+    /// first. QQ音乐's own tiers, really requested by filename
+    /// prefix (interface shapes from public measurements,
+    /// reimplemented; anonymous vkey probes 2026-12-25 confirm
+    /// the endpoint answers per-filename, result 104003 without
+    /// an entitled session):
+    /// 臻品全景声 Q001/Q000.flac → 臻品音质 AI00/RS01.flac →
+    /// SQ无损 F000.flac → HQ M800.mp3 → NAC TL01.nac →
+    /// 标准 M500.mp3/C400.m4a → 默认 (no filename).
     static func vkeyFilenames(mediaMid: String, quality: String) -> [String] {
         vkeyAttempts(mediaMid: mediaMid, quality: quality)
             .compactMap(\.filename)
@@ -309,24 +358,39 @@ enum QQMusicClient {
         var filename: String?
     }
 
-    /// Downgrade ladder from the requested quality down:
-    /// hires → lossless → exhigh → higher → standard → 默认.
-    /// A lower requested quality starts at that rung (never asks
-    /// above what the user picked); an unknown quality falls back
-    /// to standard → 默认, as before.
+    /// Downgrade ladder from the requested QQ tier down. A lower
+    /// requested tier starts at that rung (never asks above what
+    /// the user picked); legacy stored tiers map onto QQ rungs
+    /// (hires → RS01 inside 臻品音质， higher → 标准）; an unknown
+    /// quality falls back to 标准 → 默认. NAC is only requested
+    /// when NAC itself is picked — downgrading from HQ must not
+    /// land on the proprietary .nac codec AVPlayer cannot decode
+    /// when 标准 is right below it.
     static func vkeyAttempts(mediaMid: String,
                              quality: String) -> [VkeyAttempt] {
         let ladder: [VkeyAttempt] = [
-            .init(quality: "hires", filename: "RS01\(mediaMid).flac"),
+            .init(quality: "atmos", filename: "Q001\(mediaMid).flac"),
+            .init(quality: "atmos", filename: "Q000\(mediaMid).flac"),
+            .init(quality: "zhenpin", filename: "AI00\(mediaMid).flac"),
+            .init(quality: "zhenpin", filename: "RS01\(mediaMid).flac"),
             .init(quality: "lossless", filename: "F000\(mediaMid).flac"),
             .init(quality: "exhigh", filename: "M800\(mediaMid).mp3"),
-            .init(quality: "higher", filename: "M500\(mediaMid).mp3"),
+            .init(quality: "nac", filename: "TL01\(mediaMid).nac"),
+            .init(quality: "standard", filename: "M500\(mediaMid).mp3"),
             .init(quality: "standard", filename: "C400\(mediaMid).m4a"),
         ]
-        let order = ["standard", "higher", "exhigh", "lossless", "hires"]
-        let wanted = order.firstIndex(of: quality) ?? 0
-        return ladder.filter {
-            (order.firstIndex(of: $0.quality) ?? 0) <= wanted
+        let start: Int
+        switch quality {
+        case "atmos": start = 0
+        case "zhenpin": start = 2
+        case "hires": start = 3
+        case "lossless": start = 4
+        case "exhigh": start = 5
+        case "nac": start = 6
+        default: start = 7 // standard / higher / unknown
+        }
+        return ladder[start...].filter {
+            quality == "nac" || $0.quality != "nac"
         } + [VkeyAttempt(quality: "默认", filename: nil)]
     }
 
@@ -487,7 +551,34 @@ enum QQMusicClient {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let data = try await fetch(request)
-        return try parseVkey(data)
+        let url = try parseVkey(data)
+        // 真取链降档： QQ sometimes issues a purl whose CDN file
+        // does not exist (publicly measured on RS01); handing
+        // that dead link to the player fails the whole QQ source
+        // instead of downgrading. A 1-byte Range probe rejects
+        // only a definitive 404/410 — any other answer (including
+        // a probe network error) keeps the URL.
+        if await isDeadStreamURL(url) {
+            throw ClientError.noPlayableURL
+        }
+        return url
+    }
+
+    private static func isDeadStreamURL(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        request.setValue("https://y.qq.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                + "AppleWebKit/605.1.15",
+            forHTTPHeaderField: "User-Agent")
+        guard let (_, response) = try? await URLSession.shared
+                .data(for: request),
+              let http = response as? HTTPURLResponse
+        else { return false }
+        return http.statusCode == 404 || http.statusCode == 410
     }
 
     static func lyrics(songMid: String) async throws -> PlatformLyricsResult {
@@ -645,21 +736,90 @@ enum QQMusicClient {
     private static func createdPlaylistsByUin(
         uin: String
     ) async throws -> [CreatedByUinEntry] {
-        var request = URLRequest(
-            url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
-        request.httpMethod = "POST"
-        let body: [String: Any] = [
-            "req_1": [
-                "module": "music.musicasset.PlaylistBaseRead",
-                "method": "GetPlaylistByUin",
-                "param": ["uin": Int(uin) ?? 0],
-            ],
-            "comm": musicuComm(),
+        // Beta17: on device Beta16's single shape evidently
+        // yielded nothing usable (Library showed only 我喜欢
+        // from the homepage), so try the documented shape
+        // variants in turn — uin as number vs string, desktop
+        // comm vs web comm (cv 0), hostUin param — and log
+        // each attempt's code/count/payload keys. First
+        // non-empty wins; an all-empty code-0 answer is a
+        // real empty list, not an error.
+        let uinInt = Int(uin) ?? 0
+        let webComm: [String: Any] = [
+            "ct": 24, "cv": 0, "format": "json",
+            "inCharset": "utf-8", "outCharset": "utf-8",
+            "notice": 0, "platform": "yqq.json",
+            "needNewCode": 1, "uin": uinInt,
+            "g_tk_new_20200303": Int(gTK), "g_tk": Int(gTK),
         ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        request.setValue("application/json",
-                         forHTTPHeaderField: "Content-Type")
-        return try parseCreatedByUin(try await fetch(request))
+        let shapes: [(String, [String: Any], [String: Any])] = [
+            ("uin数字+桌面comm", ["uin": uinInt], musicuComm()),
+            ("uin字符串+网页comm", ["uin": uin], webComm),
+            ("hostUin+网页comm",
+             ["hostUin": uinInt, "uin": uinInt], webComm),
+        ]
+        var lastError: Error?
+        for (label, param, comm) in shapes {
+            var request = URLRequest(
+                url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
+            request.httpMethod = "POST"
+            let body: [String: Any] = [
+                "req_1": [
+                    "module": "music.musicasset.PlaylistBaseRead",
+                    "method": "GetPlaylistByUin",
+                    "param": param,
+                ],
+                "comm": comm,
+            ]
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: body)
+            request.setValue("application/json",
+                             forHTTPHeaderField: "Content-Type")
+            do {
+                let data = try await fetch(request)
+                let entries = try parseCreatedByUin(data)
+                await logInfo(
+                    "QQ GetPlaylistByUin[\(label)]："
+                    + "\(createdByUinDiagnostics(data))，"
+                    + "解析出\(entries.count)个创建歌单"
+                    + "（\(entries.map(\.ref.title).joined(separator: "、"))）")
+                if !entries.isEmpty { return entries }
+            } catch {
+                lastError = error
+                await logFailure(
+                    "QQ GetPlaylistByUin[\(label)]失败："
+                    + error.localizedDescription)
+            }
+        }
+        if let lastError { throw lastError }
+        return []
+    }
+
+    /// One-line shape summary of a GetPlaylistByUin reply for
+    /// the run log: module code plus payload/list keys, so an
+    /// empty parse says whether QQ sent nothing or sent a
+    /// shape the parser does not know. No credential values.
+    static func createdByUinDiagnostics(_ data: Data) -> String {
+        guard let root = try? jsonObject(data) else {
+            return "回包非JSON（\(data.count)字节）"
+        }
+        var req = dict(root["req_1"])
+        if req.isEmpty { req = dict(root["req_0"]) }
+        var payload = dict(req["data"])
+        if payload.isEmpty { payload = dict(root["data"]) }
+        let code = int(req, ["code"]) ?? int(root, ["code"]) ?? -1
+        let payloadKeys = payload.keys.sorted().joined(separator: ",")
+        var listNote = "无列表字段"
+        for key in ["v_playlist", "v_list", "list", "playlist"] {
+            let rows = array(payload[key])
+            if !rows.isEmpty {
+                let fields = rows.first?.keys.sorted()
+                    .joined(separator: ",") ?? ""
+                listNote = "\(key)共\(rows.count)条，首条字段:\(fields)"
+                break
+            }
+        }
+        return "code=\(code)，data字段:[\(payloadKeys)]，\(listNote)"
     }
 
     static func parseCreatedByUin(
@@ -675,12 +835,17 @@ enum QQMusicClient {
         var list = array(payload["v_playlist"])
         if list.isEmpty { list = array(payload["v_list"]) }
         if list.isEmpty { list = array(payload["list"]) }
+        if list.isEmpty { list = array(payload["playlist"]) }
+        if list.isEmpty {
+            list = array(dict(payload["data"])["v_playlist"])
+        }
         var seen = Set<String>()
         return list.compactMap { item -> CreatedByUinEntry? in
             guard let id = string(item, ["tid", "dissid", "id"]),
                   id != "0", seen.insert(id).inserted else { return nil }
             let dirID = int(item, ["dirId", "dir_id", "dirid"])
-            var title = string(item, ["dirName", "dissname", "name",
+            var title = string(item, ["dirName", "dir_name",
+                                      "dissname", "name",
                                       "title"]) ?? ""
             if title.isEmpty, dirID == 201 { title = "我喜欢" }
             guard !title.isEmpty else { return nil }
@@ -830,11 +995,19 @@ enum QQMusicClient {
         var request = URLRequest(
             url: URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!)
         request.httpMethod = "POST"
-        let uin = PlatformAccountStore.storedQQUin ?? "0"
+        // Full comm + authst, same identity shape as search /
+        // vkey: the stripped comm (uin/ct/cv0 only) reads fine
+        // but writes were silently not counted (Beta16/17:
+        // counts/duration never moved on QQ's side).
+        var comm = musicuComm()
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQQCookie ?? "")
+        if let authst = fields["qm_keyst"] ?? fields["qqmusic_key"] {
+            comm["authst"] = authst
+        }
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
             "req_1": ["module": module, "method": method, "param": param],
-            "comm": ["uin": Int(uin) ?? 0, "format": "json",
-                     "ct": 24, "cv": 0],
+            "comm": comm,
         ])
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
@@ -915,70 +1088,294 @@ enum QQMusicClient {
         return rows.sorted { $0.plays > $1.plays }
     }
 
-    /// Play reporting, finish-only: writes the song into the
-    /// account's recent plays with listenCnt = current + 1,
-    /// plus listening seconds via imusic_tj (below)
-    /// (read-back first; public probes suggest absolute-value
-    /// semantics, so a constant 1 would pin the count at 1).
-    /// This channel carries no duration field — QQ listening
-    /// time is a separate Android statistics gateway
-    /// (stat6.y.qq.com imusic_tj) bound to the actual stream
-    /// vkey, not implemented here; duration therefore still may
-    /// not move, counts/recent should. Failures are swallowed.
+    /// Play reporting with a persistent outbox （本机次数/时长
+    /// 同步上传真修）. The old fire-and-forget finish report lost
+    /// the play whenever anything failed — offline, read-back
+    /// error (which then wrote listenCnt=1 over the real count),
+    /// a non-zero module code nobody checked, or the app dying
+    /// before the detached task ran — so QQ counts/duration
+    /// never moved even though local stats recorded every play.
+    /// Now each finished play is enqueued on disk first (scoped
+    /// to the signed-in uin), and flushing merges pending plays
+    /// per song, writes count then duration, checks the module
+    /// code / HTTP status, and only then drops the entry. A
+    /// stage that already succeeded is marked, so a retry never
+    /// double-counts. Flush runs on finish, on the next QQ play
+    /// start, and before the listening report reads QQ counts.
+    struct PlayReportEntry: Codable, Equatable {
+        var id: UUID = UUID()
+        var uin: String
+        var songMid: String
+        var songID: String?
+        var seconds: Int
+        var lastTime: Int
+        var countDone: Bool = false
+        var durationDone: Bool = false
+    }
+
+    private static let playReportOutboxKey = "qqPlayReportOutbox.v1"
+    private static let playReportLock = NSLock()
+    private nonisolated(unsafe) static var playReportFlushing = false
+
+    static func loadPlayReportOutbox(
+        defaults: UserDefaults = .standard
+    ) -> [PlayReportEntry] {
+        guard let data = defaults.data(
+            forKey: playReportOutboxKey),
+              let entries = try? JSONDecoder().decode(
+                [PlayReportEntry].self, from: data)
+        else { return [] }
+        return entries
+    }
+
+    static func savePlayReportOutbox(
+        _ entries: [PlayReportEntry],
+        defaults: UserDefaults = .standard
+    ) {
+        if entries.isEmpty {
+            defaults.removeObject(forKey: playReportOutboxKey)
+        } else if let data = try? JSONEncoder().encode(entries) {
+            defaults.set(data, forKey: playReportOutboxKey)
+        }
+    }
+
+    /// Pending plays merged per song: total plays, total
+    /// seconds, latest time, and which stages still owe QQ.
+    /// Pure for tests.
+    struct MergedPlayReport: Equatable {
+        var songMid: String
+        var songID: String?
+        var plays: Int
+        var seconds: Int
+        var lastTime: Int
+        var entryIDs: [UUID]
+        var countPending: Bool
+        var durationPending: Bool
+    }
+
+    static func mergePlayReports(
+        _ entries: [PlayReportEntry]
+    ) -> [MergedPlayReport] {
+        var order: [String] = []
+        var bySong: [String: MergedPlayReport] = [:]
+        for entry in entries {
+            if bySong[entry.songMid] == nil {
+                order.append(entry.songMid)
+                bySong[entry.songMid] = MergedPlayReport(
+                    songMid: entry.songMid, songID: entry.songID,
+                    plays: 0, seconds: 0, lastTime: 0,
+                    entryIDs: [], countPending: false,
+                    durationPending: false)
+            }
+            var merged = bySong[entry.songMid]!
+            if merged.songID == nil { merged.songID = entry.songID }
+            merged.plays += entry.countDone ? 0 : 1
+            merged.seconds += entry.durationDone ? 0 : entry.seconds
+            merged.lastTime = max(merged.lastTime, entry.lastTime)
+            merged.entryIDs.append(entry.id)
+            merged.countPending = merged.countPending
+                || !entry.countDone
+            merged.durationPending = merged.durationPending
+                || !entry.durationDone
+            bySong[entry.songMid] = merged
+        }
+        return order.compactMap { bySong[$0] }
+    }
+
     static func reportPlayStart(ref: PlatformTrackRef) async {
-        // No start write: one finish write per play session.
+        // No start write (one finish write per play session),
+        // but a new QQ play is a good moment to retry whatever
+        // the outbox still owes from earlier sessions.
+        await flushPlayReportOutbox()
     }
 
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
-        // Beta16: never fail silently — playlist-sourced refs often
-        // lack extra["songID"], and the old guard returned without
-        // a trace, so counts/duration never reached QQ. Resolve the
-        // numeric id from song detail and log every outcome.
         guard seconds >= 5 else { return }
         guard PlatformAccountStore.storedQQCookie != nil,
-              PlatformAccountStore.storedQQUin != nil else {
+              let uin = PlatformAccountStore.storedQQUin else {
             await logFailure("QQ播放上报跳过：未登录 songmid=\(ref.trackID)")
             return
         }
-        var songID = ref.extra?["songID"] ?? ""
+        playReportLock.lock()
+        var entries = loadPlayReportOutbox()
+        entries.append(PlayReportEntry(
+            uin: uin, songMid: ref.trackID,
+            songID: ref.extra?["songID"],
+            seconds: seconds,
+            lastTime: Int(Date().timeIntervalSince1970)))
+        // Bound the queue: a permanently failing account must
+        // not grow it without limit (oldest plays drop first).
+        if entries.count > 500 {
+            entries.removeFirst(entries.count - 500)
+        }
+        savePlayReportOutbox(entries)
+        playReportLock.unlock()
+        await flushPlayReportOutbox()
+    }
+
+    /// Uploads every pending play for the currently signed-in
+    /// uin. Entries for another account stay queued untouched.
+    /// Serialized: a second flush while one runs is a no-op (the
+    /// running one re-reads the queue before finishing).
+    static func flushPlayReportOutbox() async {
+        guard PlatformAccountStore.storedQQCookie != nil,
+              let uin = PlatformAccountStore.storedQQUin else { return }
+        playReportLock.lock()
+        if playReportFlushing {
+            playReportLock.unlock()
+            return
+        }
+        playReportFlushing = true
+        playReportLock.unlock()
+        defer {
+            playReportLock.lock()
+            playReportFlushing = false
+            playReportLock.unlock()
+        }
+        while true {
+            playReportLock.lock()
+            let mine = loadPlayReportOutbox().filter { $0.uin == uin }
+            playReportLock.unlock()
+            guard !mine.isEmpty else { return }
+            var progressed = false
+            for merged in mergePlayReports(mine) {
+                if await uploadPlayReport(merged, uin: uin) {
+                    progressed = true
+                }
+            }
+            // Nothing moved (offline / QQ refusing): keep the
+            // entries for the next trigger instead of spinning.
+            if !progressed { return }
+        }
+    }
+
+    /// One merged song: count stage, then duration stage, each
+    /// persisted as done before the next is attempted. Returns
+    /// whether any stage completed (or the entry was dropped).
+    private static func uploadPlayReport(
+        _ merged: MergedPlayReport, uin: String
+    ) async -> Bool {
+        var songID = merged.songID ?? ""
         if songID.isEmpty,
-           let full = await songDetail(mid: ref.trackID) {
+           let full = await songDetail(mid: merged.songMid) {
             songID = full.extra?["songID"] ?? ""
         }
         guard !songID.isEmpty else {
             await logFailure(
-                "QQ播放上报跳过：拿不到数字songID songmid=\(ref.trackID)")
-            return
+                "QQ播放上报待重试：拿不到数字songID songmid=\(merged.songMid)")
+            return false
         }
-        let current = (try? await recentPlayCounts(period: .all))?
-            .first { $0.ref.trackID == ref.trackID }?.plays ?? 0
-        let body = playReportBody(songMid: ref.trackID,
-                                  songID: songID,
-                                  listenCnt: current + 1,
-                                  lastTime: Int(Date()
-                                      .timeIntervalSince1970))
-        do {
-            let data = try await musicu(
-                module: "music.musicasset.PlayRecentlyWrite",
-                method: "ReportPlayRecentlyInfo",
-                param: body)
-            let text = String(data: data.prefix(200),
-                              encoding: .utf8) ?? "binary"
-            await MainActor.run {
-                RunLogStore.shared.log(
-                    "QQ播放次数上报：songmid=\(ref.trackID) "
-                    + "listenCnt=\(current + 1) 秒数=\(seconds) "
-                    + "回包 \(text)",
-                    level: .info, category: "qqmusic")
+        var progressed = false
+        if merged.countPending {
+            // Read-back must succeed before writing: the write
+            // is absolute-value, so a failed read must never
+            // become listenCnt=plays over the real count. A song
+            // absent from a successful read legitimately starts
+            // at 0.
+            guard let rows = try? await recentPlayRowsAll() else {
+                await logFailure(
+                    "QQ播放次数上报待重试：回读最近播放失败 songmid=\(merged.songMid)")
+                return progressed
             }
-        } catch {
-            await logFailure(
-                "QQ播放次数上报失败 songmid=\(ref.trackID)："
-                + error.localizedDescription)
+            let current = rows.first {
+                $0.ref.trackID == merged.songMid
+            }?.plays ?? 0
+            let body = playReportBody(
+                songMid: merged.songMid, songID: songID,
+                listenCnt: current + merged.plays,
+                lastTime: merged.lastTime)
+            do {
+                let data = try await musicu(
+                    module: "music.musicasset.PlayRecentlyWrite",
+                    method: "ReportPlayRecentlyInfo", param: body)
+                guard musicuCode(data) == 0 else {
+                    await logFailure(
+                        "QQ播放次数上报被拒 songmid=\(merged.songMid) "
+                        + "code=\(musicuCode(data).map(String.init) ?? "无")，待重试")
+                    return progressed
+                }
+            } catch {
+                await logFailure(
+                    "QQ播放次数上报失败 songmid=\(merged.songMid)："
+                    + error.localizedDescription + "，待重试")
+                return progressed
+            }
+            // code 0 alone is not proof (QQ silently drops
+            // writes it dislikes): read back and only mark
+            // done when listenCnt actually reached the target.
+            let verify = (try? await recentPlayRowsAll())?
+                .first { $0.ref.trackID == merged.songMid }?.plays ?? 0
+            guard verify >= current + merged.plays else {
+                await logFailure(
+                    "QQ播放次数上报未生效 songmid=\(merged.songMid) "
+                    + "目标\(current + merged.plays) 回读\(verify)，待重试")
+                return progressed
+            }
+            markPlayReportStage(
+                ids: merged.entryIDs, count: true, songID: songID)
+            progressed = true
+            await logInfo(
+                "QQ播放次数上报成功 songmid=\(merged.songMid) "
+                + "listenCnt=\(current + merged.plays)"
+                + "（本机新增\(merged.plays)次）")
         }
-        await reportListeningTime(ref: ref, songID: songID,
-                                  seconds: seconds)
+        if merged.durationPending {
+            let ok = await reportListeningTime(
+                songMid: merged.songMid, songID: songID,
+                seconds: merged.seconds)
+            guard ok else { return progressed }
+            markPlayReportStage(
+                ids: merged.entryIDs, count: false, songID: songID)
+            progressed = true
+        }
+        // Both stages done: drop the merged entries.
+        playReportLock.lock()
+        var entries = loadPlayReportOutbox()
+        let done = Set(merged.entryIDs)
+        entries.removeAll { done.contains($0.id) }
+        savePlayReportOutbox(entries)
+        playReportLock.unlock()
+        return true
+    }
+
+    private static func markPlayReportStage(
+        ids: [UUID], count: Bool, songID: String
+    ) {
+        playReportLock.lock()
+        defer { playReportLock.unlock() }
+        var entries = loadPlayReportOutbox()
+        let wanted = Set(ids)
+        for index in entries.indices where wanted.contains(entries[index].id) {
+            if count { entries[index].countDone = true }
+            else { entries[index].durationDone = true }
+            if entries[index].songID == nil {
+                entries[index].songID = songID
+            }
+        }
+        savePlayReportOutbox(entries)
+    }
+
+    /// musicu module code (`req_1.code`); 0 = accepted.
+    static func musicuCode(_ data: Data) -> Int? {
+        guard let root = try? jsonObject(data) else { return nil }
+        return int(dict(root["req_1"]), ["code"])
+    }
+
+    /// Recent-play rows for count read-back: throws when QQ
+    /// refuses (module code != 0) instead of returning empty,
+    /// so callers can tell "no plays yet" from "read failed".
+    private static func recentPlayRowsAll() async throws
+        -> [(ref: PlatformTrackRef, plays: Int)] {
+        let data = try await musicu(
+            module: "music.musicasset.PlayRecentlyRead",
+            method: "GetPlayRecentlyInfo",
+            param: ["requestCnt": 2500, "type": 2,
+                    "updateTime": 0, "lastTime": 0])
+        guard musicuCode(data) == 0 else {
+            throw ClientError.apiCode(musicuCode(data) ?? -1)
+        }
+        return parseRecentPlayCounts(data)
     }
 
     /// Listening-time channel: the web player's statistics
@@ -989,22 +1386,23 @@ enum QQMusicClient {
     /// Recent-play writes carry no duration, so without this the
     /// account's listening time never moves. Result is logged
     /// (HTTP + body prefix) for on-device verification.
-    static func reportListeningTime(ref: PlatformTrackRef,
+    @discardableResult
+    static func reportListeningTime(songMid: String,
                                     songID: String,
-                                    seconds: Int) async {
+                                    seconds: Int) async -> Bool {
         guard let uin = PlatformAccountStore.storedQQUin,
               let cookie = PlatformAccountStore.storedQQCookie
-        else { return }
+        else { return false }
         let fields = PlatformAccountStore.cookieFields(cookie)
         let authst = fields["qm_keyst"] ?? fields["qqmusic_key"] ?? ""
         let xml = listeningTimeXML(
             uin: uin, authst: authst, songID: songID,
-            songMid: ref.trackID, seconds: seconds,
+            songMid: songMid, seconds: seconds,
             optime: Int(Date().timeIntervalSince1970))
         guard let gz = gzip(Data(xml.utf8)),
               let url = URL(string:
                 "https://stat.y.qq.com/3g/fcgi-bin/imusic_tj")
-        else { return }
+        else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = gz
@@ -1028,12 +1426,14 @@ enum QQMusicClient {
                     + "回包 \(prefix)",
                     level: .info, category: "qqmusic")
             }
+            return (200..<300).contains(http)
         } catch {
             await MainActor.run {
                 RunLogStore.shared.log(
                     "QQ听歌时长上报失败：\(error.localizedDescription)",
                     level: .warning, category: "qqmusic")
             }
+            return false
         }
     }
 
@@ -1047,7 +1447,7 @@ enum QQMusicClient {
              .replacingOccurrences(of: "<", with: "&lt;")
         }
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-            + "<root><uid></uid><cv>0</cv><ct>24</ct>"
+            + "<root><uid>\(esc(uin))</uid><cv>0</cv><ct>24</ct>"
             + "<qq>\(esc(uin))</qq><cid>228</cid>"
             + "<authst>\(esc(authst))</authst>"
             + "<item optime=\"\(optime)\" QQ=\"\(esc(uin))\" "
@@ -1244,11 +1644,29 @@ enum QQMusicClient {
                     platformID: platformID,
                     playlistID: "album:\(mid)",
                     title: string(item, ["albumName", "name", "title"]) ?? "",
-                    coverURL: "https://y.gtimg.cn/music/photo_new/"
+                    coverURL: string(item, ["albumPic", "pic"]).map {
+                        $0.replacingOccurrences(of: "http://", with: "https://")
+                    } ?? "https://y.gtimg.cn/music/photo_new/"
                         + "T002R300x300M000\(mid).jpg",
                     trackCount: int(item, ["song_count", "songnum"]))
             }
-        let playlists = albums + array(dict(body["songlist"])["list"])
+        // Verified live 2026-12-25: search_type 1 singer rows carry
+        // singerMID/singerName/singerPic/songNum/albumNum.
+        let artists = array(dict(body["singer"])["list"])
+            .compactMap { item -> PlatformArtistRef? in
+                guard let mid = string(item, ["singerMID", "singerMid", "mid"])
+                else { return nil }
+                return PlatformArtistRef(
+                    platformID: platformID, artistID: mid,
+                    name: string(item, ["singerName", "name"]) ?? "",
+                    avatarURL: string(item, ["singerPic", "pic"]).map {
+                        $0.replacingOccurrences(of: "http://", with: "https://")
+                    } ?? "https://y.gtimg.cn/music/photo_new/"
+                        + "T001R300x300M000\(mid).jpg",
+                    trackCount: int(item, ["songNum", "song_num"]),
+                    albumCount: int(item, ["albumNum", "album_num"]))
+            }
+        let playlists = array(dict(body["songlist"])["list"])
             .compactMap { item -> PlatformPlaylistRef? in
                 guard let id = string(item, ["dissid", "tid", "id"])
                 else { return nil }
@@ -1262,6 +1680,7 @@ enum QQMusicClient {
         let total = int(meta, ["sum"]) ?? tracks.count
         return PlatformSearchResult(
             tracks: tracks, playlists: playlists,
+            artists: artists, albums: albums,
             hasMore: tracks.count < total)
     }
 
@@ -1306,7 +1725,7 @@ enum QQMusicClient {
                     },
                     trackCount: nil)
             }
-        return PlatformSearchResult(tracks: tracks, playlists: albums)
+        return PlatformSearchResult(tracks: tracks, albums: albums)
     }
 
     /// Full song object via musicu song detail; nil on any failure.
@@ -1506,18 +1925,22 @@ enum QQMusicClient {
     /// Profile-homepage payload semantics (jsososo/QQMusicApi
     /// routes/user.js `/detail`; Coda qqmusic.md): `data.mymusic`
     /// holds the system lists （我喜欢 first), `data.mydiss.list`
-    /// the playlists the user CREATED. Collected playlists live on
-    /// a different endpoint (`fcg_get_profile_order_asset`) and
-    /// never appear here. Beta15 treated `mydiss` as created +
-    /// collected mixed and split it by per-item creator uin /
-    /// `ismine` — fields `mydiss` items do not carry (the creator
-    /// block sits at `data.creator`) — so the check was false for
-    /// every row, Kite/凛江剑起雪 fell into `subscribed`, and
-    /// Library's 创建区 (which renders only `created` for QQ)
-    /// showed just「我喜欢」. Now a `mydiss` row is created unless
-    /// an explicit numeric creator uin disagrees with the
-    /// signed-in account; every row's basis (including the item's
-    /// field names) is recorded for the run log.
+    /// the playlists the user CREATED. Collected playlists live
+    /// on a different endpoint (`fcg_get_profile_order_asset`)
+    /// and never appear here.
+    ///
+    /// Beta17 root cause of「创建区只有我喜欢」: Beta16 still
+    /// demoted a `mydiss` row when an "explicit creator uin"
+    /// disagreed with the account — but the creator fields QQ
+    /// sends are encrypted (`encrypt_uin` / `hostuin`), and the
+    /// old `numericUin` extracted the digits out of that
+    /// alphanumeric string, producing a number that never
+    /// equals the account uin. Every created playlist
+    /// (Kite/凛江劍起雪…) was demoted to `subscribed` again.
+    /// The homepage is already queried with `userid=<own uin>`,
+    /// so `mydiss` rows are created unconditionally; creator
+    /// fields are only recorded (names, never values) in the
+    /// classification basis for the run log.
     static func parseUserPlaylists(_ data: Data,
                                    ownUin: String? = nil) throws -> UserPlaylists {
         let root = try jsonObject(data)
@@ -1532,43 +1955,71 @@ enum QQMusicClient {
             throw ClientError.badResponse
         }
         func row(_ item: [String: Any]) -> PlatformPlaylistRef? {
-            guard let id = string(item, ["dissid", "tid", "id"]),
+            guard let id = string(item, ["dissid", "diss_id", "tid",
+                                         "id"]),
                   id != "0" else { return nil }
             return PlatformPlaylistRef(
                 platformID: platformID,
                 playlistID: id,
-                title: string(item, ["dissname", "title", "name"]) ?? "",
-                coverURL: string(item, ["picurl", "imgurl", "cover", "logo"]),
-                trackCount: int(item, ["songnum", "song_count", "num0"]))
+                title: string(item, ["dissname", "dirName", "title",
+                                     "name"]) ?? "",
+                coverURL: string(item, ["picurl", "imgurl", "cover",
+                                        "logo"]),
+                trackCount: int(item, ["songnum", "song_num",
+                                       "song_count", "num0"]))
         }
-        /// Digits only, leading zeros dropped; nil when the value
-        /// carries no digits (e.g. an encrypted uin, which can
-        /// never be compared with the numeric own uin).
+        /// Only a purely numeric value (optional `o` prefix) is
+        /// comparable with the account uin. An encrypted uin is
+        /// alphanumeric — extracting its digits (the Beta16
+        /// bug) invents a number that matches nobody.
         func numericUin(_ value: String?) -> String? {
-            guard let value else { return nil }
-            let digits = value.filter(\.isNumber)
-            guard !digits.isEmpty else { return nil }
-            let trimmed = digits.drop(while: { $0 == "0" })
+            guard var value else { return nil }
+            value = value.trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("o") { value.removeFirst() }
+            guard !value.isEmpty, value.allSatisfy(\.isNumber)
+            else { return nil }
+            let trimmed = value.drop(while: { $0 == "0" })
             return trimmed.isEmpty ? "0" : String(trimmed)
         }
-        func explicitCreatorUin(_ item: [String: Any]) -> String? {
-            let creator = dict(item["creator"])
-            let candidates = [
-                string(item, ["uin", "creator_uin", "owner_uin",
-                              "host_uin", "hostuin"]),
-                string(creator, ["uin", "id"]),
-            ]
-            return candidates.compactMap { numericUin($0) }.first
-        }
         let own = numericUin(ownUin)
+        let creatorBlock = dict(payload["creator"])
         let profileCreatorUin = numericUin(
-            string(dict(payload["creator"]), ["uin", "hostuin", "host_uin"]))
-        let profileIsOwn = profileCreatorUin == nil || own == nil
-            || profileCreatorUin == own
+            string(creatorBlock, ["uin", "hostuin", "host_uin"]))
+        let creatorFields = creatorBlock.keys.sorted()
+            .joined(separator: ",")
+
+        // Tolerant list locations: mymusic/mydiss have shipped
+        // as bare arrays and as {list:[…]} dicts across
+        // endpoint generations.
+        func rows(_ value: Any?) -> [[String: Any]] {
+            let direct = array(value)
+            if !direct.isEmpty { return direct }
+            let box = dict(value)
+            for key in ["list", "v_list", "v_playlist"] {
+                let nested = array(box[key])
+                if !nested.isEmpty { return nested }
+            }
+            return []
+        }
+        let mymusicRows = rows(payload["mymusic"])
+        let mydissRows = rows(payload["mydiss"])
+        let mydissBox = dict(payload["mydiss"])
+        let mydissNum = int(mydissBox, ["num", "total", "count"])
 
         var created: [PlatformPlaylistRef] = []
         var subscribed: [PlatformPlaylistRef] = []
-        var basis: [String] = []
+        var basis: [String] = [
+            "主页回包：data字段["
+            + payload.keys.sorted().joined(separator: ",")
+            + "]，mymusic \(mymusicRows.count)条，"
+            + "mydiss \(mydissRows.count)条"
+            + (mydissNum.map { "（num=\($0)）" } ?? "")
+            + "，creator字段[\(creatorFields)]，"
+            + "主页creator纯数字uin"
+            + (profileCreatorUin == nil ? "无（加密或缺失）"
+               : profileCreatorUin == own ? "=本人" : "≠本人")
+            + "，本人uin纯数字=\(own != nil)",
+        ]
         func add(_ ref: PlatformPlaylistRef, toCreated: Bool, _ why: String) {
             let bucket = toCreated ? "创建" : "收藏"
             if created.contains(where: { $0.playlistID == ref.playlistID })
@@ -1583,27 +2034,26 @@ enum QQMusicClient {
             basis.append("「\(ref.title)」(id=\(ref.playlistID))"
                          + "→\(bucket)：\(why)")
         }
-        for item in array(payload["mymusic"]) {
-            guard let ref = row(item) else { continue }
+        for item in mymusicRows {
+            guard let ref = row(item) else {
+                basis.append("mymusic条目无可用id，跳过（字段:"
+                             + item.keys.sorted()
+                                 .joined(separator: ",") + "）")
+                continue
+            }
             add(ref, toCreated: true, "mymusic系统列表")
         }
-        for item in array(dict(payload["mydiss"])["list"]) {
-            guard let ref = row(item) else { continue }
-            let fields = item.keys.sorted().joined(separator: ",")
-            if !profileIsOwn {
-                add(ref, toCreated: false,
-                    "mydiss.list但主页creator uin≠本人（字段:\(fields)）")
-            } else if let creator = explicitCreatorUin(item),
-                      let own, creator != own {
-                add(ref, toCreated: false,
-                    "mydiss.list但条目creator uin≠本人（字段:\(fields)）")
-            } else {
-                let mark = explicitCreatorUin(item) != nil
-                    ? "条目creator uin=本人"
-                    : "条目无creator uin字段，按mydiss自建列表语义"
-                add(ref, toCreated: true,
-                    "mydiss.list自建列表，\(mark)（字段:\(fields)）")
+        for item in mydissRows {
+            guard let ref = row(item) else {
+                basis.append("mydiss条目无可用id，跳过（字段:"
+                             + item.keys.sorted()
+                                 .joined(separator: ",") + "）")
+                continue
             }
+            let fields = item.keys.sorted().joined(separator: ",")
+            add(ref, toCreated: true,
+                "mydiss.list自建列表（主页已按本人userid查询，"
+                + "creator字段不作降级依据；字段:\(fields)）")
         }
         return UserPlaylists(created: created, subscribed: subscribed,
                              classificationBasis: basis)

@@ -2,31 +2,57 @@ import ObjectiveC
 import SwiftUI
 
 enum AudioQuality: String, CaseIterable, Identifiable {
+    // Declaration order is the shared ladder order (selectedTier,
+    // offline-cache ranking). The QQ-only tiers sit at their QQ
+    // rank: NAC between 标准 and HQ, 臻品音质 / 臻品全景声 above
+    // Hi-Res. They are only offered for QQ音乐 (see
+    // PlaybackSourceID.qualityTiers); other platforms map them
+    // down via `neteaseLevel`.
     case standard
+    case nac
     case higher
     case exhigh
     case lossless
     case hires
+    case zhenpin
+    case atmos
+
+    /// NetEase `level` parameter for this tier: QQ-only tiers map
+    /// to the nearest NetEase rung instead of sending a level
+    /// NetEase does not know.
+    var neteaseLevel: String {
+        switch self {
+        case .nac: return AudioQuality.standard.rawValue
+        case .zhenpin, .atmos: return AudioQuality.hires.rawValue
+        default: return rawValue
+        }
+    }
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .standard: return AppLanguageBundle.localizedString("标准")
+        case .nac: return "NAC"
         case .higher: return AppLanguageBundle.localizedString("较高")
         case .exhigh: return AppLanguageBundle.localizedString("极高")
         case .lossless: return AppLanguageBundle.localizedString("无损")
         case .hires: return "Hi-Res"
+        case .zhenpin: return AppLanguageBundle.localizedString("臻品音质")
+        case .atmos: return AppLanguageBundle.localizedString("臻品全景声")
         }
     }
 
     var badge: String {
         switch self {
         case .standard: return AppLanguageBundle.localizedString("标准")
+        case .nac: return "NAC"
         case .higher: return AppLanguageBundle.localizedString("较高")
         case .exhigh: return AppLanguageBundle.localizedString("极高")
         case .lossless: return AppLanguageBundle.localizedString("无损")
         case .hires: return AppLanguageBundle.localizedString("高解析")
+        case .zhenpin: return AppLanguageBundle.localizedString("臻品音质")
+        case .atmos: return AppLanguageBundle.localizedString("臻品全景声")
         }
     }
 }
@@ -161,6 +187,7 @@ final class SettingsManager: ObservableObject {
         static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
         static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let showMembershipBadge = "settings.showMembershipBadge"
+        static let miniPlayerAutoCollapseDelay = "settings.miniPlayerAutoCollapseDelay"
         static let playbackSourceOrder = "settings.playbackSourceOrder"
         static let preferredPlaybackSource = "settings.preferredPlaybackSource"
         static let enableAudioCache = "settings.enableAudioCache"
@@ -458,6 +485,29 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Beta17: seconds of no interaction with the bottom mini
+    /// player before it collapses to the small inline bar on its
+    /// own (not only on scroll down). 0 = 关闭 (never collapse);
+    /// allowed values are 0/2/3/4/5, default 5. Set in
+    /// Settings → 外观， between 显示会员标识 and 点击封面打开专辑.
+    @Published var miniPlayerAutoCollapseDelay: Int {
+        didSet {
+            let normalized = Self.normalizedMiniPlayerAutoCollapseDelay(
+                miniPlayerAutoCollapseDelay)
+            guard normalized == miniPlayerAutoCollapseDelay else {
+                miniPlayerAutoCollapseDelay = normalized
+                return
+            }
+            UserDefaults.standard.set(
+                miniPlayerAutoCollapseDelay,
+                forKey: Keys.miniPlayerAutoCollapseDelay)
+        }
+    }
+
+    static func normalizedMiniPlayerAutoCollapseDelay(_ value: Int) -> Int {
+        [0, 2, 3, 4, 5].contains(value) ? value : 5
+    }
+
     /// Beta8: 播放源顺序 — playback prefers the first source that has
     /// the song, walking down this order on a miss. Reorderable in
     /// Settings → 播放 → 播放源顺序 (iOS).
@@ -499,6 +549,8 @@ final class SettingsManager: ObservableObject {
         coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
         showMembershipBadge = defaults.object(
             forKey: Keys.showMembershipBadge) as? Bool ?? false
+        miniPlayerAutoCollapseDelay = Self.normalizedMiniPlayerAutoCollapseDelay(
+            defaults.object(forKey: Keys.miniPlayerAutoCollapseDelay) as? Int ?? 5)
         playbackSourceOrder = PlaybackSourceID.normalizedOrder(
             defaults.stringArray(forKey: Keys.playbackSourceOrder) ?? [])
         preferredPlaybackSource = defaults.string(

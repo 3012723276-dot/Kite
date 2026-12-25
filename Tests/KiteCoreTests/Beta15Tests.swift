@@ -6,29 +6,31 @@ import Testing
 struct Beta15Tests {
     @Test func qqCreatedPlaylistsFromMydiss() throws {
         // Real profile-homepage shape: mydiss.list IS the created
-        // list and its items carry no creator uin (the creator
-        // block sits at data.creator). Beta15 split mydiss by a
-        // per-item uin, so Kite/凛江剑起雪 fell into subscribed
-        // and Library's 创建区 showed only 我喜欢. Only an
-        // explicit creator uin that disagrees with the account
-        // demotes a row.
+        // list. Beta17: creator fields never demote a mydiss
+        // row — QQ sends them encrypted, and Beta16 extracted
+        // digits from the encrypted string and compared them
+        // with the account uin, demoting every created playlist
+        // again (Library showed only 我喜欢 on Beta16).
         let json = """
         {"code":0,"data":{
-          "creator":{"uin":12345,"encrypt_uin":"abc"},
+          "creator":{"encrypt_uin":"a1b2c3d4e5","hostuin":"x9y8z7"},
           "mymusic":[{"dissid":"1","dissname":"我喜欢","songnum":366}],
           "mydiss":{"list":[
             {"dissid":"2","dissname":"Kite","songnum":10,
              "picurl":"https://example.com/k.jpg","listennum":3},
             {"dissid":"3","dissname":"凛江剑起雪","songnum":5},
-            {"dissid":"4","dissname":"别人的","songnum":3,"uin":999}
+            {"dissid":"4","dissname":"凛江劍起雪","songnum":3,"uin":"o12345"}
           ]}}}
         """
         let result = try QQMusicClient.parseUserPlaylists(
             Data(json.utf8), ownUin: "12345")
-        #expect(result.created.map(\.title) == ["我喜欢", "Kite", "凛江剑起雪"])
-        #expect(result.subscribed.map(\.title) == ["别人的"])
-        // Every playlist carries its classification basis for the log.
-        #expect(result.classificationBasis.count == 4)
+        #expect(result.created.map(\.title)
+                == ["我喜欢", "Kite", "凛江剑起雪", "凛江劍起雪"])
+        #expect(result.subscribed.isEmpty)
+        // Summary line + one basis line per playlist for the log.
+        #expect(result.classificationBasis.count == 5)
+        #expect(result.classificationBasis.first?
+            .contains("mydiss 3条") == true)
         #expect(result.classificationBasis.contains {
             $0.contains("Kite") && $0.contains("mydiss.list自建列表")
         })
@@ -108,6 +110,6 @@ struct Beta15Tests {
     @Test func qqVkeyFilenamesIncludeM4a() {
         let files = QQMusicClient.vkeyFilenames(
             mediaMid: "M1", quality: "standard")
-        #expect(files == ["C400M1.m4a"])
+        #expect(files == ["M500M1.mp3", "C400M1.m4a"])
     }
 }

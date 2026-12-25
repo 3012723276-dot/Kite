@@ -116,6 +116,7 @@ enum Destination: Hashable {
     case qishuiScenes
     case qishuiScene(String)
     case platformPlaylist(PlatformPlaylistRef)
+    case platformArtist(PlatformArtistRef)
     case crossPlatformFavorites
     // Beta7 (iOS entries): device-only aggregate playlists + detail.
     case localPlaylists
@@ -187,6 +188,8 @@ struct DestinationsModifier: ViewModifier {
                     }
                 case .platformPlaylist(let playlist):
                     PlatformPlaylistView(playlist: playlist)
+                case .platformArtist(let artist):
+                    PlatformArtistView(artist: artist)
                 case .crossPlatformFavorites:
                     CrossPlatformFavoritesView()
                 case .localPlaylists:

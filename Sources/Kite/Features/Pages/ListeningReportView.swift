@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UniformTypeIdentifiers
+#endif
 #if os(macOS)
 import AppKit
 #endif
@@ -9,9 +12,12 @@ import AppKit
 /// Music and Soda Music: the headline card is the three-platform
 /// total, each platform row shows its own listening time and play
 /// count, and tapping a platform opens its most-played tracks.
-/// Synced account data is used when a platform provides it; otherwise
-/// the row falls back to Kite's local statistics and is labelled
-/// 本机统计. macOS keeps the original single-source report.
+/// QQ Music / Soda Music with synced data show synced + Kite's
+/// local statistics, labelled 平台同步 + 本机统计 with the breakdown
+/// disclosed on the detail page. NetEase synced data stands alone
+/// (Kite playback already counts there); without sync a row is
+/// local statistics only, labelled 本机统计.
+/// macOS keeps the original single-source report.
 struct ListeningReportView: View {
     @ObservedObject private var stats = ListeningStatsStore.shared
     @EnvironmentObject private var account: AccountStore
@@ -20,6 +26,9 @@ struct ListeningReportView: View {
     @State private var synced: [String: ListeningStatsStore.Report] = [:]
     @State private var isSyncing = false
     @State private var showLogin = false
+    @State private var statsExportURL: URL?
+    @State private var showStatsImporter = false
+    @State private var statsImportError: String?
     #endif
 
     @State private var period: ListeningStatsStore.Period = .week
@@ -69,6 +78,25 @@ struct ListeningReportView: View {
             legacySections
             #endif
 
+            #if os(iOS)
+            Section {
+                if let statsExportURL {
+                    ShareLink(item: statsExportURL) {
+                        Label("导出本机统计备份", systemImage: "square.and.arrow.up")
+                    }
+                }
+                Button {
+                    showStatsImporter = true
+                } label: {
+                    Label("导入本机统计备份", systemImage: "square.and.arrow.down")
+                }
+            } header: {
+                Text("本机统计备份")
+            } footer: {
+                Text("把这台设备上的本机听歌记录导出成备份文件，换设备后在新设备导入即可合并；重复导入同一文件不会重复计算。")
+            }
+            #endif
+
             Section {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
@@ -91,16 +119,33 @@ struct ListeningReportView: View {
         .sheet(isPresented: $showLogin) {
             LoginCenterView()
         }
+        .fileImporter(isPresented: $showStatsImporter,
+                      allowedContentTypes: Self.statsBackupContentTypes,
+                      allowsMultipleSelection: false) { result in
+            importStatsBackup(result)
+        }
+        .alert("导入失败", isPresented: Binding(
+            get: { statsImportError != nil },
+            set: { if !$0 { statsImportError = nil } }
+        )) {
+            Button("好", role: .cancel) { statsImportError = nil }
+        } message: {
+            Text(statsImportError ?? "")
+        }
         #endif
         .task(id: period) {
             stats.activate(scope: account.offlineScope)
             #if os(iOS)
             await syncPlatforms()
+            prepareStatsExport()
             #endif
             refreshShareCard()
         }
         .onChange(of: stats.events.count) { _ in
             refreshShareCard()
+            #if os(iOS)
+            prepareStatsExport()
+            #endif
         }
         #if os(iOS)
         .onChange(of: signedInPlatforms) { _ in
@@ -110,6 +155,54 @@ struct ListeningReportView: View {
     }
 
     #if os(iOS)
+    static var statsBackupContentTypes: [UTType] {
+        var types: [UTType] = [.json]
+        if let custom = UTType(filenameExtension: ListeningStatsBackup.fileExtension) {
+            types.insert(custom, at: 0)
+        }
+        return types
+    }
+
+    private func prepareStatsExport() {
+        guard !stats.events.isEmpty,
+              let data = try? stats.exportBackup() else {
+            statsExportURL = nil
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Kite本机听歌统计")
+            .appendingPathExtension(ListeningStatsBackup.fileExtension)
+        do {
+            try data.write(to: url, options: .atomic)
+            statsExportURL = url
+        } catch {
+            statsExportURL = nil
+        }
+    }
+
+    private func importStatsBackup(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let added = try stats.importBackup(Data(contentsOf: url))
+                prepareStatsExport()
+                refreshShareCard()
+                ToastCenter.shared.show(added > 0
+                    ? String(localized: "已导入 \(added) 条本机听歌记录")
+                    : String(localized: "备份里的记录都已存在，没有新增"))
+            } catch {
+                statsImportError = error.localizedDescription
+            }
+        case .failure(let error):
+            if (error as? CocoaError)?.code != .userCancelled {
+                statsImportError = error.localizedDescription
+            }
+        }
+    }
+
     @ViewBuilder
     private var aggregatedSections: some View {
         if report.playCount == 0 && signedInPlatforms.isEmpty {
@@ -134,7 +227,7 @@ struct ListeningReportView: View {
             } header: {
                 Text("各平台听歌时长")
             } footer: {
-                Text("平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Kite 本机统计。")
+                Text("平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐只显示平台同步（Kite 播放已计入），QQ音乐和汽水音乐再加上 Kite 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。")
             }
 
             if !report.topTracks.isEmpty {
@@ -175,8 +268,7 @@ struct ListeningReportView: View {
             } label: {
                 platformRowLabel(
                     platform,
-                    trailing: platform.source == .synced
-                        ? "平台同步" : "本机统计")
+                    trailing: Self.sourceLabel(platform.source))
             }
         }
     }
@@ -214,6 +306,16 @@ struct ListeningReportView: View {
         case "qishui": return "drop.fill"
         case "plugin": return "puzzlepiece.extension.fill"
         default: return "folder.fill"
+        }
+    }
+
+    static func sourceLabel(
+        _ source: PlatformListening.Source
+    ) -> LocalizedStringKey {
+        switch source {
+        case .synced: return "平台同步"
+        case .local: return "本机统计"
+        case .syncedPlusLocal: return "平台同步 + 本机统计"
         }
     }
 
@@ -410,8 +512,8 @@ struct PlatformListeningDetailView: View {
                         Text("\(platform.displayName) · \(period.displayName)")
                             .font(.headline)
                         Spacer()
-                        Text(platform.source == .synced
-                             ? "平台同步" : "本机统计")
+                        Text(ListeningReportView
+                            .sourceLabel(platform.source))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -422,7 +524,19 @@ struct PlatformListeningDetailView: View {
                     Text("\(platform.report.playCount) 次播放 · \(platform.report.distinctTracks) 首歌曲")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if platform.source == .synced {
+                    if platform.source == .syncedPlusLocal,
+                       let synced = platform.syncedReport,
+                       let local = platform.localReport {
+                        Text("平台同步 \(ListeningReportView.durationText(synced.totalSeconds)) · \(synced.playCount) 次")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text("本机统计 \(ListeningReportView.durationText(local.totalSeconds)) · \(local.playCount) 次")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text("合计为两者相加；本机播放若已同步到平台可能重复计算。平台同步时长按播放次数 × 歌曲长度估算")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    } else if platform.source == .synced {
                         Text("时长按播放次数 × 歌曲长度估算")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
@@ -460,6 +574,25 @@ struct PlatformListeningDetailView: View {
                     }
                 }
             }
+
+            #if os(iOS)
+            Section {
+                if let statsExportURL {
+                    ShareLink(item: statsExportURL) {
+                        Label("导出本机统计备份", systemImage: "square.and.arrow.up")
+                    }
+                }
+                Button {
+                    showStatsImporter = true
+                } label: {
+                    Label("导入本机统计备份", systemImage: "square.and.arrow.down")
+                }
+            } header: {
+                Text("本机统计备份")
+            } footer: {
+                Text("把这台设备上的本机听歌记录导出成备份文件，换设备后在新设备导入即可合并；重复导入同一文件不会重复计算。")
+            }
+            #endif
 
             Section {
                 PlayerClearanceSpacer()

@@ -68,15 +68,17 @@ enum CoverFlowMath {
 }
 
 #if os(iOS)
-/// One cover in the flow. Playlists today; the shape is deliberately
-/// destination-based so albums can join without changing the component.
-struct CoverFlowItem: Identifiable, Hashable {
+/// One cover in the flow. Playlist covers navigate via `destination`;
+/// track covers (Beta17 landscape playlist detail) play via
+/// `onActivate` instead.
+struct CoverFlowItem: Identifiable {
     let id: String
     let platformID: String
     let title: String
     let subtitle: String
     let coverURL: URL?
-    let destination: Destination
+    var destination: Destination? = nil
+    var onActivate: (() -> Void)? = nil
 }
 
 /// 横屏封面流 — iPhone-landscape library browsing: covers with a floor
@@ -160,7 +162,7 @@ struct CoverFlowView: View {
         )
         .onTapGesture {
             if index == centredIndex {
-                openDestination(item.destination)
+                activate(item)
             } else {
                 move(to: index)
             }
@@ -168,7 +170,15 @@ struct CoverFlowView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.title)，\(item.subtitle)")
         .accessibilityAddTraits(index == centredIndex ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { openDestination(item.destination) }
+        .accessibilityAction { activate(item) }
+    }
+
+    private func activate(_ item: CoverFlowItem) {
+        if let onActivate = item.onActivate {
+            onActivate()
+        } else if let destination = item.destination {
+            openDestination(destination)
+        }
     }
 
     private func artwork(_ item: CoverFlowItem, size: CGFloat) -> some View {
@@ -283,6 +293,27 @@ struct PlaylistCoverFlowPage: View {
                 destination: .platformPlaylist(ref)
             )
         }
+    }
+}
+
+/// 横屏歌单内歌曲封面流 (Beta17): same wall as the playlist
+/// Cover Flow, one cover per track; tap a side cover to centre it,
+/// tap the centred cover to play from that track.
+struct TrackCoverFlowView: View {
+    let tracks: [Track]
+    let onPlay: (Int) -> Void
+
+    var body: some View {
+        CoverFlowView(items: tracks.enumerated().map { index, track in
+            CoverFlowItem(
+                id: "track:\(index):\(track.id)",
+                platformID: track.platformRef?.platformID ?? "netease",
+                title: track.name,
+                subtitle: track.artistNames,
+                coverURL: track.album.picUrl?.resizedImageURL(512),
+                onActivate: { onPlay(index) }
+            )
+        })
     }
 }
 #endif

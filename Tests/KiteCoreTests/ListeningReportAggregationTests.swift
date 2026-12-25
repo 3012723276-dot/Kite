@@ -74,7 +74,44 @@ struct ListeningReportAggregationTests {
         #expect(ListeningStatsStore.platformKey(for: local) == "local")
     }
 
-    @Test func combinePrefersSyncedAndKeepsSignedOutRows() {
+    @Test func combineAddsLocalOnTopOfSyncedAndKeepsSignedOutRows() {
+        // QQ音乐: synced (5 plays, est. 900 s) + local (1 play,
+        // 200 s) add up, labelled as both, breakdown kept.
+        let local = ListeningStatsStore.aggregateByPlatform(
+            events: [event(trackID: 1, name: "A", seconds: 200,
+                           platform: "qqmusic")],
+            period: .all, now: now, calendar: calendar)
+        let synced = ListeningReportSync.syncedReport(
+            rows: [(Track(restoredID: 9, name: "S", artistNames: "乙",
+                          albumName: "", artworkURL: nil,
+                          durationMS: 180_000), 5)],
+            platform: "qqmusic")
+        let combined = ListeningReportSync.combine(
+            local: local, synced: ["qqmusic": synced],
+            signedIn: ["qqmusic"])
+        #expect(combined.map(\.platform)
+                == ["netease", "qqmusic", "qishui"])
+        #expect(combined[1].source == .syncedPlusLocal)
+        #expect(combined[1].report.playCount == 6)
+        #expect(combined[1].report.totalSeconds == 1100)
+        #expect(combined[1].syncedReport?.playCount == 5)
+        #expect(combined[1].localReport?.playCount == 1)
+        #expect(combined[1].report.distinctTracks == 2)
+        #expect(combined[0].isSignedIn == false)
+        #expect(combined[0].report.playCount == 0)
+
+        let total = ListeningReportSync.total(combined)
+        #expect(total.playCount == 6)
+        #expect(total.totalSeconds == 1100)
+        #expect(total.topTracks.first?.trackID == 9)
+        #expect(total.topArtists.first?.name == "乙")
+    }
+
+    @Test func combineNeteaseSyncedStandsAloneWithoutLocal() {
+        // Kite playback already increments NetEase count/duration
+        // (verified on device), so synced NetEase must not add
+        // local statistics on top. Without sync it falls back to
+        // local (month/year periods NetEase cannot answer).
         let local = ListeningStatsStore.aggregateByPlatform(
             events: [event(trackID: 1, name: "A", seconds: 200,
                            platform: "netease")],
@@ -87,20 +124,47 @@ struct ListeningReportAggregationTests {
         let combined = ListeningReportSync.combine(
             local: local, synced: ["netease": synced],
             signedIn: ["netease"])
-        #expect(combined.map(\.platform)
-                == ["netease", "qqmusic", "qishui"])
         #expect(combined[0].source == .synced)
         #expect(combined[0].report.playCount == 5)
-        // Estimated seconds: 5 plays × 180 s.
         #expect(combined[0].report.totalSeconds == 900)
-        #expect(combined[1].isSignedIn == false)
-        #expect(combined[1].report.playCount == 0)
+        #expect(combined[0].localReport == nil)
 
-        let total = ListeningReportSync.total(combined)
-        #expect(total.playCount == 5)
-        #expect(total.totalSeconds == 900)
-        #expect(total.topTracks.first?.trackID == 9)
-        #expect(total.topArtists.first?.name == "乙")
+        let localOnly = ListeningReportSync.combine(
+            local: local, synced: [:], signedIn: ["netease"])
+        #expect(localOnly[0].source == .local)
+        #expect(localOnly[0].report.playCount == 1)
+    }
+
+    @Test func combineMergesSameTrackAndSyncedOnlyStaysSynced() {
+        // Same track on both sides (QQ音乐): plays/seconds sum in
+        // the ranked list, distinct count does not double it.
+        let local = ListeningStatsStore.aggregateByPlatform(
+            events: [event(trackID: 9, name: "S", seconds: 180,
+                           platform: "qqmusic"),
+                     event(trackID: 9, name: "S", seconds: 180,
+                           platform: "qqmusic")],
+            period: .all, now: now, calendar: calendar)
+        let synced = ListeningReportSync.syncedReport(
+            rows: [(Track(restoredID: 9, name: "S", artistNames: "乙",
+                          albumName: "", artworkURL: nil,
+                          durationMS: 180_000), 5)],
+            platform: "qqmusic")
+        let combined = ListeningReportSync.combine(
+            local: local, synced: ["qqmusic": synced],
+            signedIn: ["qqmusic"])
+        #expect(combined[1].report.playCount == 7)
+        #expect(combined[1].report.totalSeconds == 900 + 360)
+        #expect(combined[1].report.distinctTracks == 1)
+        #expect(combined[1].report.topTracks.first?.plays == 7)
+        #expect(combined[1].report.topTracks.first?.seconds == 1260)
+
+        // No local plays: plain synced, no breakdown faked.
+        let syncedOnly = ListeningReportSync.combine(
+            local: [], synced: ["qqmusic": synced],
+            signedIn: ["qqmusic"])
+        #expect(syncedOnly[1].source == .synced)
+        #expect(syncedOnly[1].localReport == nil)
+        #expect(syncedOnly[1].report.playCount == 5)
     }
 
     @Test func qqRecentPlayParserRequiresCounts() {

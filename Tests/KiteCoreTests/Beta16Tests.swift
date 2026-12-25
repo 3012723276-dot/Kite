@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import KiteCore
 
-/// Beta16: QQ取链音质自动降档 — sequential downgrade
-/// hires → lossless → exhigh → higher → standard → 默认.
+/// Beta16/17: QQ取链音质自动降档 — sequential downgrade through
+/// QQ音乐's own tiers: 臻品全景声 → 臻品音质 → SQ无损 → HQ →
+/// (NAC only when picked) → 标准 → 默认.
 /// One rung at a time, next rung only after the previous one
 /// fails, throw only when every rung (incl. 默认) has failed.
 @Suite("Beta16: QQ vkey sequential quality downgrade")
@@ -14,8 +15,10 @@ struct Beta16Tests {
     @Test func qqDowngradeLadderFromHires() {
         let attempts = QQMusicClient.vkeyAttempts(
             mediaMid: "M1", quality: "hires")
+        // Legacy hires starts at RS01 inside the 臻品音质 rung.
         #expect(attempts.map(\.quality) == [
-            "hires", "lossless", "exhigh", "higher", "standard", "默认",
+            "zhenpin", "lossless", "exhigh",
+            "standard", "standard", "默认",
         ])
         #expect(attempts.map(\.filename) == [
             "RS01M1.flac", "F000M1.flac", "M800M1.mp3",
@@ -26,20 +29,37 @@ struct Beta16Tests {
     @Test func qqDowngradeLadderStartsAtRequestedQuality() {
         // Never asks above the quality the user picked.
         #expect(QQMusicClient.vkeyAttempts(
+                    mediaMid: "M1", quality: "atmos")
+                .map(\.filename)
+                == ["Q001M1.flac", "Q000M1.flac", "AI00M1.flac",
+                    "RS01M1.flac", "F000M1.flac", "M800M1.mp3",
+                    "M500M1.mp3", "C400M1.m4a", nil])
+        #expect(QQMusicClient.vkeyAttempts(
+                    mediaMid: "M1", quality: "zhenpin")
+                .map(\.filename)
+                == ["AI00M1.flac", "RS01M1.flac", "F000M1.flac",
+                    "M800M1.mp3", "M500M1.mp3", "C400M1.m4a", nil])
+        #expect(QQMusicClient.vkeyAttempts(
                     mediaMid: "M1", quality: "lossless")
                 .map(\.quality)
-                == ["lossless", "exhigh", "higher", "standard", "默认"])
+                == ["lossless", "exhigh", "standard", "standard", "默认"])
+        // HQ downgrade skips NAC (undecodable .nac) to 标准.
         #expect(QQMusicClient.vkeyAttempts(
                     mediaMid: "M1", quality: "exhigh")
-                .map(\.quality)
-                == ["exhigh", "higher", "standard", "默认"])
+                .map(\.filename)
+                == ["M800M1.mp3", "M500M1.mp3", "C400M1.m4a", nil])
+        // NAC is really requested when NAC itself is picked.
+        #expect(QQMusicClient.vkeyAttempts(
+                    mediaMid: "M1", quality: "nac")
+                .map(\.filename)
+                == ["TL01M1.nac", "M500M1.mp3", "C400M1.m4a", nil])
         #expect(QQMusicClient.vkeyAttempts(
                     mediaMid: "M1", quality: "standard")
-                .map(\.quality) == ["standard", "默认"])
+                .map(\.quality) == ["standard", "standard", "默认"])
         // Unknown quality keeps the old fallback: standard → 默认.
         #expect(QQMusicClient.vkeyAttempts(
                     mediaMid: "M1", quality: "bogus")
-                .map(\.quality) == ["standard", "默认"])
+                .map(\.quality) == ["standard", "standard", "默认"])
     }
 
     // MARK: - Sequential behaviour
@@ -118,7 +138,7 @@ struct Beta16Tests {
             let calls = await recorder.calls
             #expect(calls == attempts.map(\.filename))
             #expect(failure.reasons.count == attempts.count)
-            #expect(failure.reasons.first?.hasPrefix("hires") == true)
+            #expect(failure.reasons.first?.hasPrefix("zhenpin") == true)
             #expect(failure.reasons.last?.hasPrefix("默认") == true)
         } catch {
             Issue.record("unexpected error: \(error)")

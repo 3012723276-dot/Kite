@@ -7,6 +7,48 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta17 - 2026-12-25
+
+### Added
+
+- QQ Music and Soda Music search now have the same category tabs as NetEase （综合/单曲/歌手/专辑/歌单）: 综合 shows track preview plus artist/album/playlist shelves, each tab pages its own kind, and tapping an artist opens their page. Verified live 2026-12-25 (QQ search_type 0/1/2/3; Soda search/all + artist/album/playlist). Aggregate and plugin search stay grouped. Soda album/artist pages read the artist/album tracks from search, filtered to that artist/album, since no unsigned detail endpoint answers.
+- The bottom mini player now collapses to the small inline bar by itself after a configurable idle time with no tap on it (Settings → Appearance → 播放条自动收起， between 显示会员标识 and 点击封面打开专辑： 2s/3s/4s/5s/关闭， default 5s), instead of only shrinking on scroll down. Tapping the collapsed bar expands it again. Note: iOS offers no API to minimise the system tab bar itself programmatically, so in portrait the tab bar stays expanded and only the player bar shrinks.
+- iPhone landscape playlist detail (NetEase/QQ Music/Soda Music, liked lists included) now shows its tracks as a Cover Flow, same wall as the playlist flow: swipe through track covers, tap a side cover to centre it, tap the centred cover to play from that track. Portrait keeps the list; local playlist detail is unchanged.
+- On-device listening statistics can now be exported as a .kitestats backup file from the listening report and imported on another device; import merges by event id, so importing the same file twice does not double-count.
+- Listening report: QQ Music and Soda Music with synced data now also add Kite's on-device statistics on top, labelled 平台同步 + 本机统计； NetEase shows synced data only, since Kite playback already increments its play count and duration (verified on device), so adding local would double-count. the platform detail page breaks the total into its synced and on-device parts and notes that on-device plays which already synced may be counted twice (the synced aggregate has no per-play timestamps to deduplicate against). Platforms without sync still show on-device statistics only.
+
+### Fixed
+
+- QQ/Soda play counts and duration never synced to the platforms (NetEase does, via its weblog scrobble): QQ musicu writes now carry the full comm + authst identity (the stripped comm read fine but writes were silently dropped) and are verified by reading listenCnt back before counting as done, the listening-time XML now carries the real uid; Soda reporting drops the pc/action catch-all (200 with no status_code even anonymous) for the real auth-gated POST me/recently-played, checks status_code, logs every outcome, verifies via recently-played read-back, and retries from an outbox instead of swallowing failures.
+- QQ Music created playlists (Kite, 凛江劍起雪, …) still missing from Library's created section on Beta16: the homepage creator fields are encrypted uins, and extracting their digits to compare with the account uin demoted every mydiss row to collected. mydiss rows are now created unconditionally (the homepage is queried with the account's own userid), GetPlaylistByUin tries its documented request-shape variants, and the run log records payload keys/counts and each playlist's classification basis.
+- Soda Music sign-in switcher moved under the title as a segmented picker （抖音扫码/汽水扫码/网页登录）, matching NetEase 扫码登录/手机验证码； the bottom「改用…」buttons are gone.
+- The「我的」tab no longer lists created playlists (the section and its new-playlist button are gone); Library keeps its aggregated created-playlists section unchanged.
+- Soda Music Douyin QR sign-in failed to fetch a QR code: aid 386088 now answers error_code 4031 (version gate) on every host, so passport QR generation tries Douyin web (aid 6383) and Fanqie same-origin passport (aid 2503) first, with the passport_jssdk parameters those endpoints require; a 4031 poll answer now surfaces a risk-control hint instead of waiting forever.
+- QQ/WeChat QR channel switch used the iOS 17 zero-parameter onChange form against the iOS 16 target; it now takes the value parameter, so the workflow no longer needs the deployment-target override.
+- Local playlist detail showed two horizontal lines under the last track; the bottom one (the player-clearance spacer row's list separator) is now hidden, the track row separator stays.
+- iPhone landscape Cover Flow (the「我的」playlist wall and playlist tracks) no longer shows the bottom tab row at all — 推荐/精选/漫游/我的 and search are gone there, only the mini player stays pinned to the very bottom; rotating back to portrait restores the tab bar.
+
+---
+
+### 新增
+
+- QQ音乐和汽水音乐搜索现在和网易云一样有综合/单曲/歌手/专辑/歌单分类：综合是单曲预览加歌手/专辑/歌单货架，各分类页单独翻页，点歌手进歌手页。2026-12-25 实测接口（QQ search_type 0/1/2/3；汽水 search/all 与 artist/album/playlist）。聚合和插件搜索保持分组。汽水专辑/歌手页因无免签名详情接口，用搜索里该歌手/专辑的歌曲过滤显示。
+- 底部播放条不点它、闲置一段时间后自动收起成小条，不再只靠下滑才变小；时间在设置→外观→播放条自动收起（显示会员标识和点击封面打开专辑中间）可选 2秒/3秒/4秒/5秒/关闭，默认 5秒。点收起的小条可展开。注：iOS 没给程序触发系统底栏收起的接口，所以竖屏底栏本身不收，只收播放条。
+- iPhone 横屏点开歌单（网易云/QQ音乐/汽水音乐，含我喜欢）时，里面的歌曲也显示成 Cover Flow，同歌单墙样式：滑动翻歌曲封面，点旁边封面居中，点中间封面从那首开始播放。竖屏保持列表；本地歌单详情不变。
+- 本机听歌统计可在听歌报告页导出成 .kitestats 备份文件，换设备后导入合并；按记录 id 去重，重复导入同一文件不会重复计算。
+- 听歌报告：QQ音乐和汽水音乐有平台同步时再加上 Kite 本机统计，标签为「平台同步 + 本机统计」；网易云音乐只显示平台同步，因为 Kite 播放已实测会同步增加其播放次数和时长，再加本机统计会重复计算。点进平台详情能看到平台同步与本机统计各自的时长和次数，并注明本机播放若已同步到平台可能重复计算（平台同步是聚合数、没有逐次时间，无法去重）。同步不到的平台仍只显示本机统计。
+
+### 修复
+
+- QQ音乐/汽水音乐播放次数和时长一直同步不到平台（网易云靠 weblog 打卡能同步）：QQ musicu 写请求改带完整 comm + authst 身份（剥过的 comm 能读不能写、写了被静默丢弃），写完回读 listenCnt 验证生效才算完成，时长 XML 带上真实 uid；汽水上报删掉 pc/action 假接口（匿名也回 200 无 status_code），改走真接口 POST me/recently-played，查 status_code、每次记日志、回读最近播放验证、失败进队列重试，不再吞错。
+- QQ音乐创建的歌单（Kite、凛江劍起雪等）Beta16 仍没进资料库创建区：主页 creator 字段是加密 uin，抽出其中数字和本人 uin 比对，把 mydiss 全部降成了收藏。现在 mydiss 无条件算创建（主页本就按本人 userid 查询），GetPlaylistByUin 依次试其文档形状变体，运行日志记回包字段/条数和每个歌单的分类依据。
+- 汽水音乐登录切换移到标题下分段式（抖音扫码/汽水扫码/网页登录），同网易云扫码/手机验证码样式；底部「改用…」按钮删除。
+- 「我的」页不再显示创建的歌单区（整区和新建歌单按钮删除）；资料库的创建歌单聚合区保留不变。
+- 汽水音乐抖音扫码二维码获取失败：aid 386088 在所有 host 都回 error_code 4031（版本门），passport 二维码改先试抖音网页版（aid 6383）和番茄同源 passport（aid 2503），并带上接口要求的 passport_jssdk 参数；轮询回 4031 时显示风控提示，不再干等。
+- QQ/微信扫码切换用了 iOS 17 零参 onChange，项目目标是 iOS 16；改成带参数写法，workflow 不用再硬抬部署目标。
+- 本地歌单详情最后一首歌下面有两条横线；删掉最下面那条（底部留白行的列表分隔线），歌曲行下面那条保留。
+- iPhone 横屏 Cover Flow（「我的」歌单墙和歌单内歌曲）不再显示底下那排推荐/精选/漫游/我的和搜索，只留正在播放的播放条在最下面；转回竖屏底栏恢复。
+
 ## iOS 0.1.7-Beta16 - 2026-12-24
 
 ### Added
