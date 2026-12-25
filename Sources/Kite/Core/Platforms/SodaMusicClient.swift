@@ -932,8 +932,7 @@ enum SodaMusicClient {
     //        possibly only after following redirect_url or a
     //        check_login call. error_code 2046 = the phone
     //        must pass an identity check first.
-    // Same-origin passport hosts are tried in order (the
-    // fanqie same-origin passport is reported to dodge the
+    // Same-origin passport hosts are tried in order (to dodge the
     // sso.douyin.com risk gate); aid 386088 is Luna PC, the
     // last candidate is Douyin web (aid 6383) whose passport
     // session is the same account system. Cookies live in a
@@ -1034,23 +1033,20 @@ enum SodaMusicClient {
     // (luna_pc) answers get_qrcode with error_code 4031
     // "当前版本过低，需要 2.8.8 及以上版本" on every host —
     // that was the Beta16 二维码获取失败. Douyin web (aid
-    // 6383) and Fanqie same-origin passport (aid 2503) both
-    // return error_code 0 + token + QR image once the
+    // 6383) returns error_code 0 + token + QR image once the
     // passport_jssdk_* params below are present (without
     // them 6383 also 4031s). Same account system, so the
     // sessionid is the one Luna account endpoints accept;
     // 386088 candidates stay as later fallbacks.
     //
     // Beta18 (真机反馈): aid 6383 出码正常，但轮询
-    // check_qrconnect 被风控 4031，扫了没反应；番茄 aid 2503
-    // 轮询正常。所以 2503 排第一，6383 降为自动换通道候选
-    // （轮询首次 4031 时登录页排除该通道重新出码，见
+    // check_qrconnect 被风控 4031，扫了没反应，轮询首次
+    // 4031 时登录页排除该通道重新出码（见
     // `passportQRCode(excluding:)`）。
+    // Beta20: 番茄作家通道删掉——扫出来不是抖音/汽水，
+    // 用户明确不要。抖音扫码只剩抖音 (6383) 与汽水
+    // (386088) 通道。
     private static let passportCandidates: [PassportCandidate] = [
-        .init(host: "www.fanqienovel.com",
-              pathPrefix: "/passport/web/",
-              aid: "2503", appName: "fanqie_web",
-              service: "https://fanqienovel.com"),
         .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
               aid: "6383", appName: "douyin_web",
               service: "https://www.douyin.com"),
@@ -1528,14 +1524,19 @@ enum SodaMusicClient {
             .joined(separator: "; ")
     }
 
-    /// Car-channel playback (Beta19): public client_token +
-    /// `common_params.user_id` from the stored ticket
-    /// credential, no cookie anywhere. Without the account
-    /// user_id the endpoint answers err_no 0 but issues no
-    /// player_info (verified live 2026-12-25 anonymous), which
-    /// is why web-login accounts could not play a single
-    /// 汽水音乐 track. Web-login-only accounts have no
-    /// credential: log that plainly instead of failing mute.
+    /// Car-channel playback. Beta19 真机日志 (2026-12-25):
+    /// ticket + user_id both present, yet media/mget answered
+    /// 9962/14498 bytes with no plaintext address — the same
+    /// size class as an anonymous mget, which carries no
+    /// player_info at all (verified live 2026-12-25). So one
+    /// fixed request shape is not enough: try, in order,
+    /// client_token + string user_id, ticket-guard signed +
+    /// string user_id, then both again with a numeric
+    /// user_id, parsing each answer (base64 main_url
+    /// included) before moving on. Every failed attempt logs
+    /// a structural summary (keys/counts only, never URLs or
+    /// credential values) so the next round is diagnosable
+    /// from the run log alone. No cookie on any attempt.
     static func carPlaybackURL(trackID: String,
                                mediaType: String = "track") async -> URL? {
         let fields = PlatformAccountStore.cookieFields(
@@ -1553,127 +1554,301 @@ enum SodaMusicClient {
         tokenComponents.queryItems = carQueryItems() + [
             .init(name: "trigger_type", value: "cold_start"),
         ]
-        guard let (tokenData, _) = try? await fetchCar(
+        var clientToken: String?
+        if let (tokenData, _) = try? await fetchCar(
                 URLRequest(url: tokenComponents.url!)),
-              let tokenRoot = try? JSONSerialization.jsonObject(
-                with: tokenData) as? [String: Any],
-              let token = tokenRoot["client_token"] as? String
-        else { return nil }
-        var components = URLComponents(
-            string: "https://open.douyin.com/api/luna/v1/platform/"
-                + "media/mget/")!
-        components.queryItems = carQueryItems()
-        var request = URLRequest(url: components.url!)
-        request.httpMethod = "POST"
-        request.setValue("application/json",
-                         forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "access-token")
-        var common: [String: Any] = [:]
-        if let userID { common["user_id"] = userID }
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "media_list": [["id": trackID, "type": mediaType]],
-            "card_context": [String: Any](),
-            "common_params": common,
-        ])
-        guard let (data, _) = try? await fetchCar(request)
-        else { return nil }
-        if let url = parseCarPlayableURL(data) { return url }
-        // video_model carried no plaintext main_url: follow
-        // url_player_info (GetPlayInfo) cookie-free.
-        if let infoURL = parseCarPlayerInfoURL(data),
-           let (infoData, _) = try? await fetchCar(
-               URLRequest(url: infoURL)),
-           let url = parsePlayableURL(infoData) {
-            return url
+           let tokenRoot = try? JSONSerialization.jsonObject(
+               with: tokenData) as? [String: Any] {
+            clientToken = tokenRoot["client_token"] as? String
+        }
+
+        // (label, headers, user_id value) per attempt.
+        var attempts: [(String, [String: String], Any?)] = []
+        let numericID = userID.flatMap { Int64($0) }
+        if let clientToken {
+            attempts.append(("client_token+user_id字符串",
+                             ["access-token": clientToken], userID))
+        }
+        if let credential,
+           let headers = carGuardHeaders(
+               credential: credential, path: "/media/mget/") {
+            attempts.append(("票据签名+user_id字符串", headers, userID))
+        }
+        if let clientToken, let numericID {
+            attempts.append(("client_token+user_id数字",
+                             ["access-token": clientToken], numericID))
+        }
+        if let credential, let numericID,
+           let headers = carGuardHeaders(
+               credential: credential, path: "/media/mget/") {
+            attempts.append(("票据签名+user_id数字", headers, numericID))
+        }
+        if attempts.isEmpty, let clientToken {
+            attempts.append(("client_token匿名",
+                             ["access-token": clientToken], nil))
+        }
+
+        var reasons: [String] = []
+        for (label, headers, userIDValue) in attempts {
+            var components = URLComponents(
+                string: "https://open.douyin.com/api/luna/v1/platform/"
+                    + "media/mget/")!
+            components.queryItems = carQueryItems()
+            var request = URLRequest(url: components.url!)
+            request.httpMethod = "POST"
+            request.setValue("application/json",
+                             forHTTPHeaderField: "Content-Type")
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            var common: [String: Any] = [:]
+            if let userIDValue { common["user_id"] = userIDValue }
+            request.httpBody = try? JSONSerialization.data(
+                withJSONObject: [
+                    "media_list": [["id": trackID, "type": mediaType]],
+                    "card_context": [String: Any](),
+                    "common_params": common,
+                ])
+            let data: Data
+            do {
+                (data, _) = try await fetchCar(request)
+            } catch {
+                reasons.append("\(label): 请求失败 "
+                    + error.localizedDescription)
+                continue
+            }
+            if let url = parseCarPlayableURL(data) { return url }
+            // No plaintext main_url: follow url_player_info
+            // (GetPlayInfo) cookie-free, wherever it nests
+            // (including inside a stringified video_model).
+            if let infoURL = parseCarPlayerInfoURL(data),
+               let (infoData, _) = try? await fetchCar(
+                   URLRequest(url: infoURL)),
+               let url = parsePlayableURL(infoData)
+                    ?? parseCarPlayableURL(infoData) {
+                return url
+            }
+            reasons.append("\(label): \(data.count)字节 "
+                + carMgetDiagnostics(data))
         }
         await logFailure(
-            "汽水车机 mget 无明文播放地址（\(data.count) 字节，"
-            + "有票据=\(credential != nil)，有 user_id=\(userID != nil)）")
+            "汽水车机 mget 无明文播放地址（有票据=\(credential != nil)，"
+            + "有 user_id=\(userID != nil)）：" + reasons.joined(separator: "；"))
+        return nil
+    }
+
+    /// Structural summary of an mget answer for the run log:
+    /// error code, track_entity keys, and counts of the
+    /// playback fields — never values, so no signed URL or
+    /// credential can leak into a shared log.
+    static func carMgetDiagnostics(_ data: Data) -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return "非JSON" }
+        var entityKeys: [String] = []
+        var playerInfo = false
+        var videoModel = false
+        var mainURLs = 0
+        var encrypted = 0
+        var playerInfoURLs = 0
+        func walk(_ node: Any, depth: Int) {
+            guard depth < 14 else { return }
+            if let dict = node as? [String: Any] {
+                if let entity = dict["track_entity"] as? [String: Any] {
+                    entityKeys = entity.keys.sorted()
+                }
+                if dict["player_info"] != nil { playerInfo = true }
+                if dict["video_model"] != nil
+                    || dict["video_model_info"] != nil {
+                    videoModel = true
+                }
+                if dict["url_player_info"] != nil {
+                    playerInfoURLs += 1
+                }
+                if dict["main_url"] != nil || dict["backup_url_1"] != nil
+                    || dict["MainPlayUrl"] != nil {
+                    mainURLs += 1
+                    if isEncryptedCarEntry(dict) { encrypted += 1 }
+                }
+                for value in dict.values { walk(value, depth: depth + 1) }
+            } else if let array = node as? [Any] {
+                array.forEach { walk($0, depth: depth + 1) }
+            } else if let text = node as? String,
+                      let parsed = parseJSONString(text) {
+                walk(parsed, depth: depth + 1)
+            }
+        }
+        walk(root, depth: 0)
+        let errNo = (root["err_no"] as? NSNumber)?.intValue
+        return "err_no=\(errNo.map(String.init) ?? "无") "
+            + "track_entity键=[\(entityKeys.joined(separator: ","))] "
+            + "player_info=\(playerInfo) video_model=\(videoModel) "
+            + "播放地址条目=\(mainURLs) 其中加密=\(encrypted) "
+            + "url_player_info=\(playerInfoURLs)"
+    }
+
+    /// Parses a JSON-object/array string (stringified
+    /// video_model and friends); nil for plain strings.
+    private static func parseJSONString(_ text: String) -> Any? {
+        let trimmed = text.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("["),
+              let data = trimmed.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    /// Truthy encryption check for one video_list entry:
+    /// `encrypt_info.encrypt` (bool/number/string), a
+    /// non-empty spade_a / PlayAuth, or Encrypt != 0. An
+    /// empty encrypt_info is not encryption.
+    private static func isEncryptedCarEntry(
+        _ dict: [String: Any]
+    ) -> Bool {
+        func truthy(_ value: Any?) -> Bool {
+            if let flag = value as? Bool { return flag }
+            if let number = value as? NSNumber {
+                return number.intValue != 0
+            }
+            if let text = value as? String {
+                return ["1", "true", "yes"].contains(
+                    text.lowercased())
+            }
+            return false
+        }
+        if let info = dict["encrypt_info"] as? [String: Any] {
+            if truthy(info["encrypt"]) { return true }
+            if let spade = info["spade_a"] as? String,
+               !spade.isEmpty { return true }
+        }
+        if truthy(dict["encrypt"]) || truthy(dict["is_encrypt"])
+            || truthy(dict["encrypted"]) || truthy(dict["Encrypt"]) {
+            return true
+        }
+        if let spade = dict["spade_a"] as? String, !spade.isEmpty {
+            return true
+        }
+        if let auth = dict["PlayAuth"] as? String, !auth.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    /// A playable URL from a raw payload string: plain
+    /// http(s), protocol-relative, or base64 (standard or
+    /// URL-safe, padding optional) — Douyin play-info
+    /// payloads carry main_url base64-encoded, which the
+    /// Beta19 car parser rejected for having no scheme.
+    static func decodePlayableURLString(_ raw: String) -> URL? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if let url = URL(string: text),
+           url.scheme == "https" || url.scheme == "http" {
+            return url
+        }
+        if text.hasPrefix("//"), let url = URL(string: "https:" + text) {
+            return url
+        }
+        var base64 = text
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        if let decoded = Data(base64Encoded: base64),
+           let decodedText = String(data: decoded, encoding: .utf8) {
+            let inner = decodedText.trimmingCharacters(
+                in: .whitespacesAndNewlines)
+            if let url = URL(string: inner),
+               url.scheme == "https" || url.scheme == "http" {
+                return url
+            }
+        }
         return nil
     }
 
     /// `url_player_info` inside a car player_info variant
-    /// (full before preview).
+    /// (full before preview), including inside stringified
+    /// JSON such as video_model.
     static func parseCarPlayerInfoURL(_ data: Data) -> URL? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         var full: URL?
         var preview: URL?
-        func walk(_ node: Any, inPreview: Bool) {
+        func walk(_ node: Any, inPreview: Bool, depth: Int) {
+            guard depth < 14 else { return }
             if let dict = node as? [String: Any] {
                 if let raw = dict["url_player_info"] as? String,
-                   let url = URL(string: raw), url.scheme == "https" {
+                   let url = decodePlayableURLString(raw),
+                   url.scheme == "https" {
                     if inPreview { if preview == nil { preview = url } }
                     else if full == nil { full = url }
                 }
                 for (key, value) in dict {
-                    walk(value, inPreview: inPreview || key == "preview")
+                    walk(value,
+                         inPreview: inPreview || key == "preview",
+                         depth: depth + 1)
                 }
             } else if let array = node as? [Any] {
-                array.forEach { walk($0, inPreview: inPreview) }
+                array.forEach {
+                    walk($0, inPreview: inPreview, depth: depth + 1)
+                }
+            } else if let text = node as? String,
+                      let parsed = parseJSONString(text) {
+                walk(parsed, inPreview: inPreview, depth: depth + 1)
             }
         }
-        walk(root, inPreview: false)
+        walk(root, inPreview: false, depth: 0)
         return full ?? preview
     }
 
-    /// Plain (unencrypted) main_url inside player_info, full
-    /// before preview. Beta19: the real payload nests the
-    /// list inside `video_model_info.video_model`, a
-    /// JSON *string* the old recursive walk could not see
-    /// into; encryption is a truthy-value check
-    /// (`encrypt_info.encrypt` / `spade_a` / `PlayAuth` /
-    /// `Encrypt`), so a plaintext entry carrying an empty
-    /// encrypt_info is no longer killed.
+    /// Plain (unencrypted) playable URL inside player_info,
+    /// full before preview, highest bitrate first, main
+    /// before backup. The real payload nests the list inside
+    /// `video_model_info.video_model`, a JSON *string*, and
+    /// main_url itself may be base64 — both are decoded
+    /// here (Beta20; Beta19 only handled the stringified
+    /// model and dropped base64 addresses).
     static func parseCarPlayableURL(_ data: Data) -> URL? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
-        var full: URL?
-        var preview: URL?
-        func isEncrypted(_ dict: [String: Any]) -> Bool {
-            if let info = dict["encrypt_info"] as? [String: Any] {
-                if let encrypt = info["encrypt"] as? Bool, encrypt {
-                    return true
-                }
-                if let spade = info["spade_a"] as? String,
-                   !spade.isEmpty { return true }
-            }
-            if let spade = dict["spade_a"] as? String,
-               !spade.isEmpty { return true }
-            if let auth = dict["PlayAuth"] as? String,
-               !auth.isEmpty { return true }
-            if let encrypt = dict["Encrypt"] as? NSNumber,
-               encrypt.intValue != 0 { return true }
-            return false
-        }
-        func walk(_ node: Any, inPreview: Bool) {
+        // (preview, -bitrate, backup rank, url); sorted ascending.
+        var candidates: [(Int, Int, Int, URL)] = []
+        let urlKeys = ["main_url", "MainPlayUrl", "play_url",
+                       "audio_url", "backup_url_1", "backup_url_2",
+                       "backup_url", "BackupPlayUrl"]
+        func walk(_ node: Any, inPreview: Bool, depth: Int) {
+            guard depth < 14 else { return }
             if let dict = node as? [String: Any] {
-                if !isEncrypted(dict),
-                   let raw = (dict["main_url"] as? String)
-                    ?? (dict["MainPlayUrl"] as? String),
-                   let url = URL(string: raw),
-                   url.scheme?.hasPrefix("http") == true {
-                    if inPreview { if preview == nil { preview = url } }
-                    else if full == nil { full = url }
-                }
-                for (key, value) in dict {
-                    if key == "video_model",
-                       let text = value as? String,
-                       let modelData = text.data(using: .utf8),
-                       let model = try? JSONSerialization
-                           .jsonObject(with: modelData) {
-                        walk(model, inPreview: inPreview)
-                    } else {
-                        walk(value,
-                             inPreview: inPreview || key == "preview")
+                if !isEncryptedCarEntry(dict) {
+                    let bitrate = ["bitrate", "Bitrate", "vbitrate",
+                                   "audio_bitrate"]
+                        .compactMap {
+                            (dict[$0] as? NSNumber)?.intValue
+                        }.first ?? 0
+                    for (rank, key) in urlKeys.enumerated() {
+                        if let raw = dict[key] as? String,
+                           let url = decodePlayableURLString(raw) {
+                            candidates.append((
+                                inPreview ? 1 : 0, -bitrate, rank, url))
+                            break
+                        }
                     }
                 }
+                for (key, value) in dict {
+                    walk(value,
+                         inPreview: inPreview || key == "preview",
+                         depth: depth + 1)
+                }
             } else if let array = node as? [Any] {
-                array.forEach { walk($0, inPreview: inPreview) }
+                array.forEach {
+                    walk($0, inPreview: inPreview, depth: depth + 1)
+                }
+            } else if let text = node as? String,
+                      let parsed = parseJSONString(text) {
+                walk(parsed, inPreview: inPreview, depth: depth + 1)
             }
         }
-        walk(root, inPreview: false)
-        return full ?? preview
+        walk(root, inPreview: false, depth: 0)
+        return candidates.sorted {
+            ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2)
+        }.first?.3
     }
 
     // MARK: - Comments (best-effort)
@@ -3150,12 +3325,7 @@ enum SodaMusicClient {
         if let main = findString(in: object, keys: ["main_url", "mainUrl",
                                                      "MainPlayUrl",
                                                      "BackupPlayUrl"]) {
-            if let url = URL(string: main), url.scheme == "https" {
-                return url
-            }
-            if let decoded = Data(base64Encoded: main),
-               let text = String(data: decoded, encoding: .utf8),
-               let url = URL(string: text), url.scheme == "https" {
+            if let url = decodePlayableURLString(main) {
                 return url
             }
         }

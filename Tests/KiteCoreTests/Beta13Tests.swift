@@ -56,6 +56,37 @@ struct Beta13Tests {
             .absoluteString == "https://x/plain.m4a")
     }
 
+    @Test func sodaCarPlayableBase64MainURL() {
+        // Beta20: Douyin play-info main_url is base64; the
+        // Beta19 parser dropped it for having no scheme.
+        let model = #"{\"video_list\":[{\"main_url\":\"aHR0cHM6Ly94L3BsYWluLm00YQ==\",\"bitrate\":128000}]}"#
+        let json = "{\"data\":{\"media_list\":[{\"track_entity\":{\"player_info\":{\"full\":{\"video_model_info\":{\"video_model\":\"\(model)\"}}}}}]}}"
+        #expect(SodaMusicClient.parseCarPlayableURL(Data(json.utf8))?
+            .absoluteString == "https://x/plain.m4a")
+    }
+
+    @Test func sodaCarPlayableBackupAndNumericEncrypt() {
+        let json = #"{"player_info":{"full":{"video_list":[{"main_url":"https://x/enc.m4a","encrypt_info":{"encrypt":1}},{"backup_url_1":"https://x/backup.m4a"}]}}}"#
+        #expect(SodaMusicClient.parseCarPlayableURL(Data(json.utf8))?
+            .absoluteString == "https://x/backup.m4a")
+    }
+
+    @Test func sodaCarPlayerInfoURLInsideVideoModelString() {
+        let model = #"{\"url_player_info\":\"https://vod.example.com/?Action=GetPlayInfo\"}"#
+        let json = "{\"player_info\":{\"full\":{\"video_model\":\"\(model)\"}}}"
+        #expect(SodaMusicClient.parseCarPlayerInfoURL(Data(json.utf8))?
+            .absoluteString
+            == "https://vod.example.com/?Action=GetPlayInfo")
+    }
+
+    @Test func sodaCarMgetDiagnosticsShape() {
+        let json = #"{"err_no":0,"data":{"media_list":[{"track_entity":{"base_info":{},"risk_info":{}}}]}}"#
+        let summary = SodaMusicClient.carMgetDiagnostics(Data(json.utf8))
+        #expect(summary.contains("err_no=0"))
+        #expect(summary.contains("player_info=false"))
+        #expect(summary.contains("base_info,risk_info"))
+    }
+
     @Test func lockedAudioSources() {
         #expect(AudioSourceID.locked.contains(.qqmusic))
         #expect(AudioSourceID.locked.contains(.qishui))

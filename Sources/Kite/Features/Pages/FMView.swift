@@ -265,9 +265,9 @@ struct FMView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(Theme.accentGradient)
+                        .fill(Theme.specifiedBlueGradient)
                         .frame(width: 64, height: 64)
-                        .shadow(color: Theme.accent.opacity(0.4), radius: 12, y: 4)
+                        .shadow(color: Theme.specifiedBlue.opacity(0.4), radius: 12, y: 4)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(.white)

@@ -7,6 +7,28 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta20 - 2026-12-25
+
+### Fixed
+
+- Soda Music car playback still found no playable address even with the ticket and user_id present: media/mget is now tried with client_token and with ticket-guard signing, with the user_id as both string and number, and the parser decodes base64 main_url, backup_url entries and url_player_info nested inside stringified video_model. Failed attempts log a structural summary (keys and counts only) so the cause is visible in the run log.
+- Douyin QR sign-in no longer offers the Fanqie channel (it scanned as 番茄作家， not Douyin/Soda Music); only Douyin and Soda Music channels remain.
+
+### Improved
+
+- The roaming page's pause/continue button is blue, matching Start Roaming.
+
+---
+
+### 修复
+
+- 汽水音乐车机播放有票据有 user_id 还是拿不到播放地址：media/mget 现在依次用 client_token 和票据签名两种身份、user_id 字符串和数字两种写法重试，解析补上 base64 的 main_url、backup_url 备用地址，以及藏在字符串化 video_model 里的 url_player_info。失败时日志会写清回包结构（只有键名和计数），下次能直接看出卡在哪。
+- 抖音扫码删掉番茄通道（扫出来是番茄作家，不是抖音/汽水音乐），只剩抖音和汽水音乐通道。
+
+### 改进
+
+- 漫游页的暂停/继续按钮改蓝色，和「开始漫游」一致。
+
 ## iOS 0.1.7-Beta19 - 2026-12-25
 
 ### Fixed

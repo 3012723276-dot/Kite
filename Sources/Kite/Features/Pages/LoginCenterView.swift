@@ -704,7 +704,7 @@ struct QishuiLoginView: View {
     /// - Parameter keepTriedChannels: true for auto-switch /
     ///   expiry refresh (stay off risk-blocked channels);
     ///   false for a manual refresh or mode switch, which
-    ///   retries every channel from the top （番茄 2503 first).
+    ///   retries every channel from the top (Douyin 6383 first).
     @discardableResult
     private func loadQR(
         keepTriedChannels: Bool = false
