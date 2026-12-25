@@ -1196,10 +1196,30 @@ enum SodaMusicClient {
             if mediaType == "track", !title.isEmpty,
                let hit = await carSearchTrack(
                    title: title, artist: artist,
+                   preferredID: trackID,
                    clientToken: clientToken, userID: uid) {
-                if let url = hit.url {
+                // Beta23: 搜索响应里 video_model 的 main_url
+                // 是加密的（encrypt_info/cenc-aes-ctr），明文
+                // 在同曲目的 url_player_info（GetPlayInfo）
+                // 里——Beta22 只解析搜索响应本身，从没跟这个
+                // 链接，所以搜索直取一直没命中。2026-12-25
+                // 匿名实测：跟过去 PlayInfoList 的
+                // MainPlayUrl 是明文 m4a，可直接播。
+                var direct = hit.url
+                if direct == nil, let infoURL = hit.playerInfoURL,
+                   let (infoData, _) = try? await fetchCar(
+                       URLRequest(url: infoURL)) {
+                    direct = parsePlayableURL(infoData)
+                        ?? parseCarPlayableURL(infoData)
+                    if direct == nil {
+                        reasons.append(
+                            "车机搜索url_player_info无明文"
+                            + "（\(infoData.count)字节）")
+                    }
+                }
+                if let url = direct {
                     await logFailure(
-                        "汽水车机搜索响应直接拿到播放地址"
+                        "汽水车机搜索直取拿到播放地址"
                         + "（user_id \(shape)）")
                     if let uid, uid != fields["luna_user_id"] {
                         PlatformAccountStore.updateQishuiCookie(
@@ -1207,6 +1227,9 @@ enum SodaMusicClient {
                     }
                     return url
                 }
+                reasons.append(
+                    "车机搜索命中但无明文地址"
+                    + "（同id=\(hit.id == trackID)）")
                 if hit.id != trackID {
                     await logFailure(
                         "汽水车机歌单 id 无播放信息，改用车机搜索 id 重试")
@@ -1237,43 +1260,67 @@ enum SodaMusicClient {
     /// common_params.user_id, no cookie.
     static func carSearchTrack(
         title: String, artist: String,
+        preferredID: String? = nil,
         clientToken: String, userID: String?
-    ) async -> (id: String, url: URL?)? {
-        var components = URLComponents(
-            string: "https://open.douyin.com/api/luna/v1/platform/"
-                + "search/")!
-        components.queryItems = carQueryItems()
-        let searchID = UUID().uuidString.lowercased()
-        var common: [String: Any] = [:]
-        if let userID { common["user_id"] = userID }
-        var request = URLRequest(url: components.url!)
-        request.httpMethod = "POST"
-        request.setValue("application/json",
-                         forHTTPHeaderField: "Content-Type")
-        request.setValue(clientToken,
-                         forHTTPHeaderField: "access-token")
-        request.httpBody = try? JSONSerialization.data(
-            withJSONObject: [
-                "q": title, "cursor": "0",
-                "search_id": searchID,
-                "from_search_id": searchID,
-                "search_method": "input",
-                "search_type": "track",
-                "search_scene": "normal",
-                "scene_name": "search",
-                "ab_param": "",
-                "last_viewed_media": [String: Any](),
-                "common_params": common,
-            ])
-        guard let (data, _) = try? await fetchCar(request)
-        else { return nil }
-        return parseCarSearchTrack(data, title: title,
-                                   artist: artist)
+    ) async -> (id: String, url: URL?,
+                playerInfoURL: URL?)? {
+        // Title alone first (exact-title + artist_links match
+        // is reliable), then title+artist; account user_id
+        // first, anonymous after — the search response
+        // carries player_info either way (2026-12-25 probe),
+        // and an unrecognized user_id must not block it.
+        var queries = [title]
+        if !artist.isEmpty { queries.append(title + " " + artist) }
+        var uids: [String?] = [userID]
+        if userID != nil { uids.append(nil) }
+        var fallback: (id: String, url: URL?,
+                       playerInfoURL: URL?)?
+        for query in queries {
+            for uid in uids {
+                var components = URLComponents(
+                    string: "https://open.douyin.com/api/luna/v1/"
+                        + "platform/search/")!
+                components.queryItems = carQueryItems()
+                let searchID = UUID().uuidString.lowercased()
+                var common: [String: Any] = [:]
+                if let uid { common["user_id"] = uid }
+                var request = URLRequest(url: components.url!)
+                request.httpMethod = "POST"
+                request.setValue("application/json",
+                                 forHTTPHeaderField: "Content-Type")
+                request.setValue(clientToken,
+                                 forHTTPHeaderField: "access-token")
+                request.httpBody = try? JSONSerialization.data(
+                    withJSONObject: [
+                        "q": query, "cursor": "0",
+                        "search_id": searchID,
+                        "from_search_id": searchID,
+                        "search_method": "input",
+                        "search_type": "track",
+                        "search_scene": "normal",
+                        "scene_name": "search",
+                        "ab_param": "",
+                        "last_viewed_media": [String: Any](),
+                        "common_params": common,
+                    ])
+                guard let (data, _) = try? await fetchCar(request),
+                      let hit = parseCarSearchTrack(
+                          data, title: title, artist: artist,
+                          preferredID: preferredID)
+                else { continue }
+                if hit.url != nil || hit.playerInfoURL != nil {
+                    return hit
+                }
+                if fallback == nil { fallback = hit }
+            }
+        }
+        return fallback
     }
 
     static func parseCarSearchTrack(
-        _ data: Data, title: String, artist: String
-    ) -> (id: String, url: URL?)? {
+        _ data: Data, title: String, artist: String,
+        preferredID: String? = nil
+    ) -> (id: String, url: URL?, playerInfoURL: URL?)? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               let inner = root["data"] as? [String: Any],
@@ -1281,7 +1328,10 @@ enum SodaMusicClient {
         else { return nil }
         let wantedTitle = PlaybackSourceMatcher.normalized(title)
         let wantedArtist = PlaybackSourceMatcher.normalized(artist)
-        var fallback: (id: String, url: URL?)?
+        // Rank: same id as the playlist track > exact title +
+        // artist > exact title > title prefix + artist.
+        var best: (rank: Int, id: String, url: URL?,
+                   playerInfoURL: URL?)?
         for group in groups {
             for item in (group["data"] as? [[String: Any]]) ?? [] {
                 let entity = (item["entity"] as? [String: Any])?["track"]
@@ -1296,36 +1346,72 @@ enum SodaMusicClient {
                 guard let id, !id.isEmpty else { continue }
                 let name = (base?["name"] as? String)
                     ?? (base?["title"] as? String) ?? ""
-                guard PlaybackSourceMatcher.normalized(name)
-                        == wantedTitle else { continue }
-                // Beta22: 搜索响应曲目自带 player_info，
-                // 匹配曲目的明文地址直接可用（只解析这一首，
-                // 不扫整个响应免得拿错歌）。
-                let trackData = try? JSONSerialization.data(
-                    withJSONObject: track)
-                let directURL = trackData.flatMap {
-                    parseCarPlayableURL($0)
-                }
-                if fallback == nil {
-                    fallback = (id: id, url: directURL)
-                }
-                // Artist overlap when we can read it.
-                let display = track["display_info"] as? [String: Any]
+                let normalizedName =
+                    PlaybackSourceMatcher.normalized(name)
+                // Artist lives in related_info.artist_links[]
+                // (2026-12-25 probe); display/related
+                // artist_name are usually absent, which made
+                // the old check pass for any same-title track.
                 let related = track["related_info"] as? [String: Any]
-                let artistText = [
+                let display = track["display_info"] as? [String: Any]
+                var artistNames = [
                     display?["artist_name"] as? String,
                     related?["artist_name"] as? String,
-                ].compactMap { $0 }.joined(separator: " ")
-                if wantedArtist.isEmpty || artistText.isEmpty
-                    || PlaybackSourceMatcher.normalized(artistText)
-                        .contains(wantedArtist)
-                    || wantedArtist.contains(
-                        PlaybackSourceMatcher.normalized(artistText)) {
-                    return (id: id, url: directURL)
+                ].compactMap { $0 }
+                for link in (related?["artist_links"]
+                                as? [[String: Any]]) ?? [] {
+                    if let linkName = link["name"] as? String {
+                        artistNames.append(linkName)
+                    }
                 }
+                let artistMatch = !wantedArtist.isEmpty
+                    && artistNames.contains {
+                        let candidate =
+                            PlaybackSourceMatcher.normalized($0)
+                        return !candidate.isEmpty
+                            && (candidate.contains(wantedArtist)
+                                || wantedArtist.contains(candidate))
+                    }
+                let exactTitle = normalizedName == wantedTitle
+                let prefixTitle = !wantedTitle.isEmpty
+                    && (normalizedName.hasPrefix(wantedTitle)
+                        || wantedTitle.hasPrefix(normalizedName))
+                let rank: Int
+                if let preferredID, id == preferredID {
+                    rank = 0
+                } else if exactTitle && artistMatch {
+                    rank = 1
+                } else if exactTitle && wantedArtist.isEmpty {
+                    rank = 2
+                } else if prefixTitle && artistMatch {
+                    rank = 3
+                } else if exactTitle {
+                    rank = 4
+                } else {
+                    continue
+                }
+                if let current = best, current.rank <= rank {
+                    continue
+                }
+                // Only parse this track, never the whole
+                // response, so another song's address can
+                // never be picked up.
+                let trackData = try? JSONSerialization.data(
+                    withJSONObject: track)
+                best = (rank: rank, id: id,
+                        url: trackData.flatMap {
+                            parseCarPlayableURL($0)
+                        },
+                        playerInfoURL: trackData.flatMap {
+                            parseCarPlayerInfoURL($0)
+                        })
+                if rank == 0 { break }
             }
+            if best?.rank == 0 { break }
         }
-        return fallback
+        guard let best else { return nil }
+        return (id: best.id, url: best.url,
+                playerInfoURL: best.playerInfoURL)
     }
 
     /// Structural summary of an mget answer for the run log:

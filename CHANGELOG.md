@@ -7,6 +7,20 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta23 - 2026-12-25
+
+### Fixed
+
+- Soda Music search-direct playback never actually hit: the car search response's video_model main_url is encrypted (cenc-aes-ctr), and the plaintext address lives behind the same track's url_player_info (GetPlayInfo), which Beta22 never followed. A matched search track now follows url_player_info and plays its plaintext MainPlayUrl (verified anonymously 2026-12-25). Matching also reads the artist from related_info.artist_links (artist_name is usually absent, so same-title tracks by other artists could win), prefers the playlist track's own id, and tries title then title+artist, account user_id then anonymous. Search outcomes are recorded in the run log.
+- Removed the「网易云音乐第三方客户端 · 数据来自网易云音乐」line from Settings → 关于.
+
+---
+
+### 修复
+
+- 汽水音乐搜索直取一直没真命中：车机搜索响应里 video_model 的 main_url 是加密的（cenc-aes-ctr），明文地址在同曲目的 url_player_info（GetPlayInfo）里，Beta22 从没跟这个链接。现在搜索命中后跟 url_player_info 播明文 MainPlayUrl（2026-12-25 匿名实测可播）。匹配改读 related_info.artist_links 里的歌手（artist_name 通常没有，此前同名不同歌手可能抢先），优先歌单曲目自己的 id，依次试歌名、歌名+歌手，账号 user_id 后匿名再试。搜索结果记入运行日志。
+- 删掉设置→关于里的「网易云音乐第三方客户端 · 数据来自网易云音乐」一行。
+
 ## iOS 0.1.7-Beta22 - 2026-12-25
 
 ### Fixed

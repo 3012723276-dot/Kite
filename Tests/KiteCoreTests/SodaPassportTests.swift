@@ -73,4 +73,35 @@ struct SodaPassportTests {
         #expect(SodaMusicClient.parseCarSearchTrack(
             Data(json.utf8), title: "花海", artist: "周杰伦")?.id == "222")
     }
+
+    @Test func carSearchPlayerInfoURLAndArtistLinks() {
+        // Beta23: video_model main_url is encrypted; the
+        // plaintext lives behind url_player_info. Artist is
+        // in related_info.artist_links, not artist_name.
+        let json = """
+        {"err_no":0,"data":{"result_groups":[{"id":"tracks","data":[
+          {"entity":{"track":{
+            "base_info":{"id":"111","name":"花海"},
+            "related_info":{"artist_links":[{"name":"别人"}]},
+            "player_info":{"full":{"video_model_info":{
+              "url_player_info":"https://example.com/wrong"}}}}}},
+          {"entity":{"track":{
+            "base_info":{"id":"222","name":"花海"},
+            "related_info":{"artist_links":[{"name":"周杰伦"}]},
+            "player_info":{"full":{"video_model_info":{
+              "url_player_info":"https://example.com/right",
+              "video_model":"{\"video_list\":[{\"main_url\":\"https://example.com/enc.m4a\",\"encrypt_info\":{\"encrypt\":true,\"spade_a\":\"x\"}}]}"}}}}}}
+        ]}]}}
+        """
+        let hit = SodaMusicClient.parseCarSearchTrack(
+            Data(json.utf8), title: "花海", artist: "周杰伦")
+        #expect(hit?.id == "222")
+        #expect(hit?.url == nil)
+        #expect(hit?.playerInfoURL?.absoluteString
+                == "https://example.com/right")
+        // Same id as the playlist track wins outright.
+        #expect(SodaMusicClient.parseCarSearchTrack(
+            Data(json.utf8), title: "花海", artist: "周杰伦",
+            preferredID: "111")?.id == "111")
+    }
 }

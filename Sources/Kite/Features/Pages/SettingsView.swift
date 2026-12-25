@@ -300,9 +300,6 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 #endif
-                Text("网易云音乐第三方客户端 · 数据来自网易云音乐")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Section("联系作者") {
