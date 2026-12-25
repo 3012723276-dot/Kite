@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 汽水音乐 (Soda Music / Luna) built-in platform, reimplemented
@@ -308,8 +309,24 @@ enum SodaMusicClient {
                 continue
             }
             if let direct = parsePlayableURL(data) { return direct }
-            guard let playerInfo = parsePlayerInfoURL(data) else {
-                reasons.append("\(path): 无播放信息（\(data.count) 字节）")
+            var playerInfo = parsePlayerInfoURL(data)
+            if playerInfo == nil {
+                // Beta19: a stale web-login cookie can poison
+                // an otherwise anonymous-playable track (200 +
+                // status_code error body). Retry once with no
+                // cookie at all before giving up on this path.
+                if let anon = try? await fetchAnonymous(url) {
+                    if let direct = parsePlayableURL(anon) {
+                        return direct
+                    }
+                    playerInfo = parsePlayerInfoURL(anon)
+                    if playerInfo != nil {
+                        reasons.append("\(path): 带登录 cookie 失败，匿名重试拿到播放信息")
+                    }
+                }
+            }
+            guard let playerInfo else {
+                reasons.append("\(path): 无播放信息（\(data.count) 字节，status_code \(statusCode(data).map(String.init) ?? "无")）")
                 continue
             }
             do {
@@ -467,8 +484,19 @@ enum SodaMusicClient {
         }
     }
 
-    /// auth_code -> access_code/open_id, stored as luna_* fields
-    /// alongside (or instead of) the web session cookie.
+    /// auth_code -> access_code/open_id, then the full car
+    /// ticket-guard credential (Beta19). Interface shapes
+    /// reimplemented from the MIT qishui-music-api protocol
+    /// description (checked 2026-12-25, no code copied):
+    /// access_code alone never made playback work — the car
+    /// media endpoint only issues player_info when
+    /// `common_params.user_id` carries the account id, and
+    /// that id comes from `/me/info/` signed with the
+    /// ticket-guard credential (P-256 key + CSR exchanged at
+    /// `get_access_ticket`). The credential rides in the
+    /// stored cookie string as `luna_*` fields (per account
+    /// slot, Keychain) and is stripped from every Cookie
+    /// header before sending.
     static func carExchange(authCode: String) async throws -> String {
         var components = URLComponents(
             string: "https://open.qishui.com/api/luna/v1/platform/"
@@ -476,13 +504,16 @@ enum SodaMusicClient {
         components.queryItems = carQueryItems() + [
             .init(name: "auth_code", value: authCode),
         ]
-        let data = try await fetch(components.url!)
+        let (data, _) = try await fetchCar(URLRequest(url: components.url!))
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any] else { throw ClientError.badResponse }
         func find(_ node: Any, _ key: String) -> String? {
             if let dict = node as? [String: Any] {
                 if let value = dict[key] as? String, !value.isEmpty {
                     return value
+                }
+                if let value = dict[key] as? NSNumber {
+                    return value.stringValue
                 }
                 for value in dict.values {
                     if let hit = find(value, key) { return hit }
@@ -501,24 +532,311 @@ enum SodaMusicClient {
         if let openID = find(root, "open_id") ?? find(root, "open_uid") {
             fields["luna_open_id"] = openID
         }
-        // Beta15: access_code alone is not a Luna session —
-        // account endpoints answer 1000016 with only luna_* fields
-        // stored (真机日志 2026-12-24). Trade it for a real
-        // sessionid right away and keep both.
+        if let expires = find(root, "expires_time") {
+            fields["luna_expires_at"] = expires
+        }
+        // Ticket-guard credential + account user id: the half
+        // Beta18 was missing, without which car playback
+        // returns no player_info at all.
+        do {
+            let credential = try await carTicket(
+                accessCode: access,
+                openID: fields["luna_open_id"] ?? "",
+                existing: nil)
+            for (key, value) in credential.fields {
+                fields[key] = value
+            }
+            if let userID = await carMeUserID(credential: credential) {
+                fields["luna_user_id"] = userID
+            } else {
+                await logFailure(
+                    "汽水车机票据已拿到但 /me/info/ 没返回账号 id，"
+                    + "车机播放仍可能无播放信息")
+            }
+        } catch {
+            await logFailure(
+                "汽水车机票据换取失败：\(error.localizedDescription)")
+        }
+        // Best-effort session harvest stays as a fallback for
+        // playlist sync; the ticket above is what playback
+        // actually needs.
         for (key, value) in await exchangeSession(
             accessCode: access, openID: fields["luna_open_id"]) {
             fields[key] = value
         }
-        if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
-            await logFailure(
-                "汽水车机登录只有 luna_*（cookie名 "
-                + fields.keys.sorted().joined(separator: ",")
-                + "），pc/me 会回 1000016、歌单无法同步；"
-                + "请用 passport 扫码重新登录拿 sessionid")
-        }
         return fields.keys.sorted()
             .map { "\($0)=\(fields[$0] ?? "")" }
             .joined(separator: "; ")
+    }
+
+    /// Car ticket-guard credential for one account slot.
+    struct CarCredential {
+        var ticket: String
+        var guardKeyRaw: Data
+        var guardCert: String
+        var guardTsSign: String
+        var userID: String?
+
+        var fields: [String: String] {
+            var out = [
+                "luna_ticket": ticket,
+                "luna_guard_key": guardKeyRaw.base64EncodedString(),
+                "luna_guard_cert": guardCert,
+                "luna_guard_ts_sign": guardTsSign,
+            ]
+            if let userID { out["luna_user_id"] = userID }
+            return out
+        }
+
+        init(ticket: String, guardKeyRaw: Data, guardCert: String,
+             guardTsSign: String, userID: String? = nil) {
+            self.ticket = ticket
+            self.guardKeyRaw = guardKeyRaw
+            self.guardCert = guardCert
+            self.guardTsSign = guardTsSign
+            self.userID = userID
+        }
+
+        init?(fields: [String: String]) {
+            guard let ticket = fields["luna_ticket"],
+                  let keyB64 = fields["luna_guard_key"],
+                  let key = Data(base64Encoded: keyB64),
+                  let cert = fields["luna_guard_cert"],
+                  let tsSign = fields["luna_guard_ts_sign"]
+            else { return nil }
+            self.init(ticket: ticket, guardKeyRaw: key,
+                      guardCert: cert, guardTsSign: tsSign,
+                      userID: fields["luna_user_id"])
+        }
+    }
+
+    /// access_code -> ticket/ts_sign/client_cert. A fresh
+    /// P-256 key + PKCS#10 CSR is generated per authorization
+    /// (renewal reuses the stored key/cert pair).
+    static func carTicket(accessCode: String, openID: String,
+                          existing: CarCredential?)
+        async throws -> CarCredential {
+        let privateKey: P256.Signing.PrivateKey
+        var headers = ["bd-ticket-guard-version": "1"]
+        if let existing,
+           let key = try? P256.Signing.PrivateKey(
+               rawRepresentation: existing.guardKeyRaw) {
+            privateKey = key
+            headers["bd-ticket-guard-client-cert"] = existing.guardCert
+        } else {
+            privateKey = P256.Signing.PrivateKey()
+            headers["bd-ticket-guard-client-csr"] =
+                carCSRBase64(privateKey: privateKey)
+        }
+        var components = URLComponents(
+            string: "https://open-client.douyin.com/passport/open/"
+                + "get_access_ticket/")!
+        components.queryItems = [
+            .init(name: "aid", value: "1128"),
+            .init(name: "client_key", value: "aw4bbxfujo741d09"),
+            .init(name: "device_platform", value: "android"),
+        ]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded",
+                         forHTTPHeaderField: "Content-Type")
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        var form = URLComponents()
+        form.queryItems = [
+            .init(name: "access_code", value: accessCode),
+            .init(name: "open_id", value: openID),
+        ]
+        request.httpBody = form.percentEncodedQuery?
+            .data(using: .utf8)
+        let (_, response) = try await fetchCar(request)
+        guard let raw = response.value(
+                forHTTPHeaderField: "bd-ticket-guard-server-data"),
+              let decoded = Data(base64Encoded: raw),
+              let object = try? JSONSerialization.jsonObject(
+                  with: decoded) as? [String: Any],
+              let ticket = object["ticket"] as? String,
+              let tsSign = object["ts_sign"] as? String,
+              let cert = object["client_cert"] as? String,
+              !ticket.isEmpty, !tsSign.isEmpty, !cert.isEmpty
+        else { throw ClientError.badResponse }
+        return CarCredential(
+            ticket: ticket,
+            guardKeyRaw: privateKey.rawRepresentation,
+            guardCert: cert.contains("-----BEGIN")
+                ? Data(cert.utf8).base64EncodedString() : cert,
+            guardTsSign: tsSign,
+            userID: existing?.userID)
+    }
+
+    /// Ticket-guard signed account request headers: the
+    /// private key signs `ticket/path/timestamp` per request.
+    static func carGuardHeaders(
+        credential: CarCredential, path: String
+    ) -> [String: String]? {
+        guard let key = try? P256.Signing.PrivateKey(
+                rawRepresentation: credential.guardKeyRaw)
+        else { return nil }
+        let timestamp = Int(Date().timeIntervalSince1970)
+        let content = "ticket=\(credential.ticket)"
+            + "&path=/api/luna/v1/platform\(path)"
+            + "&timestamp=\(timestamp)"
+        guard let signature = try? key.signature(
+                for: Data(content.utf8)) else { return nil }
+        let clientData: [String: Any] = [
+            "ts_sign": credential.guardTsSign,
+            "req_content": "ticket,path,timestamp",
+            "req_sign": signature.derRepresentation
+                .base64EncodedString(),
+            "timestamp": timestamp,
+        ]
+        guard let data = try? JSONSerialization.data(
+                withJSONObject: clientData) else { return nil }
+        return [
+            "access-token": credential.ticket,
+            "bd-ticket-guard-version": "1",
+            "bd-ticket-guard-client-cert": credential.guardCert,
+            "bd-ticket-guard-client-data":
+                data.base64EncodedString(),
+        ]
+    }
+
+    /// `/me/info/` with the ticket credential -> account id
+    /// (`my_info.id`), the `user_id` car playback needs.
+    static func carMeUserID(
+        credential: CarCredential
+    ) async -> String? {
+        var components = URLComponents(
+            string: "https://open.douyin.com/api/luna/v1/platform/"
+                + "me/info/")!
+        components.queryItems = carQueryItems()
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        guard let headers = carGuardHeaders(
+            credential: credential, path: "/me/info/")
+        else { return nil }
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        var common: [String: Any] = [:]
+        if let userID = credential.userID {
+            common["user_id"] = userID
+        }
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: ["common_params": common])
+        guard let (data, _) = try? await fetchCar(request),
+              let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        func findMyInfo(_ node: Any) -> [String: Any]? {
+            if let dict = node as? [String: Any] {
+                if let info = dict["my_info"] as? [String: Any] {
+                    return info
+                }
+                for value in dict.values {
+                    if let hit = findMyInfo(value) { return hit }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let hit = findMyInfo(value) { return hit }
+                }
+            }
+            return nil
+        }
+        guard let info = findMyInfo(root) else { return nil }
+        if let id = info["id"] as? String, !id.isEmpty { return id }
+        if let id = info["id"] as? NSNumber { return id.stringValue }
+        return nil
+    }
+
+    /// PKCS#10 CSR (subject CN=bd-ticket-guard) for the
+    /// ticket-guard key, base64 of the PEM text — the shape
+    /// `get_access_ticket` expects in the client-csr header.
+    static func carCSRBase64(
+        privateKey: P256.Signing.PrivateKey
+    ) -> String {
+        func der(_ tag: UInt8, _ values: [Data]) -> Data {
+            let body = values.reduce(Data(), +)
+            var out = Data([tag])
+            if body.count < 128 {
+                out.append(UInt8(body.count))
+            } else if body.count < 256 {
+                out.append(contentsOf: [0x81, UInt8(body.count)])
+            } else {
+                out.append(contentsOf: [
+                    0x82, UInt8(body.count >> 8),
+                    UInt8(body.count & 0xff)])
+            }
+            out.append(body)
+            return out
+        }
+        func oid(_ bytes: [UInt8]) -> Data { der(0x06, [Data(bytes)]) }
+        func utf8(_ value: String) -> Data {
+            der(0x0c, [Data(value.utf8)])
+        }
+        let subject = der(0x30, [(3, "bd-ticket-guard"),
+                                 (11, ""), (10, "")].map { id, value in
+            der(0x31, [der(0x30, [oid([0x55, 0x04, UInt8(id)]),
+                                  utf8(value)])])
+        })
+        // SubjectPublicKeyInfo: ecPublicKey + prime256v1,
+        // BIT STRING wrapping the uncompressed point.
+        let spki = der(0x30, [
+            der(0x30, [oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
+                       oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01,
+                            0x07])]),
+            der(0x03, [Data([0x00])
+                       + privateKey.publicKey.x963Representation]),
+        ])
+        let info = der(0x30, [der(0x02, [Data([0x00])]), subject,
+                              spki, der(0xa0, [])])
+        let algorithm = der(0x30, [
+            oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])])
+        let signature = (try? privateKey.signature(for: info))?
+            .derRepresentation ?? Data()
+        let request = der(0x30, [
+            info, algorithm,
+            der(0x03, [Data([0x00]) + signature])])
+        let b64 = request.base64EncodedString()
+        var lines: [String] = []
+        var index = b64.startIndex
+        while index < b64.endIndex {
+            let next = b64.index(index, offsetBy: 64,
+                                 limitedBy: b64.endIndex)
+                ?? b64.endIndex
+            lines.append(String(b64[index..<next]))
+            index = next
+        }
+        let pem = "-----BEGIN CERTIFICATE REQUEST-----\n"
+            + lines.joined(separator: "\n")
+            + "\n-----END CERTIFICATE REQUEST-----\n"
+        return Data(pem.utf8).base64EncodedString()
+    }
+
+    /// Car-channel transport: no cookie, no Referer, car UA.
+    /// The web session cookie must never ride along here —
+    /// a stale web cookie is exactly what made anonymous-
+    /// playable tracks fail for web-login accounts.
+    static func fetchCar(
+        _ request: URLRequest
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        request.timeoutInterval = 15
+        request.setValue("LunaOpenSDK/1.0.10",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue(nil, forHTTPHeaderField: "Cookie")
+        request.setValue(nil, forHTTPHeaderField: "Referer")
+        let (data, response) = try await URLSession.shared.data(
+            for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ClientError.badResponse
+        }
+        if !(200..<300).contains(http.statusCode) {
+            throw ClientError.badResponse
+        }
+        return (data, http)
     }
 
     /// access_code -> Luna session (sessionid cookie). Public
@@ -1210,15 +1528,33 @@ enum SodaMusicClient {
             .joined(separator: "; ")
     }
 
+    /// Car-channel playback (Beta19): public client_token +
+    /// `common_params.user_id` from the stored ticket
+    /// credential, no cookie anywhere. Without the account
+    /// user_id the endpoint answers err_no 0 but issues no
+    /// player_info (verified live 2026-12-25 anonymous), which
+    /// is why web-login accounts could not play a single
+    /// 汽水音乐 track. Web-login-only accounts have no
+    /// credential: log that plainly instead of failing mute.
     static func carPlaybackURL(trackID: String,
                                mediaType: String = "track") async -> URL? {
+        let fields = PlatformAccountStore.cookieFields(
+            PlatformAccountStore.storedQishuiCookie ?? "")
+        let credential = CarCredential(fields: fields)
+        let userID = credential?.userID ?? fields["luna_user_id"]
+        if userID == nil {
+            await logFailure(
+                "汽水车机播放缺账号 user_id（网页登录没有车机票据），"
+                + "请用汽水扫码重新登录一次拿票据")
+        }
         var tokenComponents = URLComponents(
             string: "https://open.qishui.com/api/luna/v1/platform/"
                 + "client/token/get/")!
         tokenComponents.queryItems = carQueryItems() + [
             .init(name: "trigger_type", value: "cold_start"),
         ]
-        guard let tokenData = try? await fetch(tokenComponents.url!),
+        guard let (tokenData, _) = try? await fetchCar(
+                URLRequest(url: tokenComponents.url!)),
               let tokenRoot = try? JSONSerialization.jsonObject(
                 with: tokenData) as? [String: Any],
               let token = tokenRoot["client_token"] as? String
@@ -1232,35 +1568,87 @@ enum SodaMusicClient {
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
         request.setValue(token, forHTTPHeaderField: "access-token")
-        request.setValue("LunaOpenSDK/1.0.10",
-                         forHTTPHeaderField: "User-Agent")
-        let fields = PlatformAccountStore.cookieFields(
-            PlatformAccountStore.storedQishuiCookie ?? "")
         var common: [String: Any] = [:]
-        if let userID = fields["luna_open_id"] {
-            common["user_id"] = userID
-        }
+        if let userID { common["user_id"] = userID }
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
             "media_list": [["id": trackID, "type": mediaType]],
             "card_context": [String: Any](),
             "common_params": common,
         ])
-        guard let data = try? await fetch(request) else { return nil }
-        return parseCarPlayableURL(data)
+        guard let (data, _) = try? await fetchCar(request)
+        else { return nil }
+        if let url = parseCarPlayableURL(data) { return url }
+        // video_model carried no plaintext main_url: follow
+        // url_player_info (GetPlayInfo) cookie-free.
+        if let infoURL = parseCarPlayerInfoURL(data),
+           let (infoData, _) = try? await fetchCar(
+               URLRequest(url: infoURL)),
+           let url = parsePlayableURL(infoData) {
+            return url
+        }
+        await logFailure(
+            "汽水车机 mget 无明文播放地址（\(data.count) 字节，"
+            + "有票据=\(credential != nil)，有 user_id=\(userID != nil)）")
+        return nil
     }
 
-    /// Plain (unencrypted) main_url inside player_info, full
-    /// before preview; encrypted entries are skipped.
-    static func parseCarPlayableURL(_ data: Data) -> URL? {
+    /// `url_player_info` inside a car player_info variant
+    /// (full before preview).
+    static func parseCarPlayerInfoURL(_ data: Data) -> URL? {
         guard let root = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
         var full: URL?
         var preview: URL?
         func walk(_ node: Any, inPreview: Bool) {
             if let dict = node as? [String: Any] {
-                let encrypted = dict["encrypt_info"] != nil
-                    || dict["spade_a"] != nil
-                if !encrypted,
+                if let raw = dict["url_player_info"] as? String,
+                   let url = URL(string: raw), url.scheme == "https" {
+                    if inPreview { if preview == nil { preview = url } }
+                    else if full == nil { full = url }
+                }
+                for (key, value) in dict {
+                    walk(value, inPreview: inPreview || key == "preview")
+                }
+            } else if let array = node as? [Any] {
+                array.forEach { walk($0, inPreview: inPreview) }
+            }
+        }
+        walk(root, inPreview: false)
+        return full ?? preview
+    }
+
+    /// Plain (unencrypted) main_url inside player_info, full
+    /// before preview. Beta19: the real payload nests the
+    /// list inside `video_model_info.video_model`, a
+    /// JSON *string* the old recursive walk could not see
+    /// into; encryption is a truthy-value check
+    /// (`encrypt_info.encrypt` / `spade_a` / `PlayAuth` /
+    /// `Encrypt`), so a plaintext entry carrying an empty
+    /// encrypt_info is no longer killed.
+    static func parseCarPlayableURL(_ data: Data) -> URL? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        var full: URL?
+        var preview: URL?
+        func isEncrypted(_ dict: [String: Any]) -> Bool {
+            if let info = dict["encrypt_info"] as? [String: Any] {
+                if let encrypt = info["encrypt"] as? Bool, encrypt {
+                    return true
+                }
+                if let spade = info["spade_a"] as? String,
+                   !spade.isEmpty { return true }
+            }
+            if let spade = dict["spade_a"] as? String,
+               !spade.isEmpty { return true }
+            if let auth = dict["PlayAuth"] as? String,
+               !auth.isEmpty { return true }
+            if let encrypt = dict["Encrypt"] as? NSNumber,
+               encrypt.intValue != 0 { return true }
+            return false
+        }
+        func walk(_ node: Any, inPreview: Bool) {
+            if let dict = node as? [String: Any] {
+                if !isEncrypted(dict),
                    let raw = (dict["main_url"] as? String)
                     ?? (dict["MainPlayUrl"] as? String),
                    let url = URL(string: raw),
@@ -1269,7 +1657,16 @@ enum SodaMusicClient {
                     else if full == nil { full = url }
                 }
                 for (key, value) in dict {
-                    walk(value, inPreview: inPreview || key == "preview")
+                    if key == "video_model",
+                       let text = value as? String,
+                       let modelData = text.data(using: .utf8),
+                       let model = try? JSONSerialization
+                           .jsonObject(with: modelData) {
+                        walk(model, inPreview: inPreview)
+                    } else {
+                        walk(value,
+                             inPreview: inPreview || key == "preview")
+                    }
                 }
             } else if let array = node as? [Any] {
                 array.forEach { walk($0, inPreview: inPreview) }
@@ -2229,12 +2626,48 @@ enum SodaMusicClient {
     /// why this may still come back empty — then the original
     /// native error is rethrown, never fake data.
     private static func fetchWithWebFallback(_ url: URL) async throws -> Data {
-        do { return try await fetch(url) } catch {
+        do {
+            let data = try await fetch(url)
+            // Beta19: HTTP 200 with a status_code error body
+            // (expired session / risk gate) used to count as
+            // success data and the web fallback never fired.
+            if let code = statusCode(data), code != 0 {
+                #if os(iOS)
+                if let web = try? await SodaWebBridge.fetch(url),
+                   statusCode(web) == nil || statusCode(web) == 0 {
+                    return web
+                }
+                #endif
+            }
+            return data
+        } catch {
             #if os(iOS)
             if let data = try? await SodaWebBridge.fetch(url) { return data }
             #endif
             throw error
         }
+    }
+
+    /// Cookie-free GET for the h5 playback paths: same web
+    /// shape, but the stored session never rides along.
+    private static func fetchAnonymous(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue("https://qishui.douyin.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(
+            for: request)
+        if let http = response as? HTTPURLResponse,
+           !(200..<300).contains(http.statusCode) {
+            throw ClientError.badResponse
+        }
+        if data.isEmpty { throw ClientError.emptyResponse }
+        return data
     }
 
     /// POST variant (roaming feed): the web bridge only replays
@@ -2342,7 +2775,17 @@ enum SodaMusicClient {
                 forHTTPHeaderField: "User-Agent")
         }
         if let cookie = PlatformAccountStore.storedQishuiCookie {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            // luna_* fields are the car ticket credential, not
+            // cookies — never send them as a Cookie header.
+            let session = PlatformAccountStore.cookieFields(cookie)
+                .filter { !$0.key.hasPrefix("luna_") }
+            if !session.isEmpty {
+                request.setValue(
+                    session.keys.sorted()
+                        .map { "\($0)=\(session[$0] ?? "")" }
+                        .joined(separator: "; "),
+                    forHTTPHeaderField: "Cookie")
+            }
         }
         do {
             let (data, response) = try await URLSession.shared.data(

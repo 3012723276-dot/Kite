@@ -132,7 +132,7 @@ struct AccountSwitcherHeader: View {
                 headerRow(current)
                 if expanded {
                     ForEach(accounts) { info in
-                        accountRow(info, isCurrent: info.id == current.id)
+                        accountRow(info)
                     }
                     addAccountRow
                 }
@@ -244,7 +244,7 @@ struct AccountSwitcherHeader: View {
     }
 
     private func accountRow(
-        _ info: PlatformAccountInfo, isCurrent: Bool
+        _ info: PlatformAccountInfo
     ) -> some View {
         Button {
             select(info)
@@ -261,11 +261,6 @@ struct AccountSwitcherHeader: View {
                     MembershipBadgeView(info: membership)
                 }
                 Spacer()
-                if isActiveSlot(info) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                }
                 Text(info.platformDisplayName)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -369,22 +364,6 @@ struct AccountSwitcherHeader: View {
             return raw.resizedImageURL(128)
         }
         return URL(string: raw)
-    }
-
-    private func isActiveSlot(_ info: PlatformAccountInfo) -> Bool {
-        switch info.platformID {
-        case "netease":
-            return account.profile.map { String($0.userId) }
-                == info.accountID
-        case QQMusicClient.platformID:
-            return PlatformAccountStore.activeQQAccountID
-                == info.accountID
-        case SodaMusicClient.platformID:
-            return PlatformAccountStore.activeQishuiAccountID
-                == info.accountID
-        default:
-            return false
-        }
     }
 
     /// Beta18: tapping any saved account makes it that

@@ -149,11 +149,11 @@ struct CoverFlowView: View {
                 Text(item.title)
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
-                PlatformBadge(platformID: item.platformID)
                 Text(item.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                PlatformBadge(platformID: item.platformID)
             }
             .frame(width: size + 40)
             .opacity(abs(distance) < 0.5 ? 1 : 0)

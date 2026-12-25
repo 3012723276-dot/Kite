@@ -46,6 +46,16 @@ struct Beta13Tests {
             .absoluteString == "https://x/full2.m4a")
     }
 
+    @Test func sodaCarPlayableVideoModelString() {
+        // Beta19: real payload nests video_list inside a
+        // JSON-string video_model; empty encrypt_info is not
+        // encryption.
+        let model = #"{\"video_list\":[{\"main_url\":\"https://x/enc.m4a\",\"encrypt_info\":{\"encrypt\":true}},{\"main_url\":\"https://x/plain.m4a\",\"encrypt_info\":{}}]}"#
+        let json = "{\"data\":{\"media_list\":[{\"track_entity\":{\"player_info\":{\"full\":{\"video_model_info\":{\"video_model\":\"\(model)\"}}}}}]}}"
+        #expect(SodaMusicClient.parseCarPlayableURL(Data(json.utf8))?
+            .absoluteString == "https://x/plain.m4a")
+    }
+
     @Test func lockedAudioSources() {
         #expect(AudioSourceID.locked.contains(.qqmusic))
         #expect(AudioSourceID.locked.contains(.qishui))

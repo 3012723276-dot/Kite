@@ -391,7 +391,7 @@ struct QishuiLoginView: View {
     @State private var detectedLogin = false
     @State private var saveError: String?
     @State private var saving = false
-    @State private var mode: Mode = .passport
+    @State private var mode: Mode = .car
     @State private var qrImage: UIImage?
     @State private var qrToken: String?
     @State private var passportQR: SodaMusicClient.PassportQRCode?
@@ -458,7 +458,7 @@ struct QishuiLoginView: View {
                 }
                 Text(mode == .passport
                      ? "请自备两台设备，用另一台设备的抖音 App 扫码登录（汽水与抖音同一账号，扫码后可同步我喜欢和歌单）"
-                     : "请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（车机登录只能播放，不能同步歌单）")
+                     : "请自备两台设备，用另一台设备的抖音 App 扫码登录（车机授权：汽水音乐播放靠这个票据，网页登录放不了歌；歌单同步请再用网页登录补一次）")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)

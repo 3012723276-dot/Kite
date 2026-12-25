@@ -7,6 +7,30 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta19 - 2026-12-25
+
+### Fixed
+
+- Soda Music tracks could not play at all for web-login accounts: the car playback channel never completed the ticket-guard authorization (P-256 key + CSR exchanged for ticket/cert, then /me/info/ for the account user_id), so media/mget issued no player_info, and the parser could not see into the stringified video_model either. Car QR sign-in now stores the full credential per account, playback sends common_params.user_id with no cookie attached, video_model is parsed with truthy encryption checks, url_player_info is followed cookie-free, and h5 paths retry anonymously when a stale web cookie poisons the response. Web-login-only accounts are told to re-scan once for the ticket.
+- Tapping a QQ Music account in the switcher still showed the NetEase account on top: the stored selection is a full account id but resolution compared it against the bare platform id and fell back to the first account. It now matches the exact slot first (legacy bare platform values still resolve), and the choice persists across launches.
+
+### Improved
+
+- Landscape Cover Flow caption order is now title / artist / source badge (artist above the playback-source badge).
+- The account switcher rows no longer show a trailing checkmark.
+
+---
+
+### 修复
+
+- 网页登录的汽水音乐账号一首歌都放不了：车机播放通道从没走完票据授权（P-256 密钥+CSR 换 ticket/证书，再 /me/info/ 拿账号 user_id），media/mget 不下发播放信息，解析也看不进字符串化的 video_model。汽水扫码现在按账号保存完整票据，播放带 common_params.user_id 且不带 cookie，video_model 按真值加密判定解析，url_player_info 免 cookie 跟进，h5 路径在网页 cookie 污染响应时匿名重试。仅网页登录的账号会提示重新扫码一次拿票据。
+- 账号切换里点了 QQ音乐账号顶部还是显示网易云账号：存的是完整账号 id，解析却拿它和裸平台 id 比、永远对不上回退第一个。现在先精确匹配被点选的槽位（旧裸平台值仍可解析），选择重启保留。
+
+### 改进
+
+- 横屏 Cover Flow 标题顺序改为歌名 / 歌手 / 播放源徽章（歌手在播放源上面）。
+- 账号切换列表每行后面的勾删掉了。
+
 ## iOS 0.1.7-Beta18 - 2026-12-25
 
 ### Added

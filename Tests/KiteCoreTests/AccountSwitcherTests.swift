@@ -46,6 +46,27 @@ struct AccountSwitcherTests {
             == "netease")
         #expect(AccountSwitcherLogic.resolvedCurrent(
             selectedPlatformID: nil, accounts: []) == nil)
+
+        // Beta18: tapping a QQ音乐 account persists its full id;
+        // the header must show that account, not fall back to the
+        // first (NetEase) account in the list.
+        let slots = [
+            PlatformAccountInfo(
+                platformID: "netease", accountID: "111",
+                nickname: "网易云用户", avatarURL: nil,
+                membership: nil, signature: nil),
+            PlatformAccountInfo(
+                platformID: "qqmusic", accountID: "222",
+                nickname: "QQ用户", avatarURL: nil,
+                membership: nil, signature: nil),
+        ]
+        #expect(AccountSwitcherLogic.resolvedCurrent(
+            selectedPlatformID: "qqmusic:222",
+            accounts: slots)?.nickname == "QQ用户")
+        // A bare platform ID persisted before Beta18 still works.
+        #expect(AccountSwitcherLogic.resolvedCurrent(
+            selectedPlatformID: "qqmusic",
+            accounts: slots)?.nickname == "QQ用户")
     }
 
     @Test("Deleting the displayed account falls back; others keep choice")
@@ -63,6 +84,16 @@ struct AccountSwitcherTests {
             deletedPlatformID: "netease",
             selectedPlatformID: "netease",
             remaining: []) == nil)
+        // Beta18 full account ids: deleting the displayed slot
+        // falls back; deleting another slot keeps the choice.
+        #expect(AccountSwitcherLogic.selectionAfterDeleting(
+            deletedPlatformID: "qqmusic:222",
+            selectedPlatformID: "qqmusic:222",
+            remaining: remaining) == "qqmusic")
+        #expect(AccountSwitcherLogic.selectionAfterDeleting(
+            deletedPlatformID: "qqmusic:333",
+            selectedPlatformID: "qqmusic:222",
+            remaining: remaining) == "qqmusic:222")
     }
 
     @Test("NetEase membership payload: SVIP level, vinyl, expired")

@@ -118,31 +118,54 @@ enum AccountSwitcherLogic {
     /// The account shown in the「我的」header: the persisted choice
     /// while it is still signed in, otherwise the first signed-in
     /// account, otherwise nil (signed-out entry).
+    ///
+    /// Beta18: the persisted choice is the tapped account's full
+    /// `id` ("qqmusic:<uin>"), so match that first — matching only
+    /// the bare `platformID` never hits a multi-account slot and
+    /// the header fell back to the first account (NetEase). A bare
+    /// platform ID persisted before Beta18 still resolves to that
+    /// platform's first signed-in account.
     static func resolvedCurrent(
         selectedPlatformID: String?,
         accounts: [PlatformAccountInfo]
     ) -> PlatformAccountInfo? {
-        if let selectedPlatformID,
-           let match = accounts.first(where: {
-               $0.platformID == selectedPlatformID
-           }) {
-            return match
+        if let selectedPlatformID {
+            if let match = accounts.first(where: {
+                $0.id == selectedPlatformID
+            }) {
+                return match
+            }
+            if let match = accounts.first(where: {
+                $0.platformID == selectedPlatformID
+            }) {
+                return match
+            }
         }
         return accounts.first
     }
 
     /// Selection after deleting an account: deleting the displayed
     /// account falls back to the first remaining signed-in account;
-    /// deleting any other account keeps the current choice.
+    /// deleting any other account keeps the current choice. Both
+    /// IDs here are full account `id`s; a legacy bare-platform
+    /// choice survives while that platform still has an account.
     static func selectionAfterDeleting(
         deletedPlatformID: String,
         selectedPlatformID: String?,
         remaining: [PlatformAccountInfo]
     ) -> String? {
-        guard deletedPlatformID == selectedPlatformID else {
-            return selectedPlatformID
+        guard let selectedPlatformID else { return nil }
+        if deletedPlatformID == selectedPlatformID {
+            return remaining.first?.id
         }
-        return remaining.first?.id
+        if !selectedPlatformID.contains(":"),
+           deletedPlatformID.hasPrefix(selectedPlatformID + ":"),
+           !remaining.contains(where: {
+               $0.platformID == selectedPlatformID
+           }) {
+            return remaining.first?.id
+        }
+        return selectedPlatformID
     }
 }
 
@@ -155,6 +178,10 @@ final class PlatformAccountProfileStore: ObservableObject {
     static let shared = PlatformAccountProfileStore()
 
     @Published private(set) var profiles: [String: PlatformAccountInfo]
+    /// Header display choice, persisted across launches. Despite
+    /// the name it holds the tapped account's full `id`
+    /// ("<platformID>:<accountID>") since Beta18; values saved
+    /// before that are bare platform IDs (see `resolvedCurrent`).
     @Published private(set) var selectedPlatformID: String?
     @Published private(set) var isRefreshing = false
     /// 汽水自定义头像（名字不自定义）；与服务器资料分开存，
