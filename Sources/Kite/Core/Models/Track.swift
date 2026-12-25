@@ -54,6 +54,19 @@ struct Track: Codable, Hashable, Identifiable {
     let isCloud: Bool
     /// Some endpoints (cloudsearch, FM) embed the privilege in the track itself.
     let embeddedPrivilege: TrackPrivilege?
+    /// Set only for imported local files (stage 2): the file name inside
+    /// `LocalMusicStore`'s directory. Local tracks carry a negative `id`
+    /// (stable hash of the file name) so they can never collide with a
+    /// NetEase song id in queues, caches or scrobbles.
+    let localFileName: String?
+    /// Set only for tracks owned by another platform (stage 5): QQ Music
+    /// or a plugin platform. Platform tracks carry a negative `id` from a
+    /// range disjoint from local files (see `platformTrackID`), and their
+    /// stream URL is resolved by the owning platform, never NetEase.
+    let platformRef: PlatformTrackRef?
+
+    var isLocal: Bool { localFileName != nil }
+    var isPlatform: Bool { platformRef != nil }
 
     var artistNames: String { artists.map(\.name).joined(separator: " / ") }
     var duration: TimeInterval { TimeInterval(durationMS) / 1000 }
@@ -66,6 +79,95 @@ struct Track: Codable, Hashable, Identifiable {
         case dt, duration
         case alia, alias
         case tns, fee, mv, no, cd, noCopyrightRcmd, pc, privilege
+        case kiteLocalFile, kitePlatformRef
+    }
+
+    /// A track backed by an imported local file. The id is a negative
+    /// FNV-1a hash of the file name: stable across launches and queue
+    /// persistence, and disjoint from NetEase's positive ids.
+    init(localFileName: String, name: String, artist: String,
+         album: String, durationMS: Int) {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in localFileName.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        id = -Int(hash & 0x3fff_ffff_ffff_ffff) - 1
+        self.name = name
+        artists = artist.isEmpty ? [] : [ArtistRef(id: 0, name: artist)]
+        self.album = AlbumRef(id: 0, name: album, picUrl: nil)
+        self.durationMS = durationMS
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        self.localFileName = localFileName
+        platformRef = nil
+    }
+
+    /// Negative id space for platform tracks: below `-2^62`, while local
+    /// files occupy `[-2^62, -1]` and NetEase ids are positive, so the
+    /// three can never collide in queues, caches or scrobbles.
+    static func platformTrackID(platformID: String, trackID: String) -> Int {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in "platform\0\(platformID)\0\(trackID)".utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return -Int(1) << 62 - Int(hash & 0x1fff_ffff_ffff_ffff) - 1
+    }
+
+    /// A track owned by QQ Music or a plugin platform (stage 5).
+    init(platformRef: PlatformTrackRef) {
+        id = Self.platformTrackID(platformID: platformRef.platformID,
+                                  trackID: platformRef.trackID)
+        name = platformRef.title
+        artists = platformRef.artist.isEmpty
+            ? [] : [ArtistRef(id: 0, name: platformRef.artist)]
+        album = AlbumRef(id: 0, name: platformRef.album ?? "",
+                         picUrl: platformRef.coverURL)
+        durationMS = platformRef.durationMS ?? 0
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        localFileName = nil
+        self.platformRef = platformRef
+    }
+
+    /// A NetEase track rebuilt from stored metadata (listening-report
+    /// history keeps only id/name/artists/artwork, not the full track).
+    init(restoredID: Int, name: String, artistNames: String,
+         albumName: String, artworkURL: String?, durationMS: Int) {
+        id = restoredID
+        self.name = name
+        artists = artistNames.isEmpty ? [] : artistNames
+            .components(separatedBy: " / ")
+            .filter { !$0.isEmpty }
+            .map { ArtistRef(id: 0, name: $0) }
+        album = AlbumRef(id: 0, name: albumName, picUrl: artworkURL)
+        self.durationMS = durationMS
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        localFileName = nil
+        platformRef = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -90,6 +192,8 @@ struct Track: Codable, Hashable, Identifiable {
             && (try? c.decodeNil(forKey: .noCopyrightRcmd)) == false
         isCloud = c.contains(.pc) && (try? c.decodeNil(forKey: .pc)) == false
         embeddedPrivilege = try? c.decode(TrackPrivilege.self, forKey: .privilege)
+        localFileName = try? c.decode(String.self, forKey: .kiteLocalFile)
+        platformRef = try? c.decode(PlatformTrackRef.self, forKey: .kitePlatformRef)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -108,6 +212,8 @@ struct Track: Codable, Hashable, Identifiable {
         if isCloud { try c.encode([String: String](), forKey: .pc) }
         if noCopyright { try c.encode([String: String](), forKey: .noCopyrightRcmd) }
         try c.encodeIfPresent(embeddedPrivilege, forKey: .privilege)
+        try c.encodeIfPresent(localFileName, forKey: .kiteLocalFile)
+        try c.encodeIfPresent(platformRef, forKey: .kitePlatformRef)
     }
 }
 
@@ -143,6 +249,7 @@ extension Track {
     /// Mirrors YesPlayMusic's `isTrackPlayable` decision chain,
     /// with the VIP check widened to cover 黑胶 SVIP (vipType 110 etc).
     func playability(privilege: TrackPrivilege?, isLoggedIn: Bool, vipType: Int) -> TrackPlayability {
+        if isLocal || isPlatform { return .playable }
         let privilege = privilege ?? embeddedPrivilege
         if let pl = privilege?.pl, pl > 0 { return .playable }
         if isLoggedIn, privilege?.cs == true { return .playable }

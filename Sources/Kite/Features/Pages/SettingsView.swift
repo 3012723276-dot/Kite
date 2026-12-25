@@ -5,11 +5,13 @@ import Combine
 
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsManager
-    @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @State private var navigationPath: [SettingsPage] = []
+    #else
+    @State private var showOnboarding = false
     #endif
 
     private enum SettingsPage: Hashable {
@@ -45,18 +47,18 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Section("播放") {
-                Picker("音质", selection: $settings.audioQuality) {
-                    ForEach(AudioQuality.allCases) { quality in
-                        Text(quality.displayName).tag(quality)
-                    }
-                }
-                Text("无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("灰色歌曲解锁", isOn: $settings.enableUnblock)
+                    .tint(.green)
                 Text("无版权或下架歌曲将从已启用音源中匹配播放")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                #if os(iOS)
+                NavigationLink {
+                    PlaybackSourceOrderView()
+                } label: {
+                    Label("播放源顺序", systemImage: "list.number")
+                }
+                #endif
             }
             #if os(macOS)
 
@@ -65,22 +67,38 @@ struct SettingsView: View {
 
             if settings.enableUnblock {
                 Section {
-                    ForEach(AudioSourceID.allCases, id: \.self) { source in
-                        Toggle(source.displayName, isOn: Binding(
-                            get: { settings.enabledAudioSourceIDs.contains(source) },
-                            set: { isEnabled in
-                                if isEnabled {
-                                    settings.enabledAudioSourceIDs.insert(source)
-                                } else {
-                                    settings.enabledAudioSourceIDs.remove(source)
-                                }
-                            }
-                        ))
+                    // Order matches fallback priority: QQ音乐,
+                    // 汽水音乐, pyncmd, 酷狗/酷我音乐.
+                    // Fixed on: cannot be switched off, no lock icon.
+                    ForEach([AudioSourceID.qqmusic, .qishui, .pyncmd], id: \.self) { source in
+                        Toggle(source.displayName, isOn: .constant(true))
+                            .tint(.green)
+                            .disabled(true)
                     }
-                    // Kuwo is the last source in AudioSourceID.allCases,
-                    // so this footnote sits directly under the Kuwo row,
-                    // in the same caption style as the gray-song-unlock
-                    // footnote above. It is not a footnote for that row.
+                    // Kugou and Kuwo share one switch: both search
+                    // providers are enabled or disabled together.
+                    Toggle("酷狗/酷我音乐", isOn: Binding(
+                        get: {
+                            settings.enabledAudioSourceIDs.contains(.kugou)
+                                && settings.enabledAudioSourceIDs.contains(.kuwo)
+                        },
+                        set: { isEnabled in
+                            if isEnabled {
+                                settings.enabledAudioSourceIDs.insert(.kugou)
+                                settings.enabledAudioSourceIDs.insert(.kuwo)
+                            } else {
+                                settings.enabledAudioSourceIDs.remove(.kugou)
+                                settings.enabledAudioSourceIDs.remove(.kuwo)
+                            }
+                        }
+                    ))
+                    .tint(.green)
+                    Text("QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -93,8 +111,10 @@ struct SettingsView: View {
                 Picker("主题", selection: $settings.appearance) {
                     ForEach(AppAppearance.allCases) { appearance in
                         Text(appearance.displayName).tag(appearance)
+                            .foregroundStyle(appearance == settings.appearance ? .primary : .secondary)
                     }
                 }
+                .tint(.secondary)
                 #if os(macOS)
                 // macOS only renders two now-playing layouts — 黑胶 and the
                 // regular page; the iOS 沉浸/简洁 options all fall back to the
@@ -106,26 +126,86 @@ struct SettingsView: View {
                     set: { settings.nowPlayingMode = $0 }
                 )) {
                     Text(NowPlayingMode.vinyl.displayName).tag(NowPlayingMode.vinyl)
+                        .foregroundStyle(settings.nowPlayingMode == .vinyl ? .primary : .secondary)
                     Text(NowPlayingMode.classic.displayName).tag(NowPlayingMode.classic)
+                        .foregroundStyle(settings.nowPlayingMode == .vinyl ? .secondary : .primary)
                 }
+                .tint(.secondary)
                 #else
                 Picker("播放页模式", selection: $settings.nowPlayingMode) {
                     ForEach(NowPlayingMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
+                            .foregroundStyle(mode == settings.nowPlayingMode ? .primary : .secondary)
                     }
                 }
+                .tint(.secondary)
+                #endif
+                // Language row (beta2): sits between the player-page mode
+                // picker and the artwork toggle. The trailing
+                // value is the current language, shown in its own script;
+                // the picker lists the current language first, then the
+                // other two, with a checkmark on the current one (the
+                // Picker's selection). Names are verbatim, never localized.
+                Picker("语言", selection: Binding(
+                    get: { settings.effectiveAppLanguage },
+                    set: { settings.appLanguage = $0 }
+                )) {
+                    ForEach(settings.orderedAppLanguages) { language in
+                        Text(verbatim: language.nativeName).tag(language)
+                            .foregroundStyle(language == settings.effectiveAppLanguage ? .primary : .secondary)
+                    }
+                }
+                .tint(.secondary)
+                // Beta8: between 语言 and 点击封面打开专辑. Off by
+                // default; when on,「我的」shows the current
+                // account's membership level badge by the nickname.
+                #if os(iOS)
+                Toggle("显示会员标识", isOn: $settings.showMembershipBadge)
+                    .tint(.green)
+                // Beta17: idle time before the bottom mini player
+                // collapses to the small bar by itself; 关闭 keeps
+                // it expanded until scroll-down minimises it.
+                Picker("播放条自动收起", selection: $settings.miniPlayerAutoCollapseDelay) {
+                    Text("2秒").tag(2)
+                    Text("3秒").tag(3)
+                    Text("4秒").tag(4)
+                    Text("5秒").tag(5)
+                    Text("关闭").tag(0)
+                }
+                .tint(.secondary)
+                #endif
+                Toggle("点击封面打开专辑", isOn: $settings.openAlbumOnArtworkClick)
+                    .tint(.green)
+                #if os(iOS)
+                Toggle("锁屏歌词", isOn: $settings.lockScreenLyrics)
+                    .tint(.green)
+                Toggle("流光背景", isOn: $settings.fluidNowPlayingBackground)
+                    .tint(.green)
+                Text("播放页背景随封面颜色缓慢流动；低电量或减少动态效果时自动静止")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("横屏封面流", isOn: $settings.coverFlowEnabled)
+                    .tint(.green)
+                Text("iPhone 横屏时在资料库以封面流浏览歌单")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 #endif
                 Toggle("显示歌词翻译", isOn: $settings.showLyricsTranslation)
+                    .tint(.green)
                 Toggle("逐字歌词（卡拉OK）", isOn: $settings.verbatimLyrics)
+                    .tint(.green)
                 Picker("日文歌词读音", selection: $settings.lyricsAnnotation) {
                     ForEach(LyricsAnnotation.allCases) { annotation in
                         Text(annotation.displayName).tag(annotation)
+                            .foregroundStyle(annotation == settings.lyricsAnnotation ? .primary : .secondary)
                     }
                 }
+                .tint(.secondary)
                 Text("罗马音在歌词上方另起一行，汉字读音把假名标在汉字正上方；缺少官方罗马音时自动生成读音")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("主界面环境色", isOn: $settings.showMainWindowAmbientBackground)
+                    .tint(.green)
                 if settings.showMainWindowAmbientBackground {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -139,6 +219,7 @@ struct SettingsView: View {
                             in: SettingsManager.mainWindowAmbientBackgroundIntensityRange,
                             step: 0.1
                         )
+                        .tint(.primary)
                         HStack {
                             Text("50%")
                             Spacer()
@@ -150,8 +231,10 @@ struct SettingsView: View {
                 }
                 #if os(macOS)
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
+                    .tint(.green)
                 if settings.showDesktopLyrics {
                     Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
+                    .tint(.green)
                 }
                 Text("在屏幕上悬浮显示当前歌词，可拖动调整位置")
                     .font(.caption)
@@ -175,30 +258,49 @@ struct SettingsView: View {
 
             SyncSettingsSection()
 
-            Section("账号") {
-                if let profile = account.profile {
-                    LabeledContent("当前账号", value: profile.nickname)
-                    Button("退出登录", role: .destructive) {
-                        Task {
-                            do { try await AccountStore.shared.logout() }
-                            catch { ToastCenter.shared.show(error.localizedDescription) }
-                        }
-                    }
-                } else {
-                    Text("未登录")
-                        .foregroundStyle(.secondary)
-                }
-            }
 
             Section("更新") {
                 Toggle("启动时自动检查更新", isOn: $settings.autoCheckUpdates)
+                    .tint(.green)
                 Text("关闭后启动不再自动弹出更新提示，仍可手动检查更新")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
+            #if os(iOS)
+            Section("通用") {
+                Button {
+                    showOnboarding = true
+                } label: {
+                    Label("新手引导", systemImage: "hand.wave")
+                }
+                NavigationLink {
+                    PluginsView()
+                } label: {
+                    Label("插件", systemImage: "puzzlepiece.extension")
+                }
+                NavigationLink {
+                    PlatformAccountsView()
+                } label: {
+                    Label("平台账号", systemImage: "person.2.fill")
+                }
+            }
+            #endif
+
             Section("关于") {
-                LabeledContent("Kite", value: appVersion)
+                LabeledContent("Pinely", value: appVersion)
+                #if os(iOS)
+                NavigationLink {
+                    AboutView()
+                } label: {
+                    Label("关于 Pinely", systemImage: "info.circle")
+                }
+                NavigationLink {
+                    RunLogView()
+                } label: {
+                    Label("运行日志", systemImage: "list.bullet.rectangle")
+                }
+                #endif
                 #if os(iOS)
                 Button {
                     IOSUpdater.shared.check(interactive: true)
@@ -212,6 +314,104 @@ struct SettingsView: View {
                 Text("网易云音乐第三方客户端 · 数据来自网易云音乐")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("联系作者") {
+                // No leading icons in this section. The three link rows are
+                // plain-style buttons so they render in primary /
+                // secondary colors instead of the app's red accent color
+                // that a default Button would use.
+                // Every row also has a long-press menu that copies the
+                // contact value on the right; tapping the first three rows
+                // still opens their link / mail app.
+                Button {
+                    if let url = URL(string: "https://t.me/Kite_090127") {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack {
+                        Text("Telegram")
+                        Spacer()
+                        Text("t.me/Kite_090127")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .tint(.secondary)
+                .contextMenu {
+                    Button("复制") {
+                        Platform.copyToPasteboard(string: "t.me/Kite_090127")
+                    }
+                }
+                Button {
+                    if let url = URL(string: "https://x.com/kite_090127?s=11") {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack {
+                        Text("Twitter")
+                        Spacer()
+                        Text("x.com/kite_090127")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .tint(.secondary)
+                .contextMenu {
+                    Button("复制") {
+                        Platform.copyToPasteboard(string: "x.com/kite_090127")
+                    }
+                }
+                Button {
+                    if let url = URL(string: "mailto:kite090127@gmail.com") {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack {
+                        Text("Email")
+                        Spacer()
+                        Text("kite090127@gmail.com")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                // The email address is data-detected as a link by the system
+                // and a link's color comes from tint, not from the Text's
+                // foregroundStyle — that is why this value stayed red in
+                // beta3 while the other rows turned gray. Pin the tint to
+                // secondary so the detected link matches the other rows.
+                .tint(.secondary)
+                .contextMenu {
+                    Button("复制") {
+                        Platform.copyToPasteboard(string: "kite090127@gmail.com")
+                    }
+                }
+                #if os(iOS)
+                NavigationLink {
+                    BugReportView()
+                } label: {
+                    HStack {
+                        Text("反馈 Bug")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                NavigationLink {
+                    SupportAuthorView()
+                } label: {
+                    HStack {
+                        Text("支持 / 赞赏")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                #endif
             }
         }
         .formStyle(.grouped)
@@ -244,6 +444,12 @@ struct SettingsView: View {
             }
             #endif
         }
+        #if os(iOS)
+        .sheet(isPresented: $showOnboarding) {
+            OnboardingView()
+                .environmentObject(settings)
+        }
+        #endif
     }
 
     private var appVersion: String {

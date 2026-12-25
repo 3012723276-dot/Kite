@@ -74,12 +74,17 @@ final class ExploreViewModel: ObservableObject {
 }
 
 struct ExploreView: View {
+    @EnvironmentObject private var settings: SettingsManager
     @StateObject private var model = ExploreViewModel.shared
     @EnvironmentObject private var player: PlayerService
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                #if os(iOS)
+                multiPlatformSection
+                    .padding(.top, 8)
+                #endif
                 categoryChips
                     .padding(.top, 8)
 
@@ -123,13 +128,69 @@ struct ExploreView: View {
                 PlayerClearanceSpacer()
             }
         }
-        .navigationTitle("精选")
+        .navigationTitle(AppLanguageBundle.localizedString("精选"))
         .task {
             if model.playlists.isEmpty, model.toplists.isEmpty {
                 await model.loadMore()
             }
         }
     }
+
+    /// Stage 5: multi-platform entry area above the NetEase categories.
+    #if os(iOS)
+    private var multiPlatformSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("多平台")
+                .font(.headline)
+                .padding(.horizontal, Theme.Layout.contentInset)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    platformCard(destination: .qqBrowse, title: "QQ音乐",
+                                 subtitle: "排行榜与歌单", systemImage: "music.note")
+                    platformCard(destination: .qishuiScenes, title: "汽水场景",
+                                 subtitle: "按场景听歌", systemImage: "drop.fill")
+                    platformCard(destination: .crossPlatformFavorites,
+                                 title: "跨平台收藏", subtitle: "各平台喜欢的歌",
+                                 systemImage: "heart.circle.fill")
+                    platformCard(destination: .platformAccounts, title: "平台账号",
+                                 subtitle: "QQ与插件平台", systemImage: "person.2.fill")
+                    if AggregatePlatformService.enabledPlugins(
+                        capability: .search).isEmpty {
+                        platformCard(destination: .plugins, title: "插件平台",
+                                     subtitle: "安装后聚合搜索",
+                                     systemImage: "puzzlepiece.extension")
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    private func platformCard(destination: Destination, title: LocalizedStringKey,
+                              subtitle: LocalizedStringKey,
+                              systemImage: String) -> some View {
+        NavigationLink(value: destination) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Theme.accent)
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 128, alignment: .leading)
+            .padding(12)
+            .background(.primary.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.large,
+                                             style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
 
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -210,6 +271,7 @@ struct ToplistGrid: View {
 }
 
 struct ToplistsView: View {
+    @EnvironmentObject private var settings: SettingsManager
     @State private var toplists: [ToplistItem] = []
 
     var body: some View {
@@ -220,7 +282,7 @@ struct ToplistsView: View {
                 PlayerClearanceSpacer()
             }
         }
-        .navigationTitle("排行榜")
+        .navigationTitle(AppLanguageBundle.localizedString("排行榜"))
         .task {
             if toplists.isEmpty {
                 toplists = (try? await NeteaseAPI.toplists()) ?? []

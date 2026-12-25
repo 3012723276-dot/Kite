@@ -1,4 +1,4 @@
-/* Kite — English localization. Keys are the Simplified Chinese source strings. */
+/* Pinely — English localization. Keys are the Simplified Chinese source strings. */
 
 /* Sidebar & navigation */
 "推荐" = "Home";
@@ -210,7 +210,6 @@
 "无损" = "Lossless";
 "高解析" = "Hi-Res";
 "无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质" = "Lossless and Hi-Res require VIP; falls back automatically otherwise";
-"灰色歌曲解锁" = "Unblock Gray Tracks";
 "无版权或下架歌曲将从已启用音源中匹配播放" = "Unavailable tracks are matched from enabled sources";
 "外观" = "Appearance";
 "主题" = "Theme";
@@ -218,6 +217,8 @@
 "浅色" = "Light";
 "深色" = "Dark";
 "显示歌词翻译" = "Show Lyrics Translation";
+"点击封面打开专辑" = "Click Artwork to Open Album";
+"锁屏歌词" = "Lock Screen Lyrics";
 "日文歌词读音" = "Japanese Lyrics Reading";
 "关闭" = "Off";
 "罗马音" = "Romaji";
@@ -236,6 +237,12 @@
 "未登录" = "Not signed in";
 "关于" = "About";
 "网易云音乐第三方客户端 · 数据来自网易云音乐" = "Third-party NetEase Cloud Music client · Data from NetEase Cloud Music";
+"更新" = "Updates";
+"启动时自动检查更新" = "Check for updates on launch";
+"关闭后启动不再自动弹出更新提示，仍可手动检查更新" = "When off, no update prompt on launch — you can still check manually";
+"装有 TrollStore（巨魔）可在应用内一键自动安装；否则可下载 IPA 用侧载工具重装（登录状态与设置保留）" = "With TrollStore installed, updates install in-app with one tap; otherwise download the IPA and reinstall with a sideloading tool (sign-in and settings are kept)";
+"联系我们" = "Contact Us";
+"复制" = "Copy";
 "计算中…" = "Calculating…";
 "0 字节" = "Zero bytes";
 "缓存已清除" = "Cache cleared";
@@ -455,8 +462,8 @@
 "可用" = "Available";
 "正在计算存储空间…" = "Calculating storage…";
 "暂时无法读取设备容量" = "Device capacity is unavailable";
-"Kite 占用" = "Kite Storage";
-"已统计的 Kite 占用" = "Measured Kite Storage";
+"Pinely 占用" = "Pinely Storage";
+"已统计的 Pinely 占用" = "Measured Pinely Storage";
 "部分存储信息不可用" = "Some storage information is unavailable";
 "其他账号的下载占用 %@。" = "Other accounts’ downloads use %@.";
 "应用数据" = "App Data";
@@ -520,6 +527,495 @@
 "同步目录不可用" = "Sync folder unavailable";
 "等待 iCloud 下载" = "Waiting for iCloud download";
 "同步数据损坏" = "Sync data is damaged";
-"同步数据需要更新版本的 Kite" = "Sync data requires a newer version of Kite";
+"同步数据需要更新版本的 Pinely" = "Sync data requires a newer version of Pinely";
 "接续需要登录同一网易云账号" = "Sign in to the same NetEase account to continue playback";
 "iCloud 账号已更改" = "iCloud account changed";
+"语言" = "Language";
+"设置" = "Settings";
+"播放页模式" = "Player Page Mode";
+"黑胶模式" = "Vinyl Mode";
+"经典模式" = "Classic Mode";
+"沉浸模式" = "Immersive Mode";
+"简洁模式" = "Minimal Mode";
+"逐字歌词（卡拉OK）" = "Word-by-Word Lyrics (Karaoke)";
+"主界面环境色" = "Main Interface Ambient Color";
+"背景色强度" = "Background Color Intensity";
+"同步我喜欢的音乐、歌单与每日推荐" = "Sync your liked songs, playlists, and daily recommendations";
+"通用" = "General";
+"桌面歌词水平居中" = "Center desktop lyrics horizontally";
+"下载 IPA 手动侧载" = "Download IPA for Manual Sideloading";
+"下载完成" = "Download Complete";
+"导入到签名工具" = "Import into Signing Tool";
+"自动安装（TrollStore）" = "Auto-Install (TrollStore)";
+"已装 TrollStore（巨魔）将自动安装；否则用「下载 IPA」手动侧载" = "With TrollStore installed, it will install automatically; otherwise use “Download IPA” for manual sideloading";
+"无法唤起 TrollStore，请改用「下载 IPA」手动侧载" = "Couldn’t open TrollStore. Please use “Download IPA” for manual sideloading";
+"无法构造安装链接" = "Couldn’t build the install link";
+"我的音乐" = "My Music";
+"搜索" = "Search";
+"打开正在播放" = "Open Now Playing";
+"已保存到「文件」App ▸ 我的 iPhone ▸ Pinely。用下方按钮直接导入签名工具（全能签 / ESign 等），或在「文件」里手动打开。" = "Saved to the Files app ▸ On My iPhone ▸ Pinely. Use the button below to import it into a signing tool (ESign, etc.), or open it manually in Files.";
+
+"专辑简介" = "Album Intro";
+"歌单简介" = "Playlist Intro";
+
+"联系作者" = "Contact the Author";
+
+/* Stage 1: about, run log, onboarding, library */
+"资料库" = "Library";
+"新手引导" = "Getting Started";
+"关于 Pinely" = "About Pinely";
+"运行日志" = "Run Log";
+"版本" = "Version";
+"版本号" = "Version";
+"构建号" = "Build";
+"测试版渠道" = "Beta Channel";
+"测试版功能可能不稳定，欢迎反馈问题；正式版版本号以应用内显示为准" = "Beta features may be unstable; feedback is welcome. The version shown in the app is authoritative.";
+"项目" = "Project";
+"项目仓库" = "Project Repository";
+"开源许可证" = "Open Source Licence";
+"本项目以 LGPL-3.0-only 协议开源，随附 GPL-3.0 文本；音乐数据与版权归网易云音乐及各音源平台所有" = "Open source under LGPL-3.0-only, with the GPL-3.0 text included. Music data and rights belong to NetEase Cloud Music and the respective source platforms.";
+"暂无运行日志" = "No Run Log Entries";
+"应用运行中的关键事件会记录在这里" = "Key events while the app runs are recorded here";
+"日志保存在本机，不包含密码或 Cookie；反馈问题时可复制后附上" = "The log stays on this device and contains no passwords or cookies. Copy and attach it when reporting an issue.";
+"复制日志" = "Copy Log";
+"清空日志" = "Clear Log";
+"清空运行日志？" = "Clear the run log?";
+"日志已复制" = "Log copied";
+"运行日志已清空" = "Run log cleared";
+"信息" = "Info";
+"警告" = "Warning";
+"错误" = "Error";
+"应用启动（%@ 测试版）" = "App launched (%@ beta)";
+"登录状态已恢复" = "Sign-in restored";
+"登录状态恢复失败：%@" = "Failed to restore sign-in: %@";
+"跳过" = "Skip";
+"继续" = "Continue";
+"开始使用" = "Get Started";
+"欢迎使用 Pinely" = "Welcome to Pinely";
+"松下听歌。原生 SwiftUI 多平台音乐客户端，网易云音乐、QQ音乐、汽水音乐的歌单与喜欢的音乐都在这里。" = "Listen under the pine. A native SwiftUI multi-platform music client — NetEase Cloud Music, QQ Music and Soda Music playlists and liked songs, all in one place.";
+"资料库与离线下载" = "Library and Offline Downloads";
+"在「我的」里找到喜欢的音乐、最近播放、收藏与音乐云盘；下载的歌曲可离线播放，边播边缓存。" = "Find liked songs, recents, collections and your cloud disk in Library. Downloaded songs play offline, and streaming caches as you listen.";
+"逐字歌词与播放页" = "Word-by-Word Lyrics and Player";
+"支持逐字卡拉OK歌词、翻译与日文读音标注；播放页可在黑胶、经典、沉浸与简洁模式间切换。" = "Word-by-word karaoke lyrics with translations and Japanese reading annotations. Switch the player between Vinyl, Classic, Immersive and Minimal modes.";
+"iCloud 同步" = "iCloud Sync";
+"账号、偏好与播放进度可通过你自己的 iCloud Drive 在设备间同步接力，无需额外服务器。" = "Your account, preferences and playback progress sync and hand off between devices through your own iCloud Drive, with no extra server.";
+"新手引导已完成" = "Onboarding completed";
+
+/* Stage 2: song comments, listening report, local music */
+"歌曲评论" = "Song Comments";
+"热门评论" = "Top Comments";
+"最新评论" = "Latest Comments";
+"加载更多评论" = "Load More Comments";
+"评论加载中…" = "Loading comments…";
+"还没有评论" = "No comments yet";
+"来听这首歌的人还没有留下评论" = "Nobody who heard this song has commented yet";
+"本地歌曲没有评论" = "Local songs have no comments";
+"评论来自网易云音乐" = "Comments come from NetEase Cloud Music";
+"暂无正在播放的歌曲" = "Nothing is playing";
+"评论加载失败" = "Failed to load comments";
+"关闭评论" = "Close comments";
+"网易云用户" = "NetEase user";
+"回复 %@：%@" = "Reply to %@: %@";
+"%lld 条" = "%lld comments";
+"听歌报告" = "Listening Report";
+"时间范围" = "Time Range";
+"本周" = "This Week";
+"本月" = "This Month";
+"今年" = "This Year";
+"这段时间还没有听歌记录" = "No listening yet in this period";
+"播放一些音乐，报告会从这里开始统计" = "Play some music and the report will start counting here";
+"常听歌曲" = "Most Played Songs";
+"常听歌手" = "Most Played Artists";
+"%lld 次 · %@" = "%lld plays · %@";
+"听歌报告 · %@" = "Listening Report · %@";
+"播放次数" = "Plays";
+"听过的歌曲" = "Songs heard";
+"最常听的歌手" = "Top artist";
+"最常听" = "Most played";
+"分享听歌报告" = "Share listening report";
+"%lld 秒" = "%lld sec";
+"本地音乐" = "Local Music";
+"本地歌曲" = "Local Songs";
+"还没有本地音乐" = "No local music yet";
+"从「文件」导入音频，离线也能播放" = "Import audio from Files and play it offline";
+"导入音频文件" = "Import Audio Files";
+"导入本地音乐" = "Import local music";
+"导入中…" = "Importing…";
+"导入失败" = "Import Failed";
+"无法读取文件：%@" = "Could not read file: %@";
+
+/* Stage 3: cover flow, fluid background, quality menu */
+"封面流" = "Cover Flow";
+"流光背景" = "Fluid Background";
+"播放页背景随封面颜色缓慢流动；低电量或减少动态效果时自动静止" = "The now-playing background drifts slowly with the artwork colours; it stays still in Low Power Mode or with Reduce Motion on";
+"横屏封面流" = "Landscape Cover Flow";
+"iPhone 横屏时在资料库以封面流浏览歌单" = "Browse library playlists as a Cover Flow in iPhone landscape";
+"切换音质后对下一首与预取生效，当前歌曲不中断" = "Quality changes apply to the next track and prefetch; the current song keeps playing";
+
+/* Stage 4: plugins and custom sources */
+"插件" = "Plugins";
+"启用插件音源" = "Enable Plugin Sources";
+"音源优先级" = "Source Priority";
+"内置音源优先" = "Built-in Sources First";
+"插件音源优先" = "Plugin Sources First";
+"插件音源" = "Plugin Sources";
+"官方音源始终优先；灰色歌曲再按此顺序尝试内置音源与已启用的插件音源。插件脚本在沙箱中运行，只能通过受限的 HTTPS 请求联网，无法访问账号凭据与本地文件。" = "The official source always comes first; for unavailable songs, built-in and enabled plugin sources are then tried in this order. Plugin scripts run in a sandbox with restricted HTTPS access only and cannot reach account credentials or local files.";
+"已安装插件" = "Installed Plugins";
+"还没有插件" = "No Plugins Yet";
+"导入 .js 插件或自定义音源脚本后，在这里启用" = "Import a .js plugin or custom-source script, then enable it here";
+"导入插件" = "Import Plugin";
+"导入插件脚本（.js）" = "Import Plugin Script (.js)";
+"删除插件？" = "Delete Plugin?";
+"将删除「%@」及其脚本文件" = "This deletes “%@” and its script file";
+"自定义音源" = "Custom Sources";
+"兼容 lx-music 风格的自定义音源脚本（.js）：导入后在此查看其声明的音源与音质，启用后参与灰色歌曲解析。脚本声明的音质会按当前播放音质向下匹配。" = "lx-music style custom-source scripts (.js): after importing, see the sources and qualities a script declares here; once enabled it joins unavailable-song resolution, with declared qualities matched down to your playback quality.";
+"未启用" = "Not Enabled";
+"正在读取脚本声明…" = "Reading script declaration…";
+"Pinely 插件" = "Pinely Plugin";
+"自定义音源脚本" = "Custom Source Script";
+"评论" = "Comments";
+"删除" = "Delete";
+"脚本文件过大，无法导入" = "Script file is too large to import";
+"无法读取脚本文件" = "Could not read the script file";
+"脚本缺少插件声明（kite-plugin 清单或 @name 头）" = "Script has no plugin declaration (kite-plugin manifest or @name header)";
+"插件不存在" = "Plugin not found";
+"QQ音乐" = "QQ Music";
+"QQ音乐接口返回异常" = "QQ Music returned an unexpected response";
+"QQ音乐未能提供播放地址（可能需要登录或会员）" = "QQ Music could not provide a stream URL (sign-in or membership may be required)";
+"Cookie 格式不正确：需要包含 uin 与 qm_keyst（或 qqmusic_key）" = "Invalid cookie: it must contain uin and qm_keyst (or qqmusic_key)";
+"无法保存到钥匙串" = "Could not save to the keychain";
+"平台账号" = "Platform Accounts";
+"跨平台收藏" = "Cross-Platform Favorites";
+"汽水场景" = "Scene Listening";
+"多平台" = "Multi-Platform";
+"插件平台" = "Plugin Platforms";
+"还没有启用支持搜索的插件平台" = "No search-capable plugin platform is enabled yet";
+"去插件页安装" = "Install from Plugins";
+"歌单加载失败" = "Could not load playlist";
+"歌单里还没有歌曲" = "This playlist has no songs yet";
+"还没有跨平台收藏" = "No cross-platform favorites yet";
+"在聚合搜索或平台歌单里点爱心收藏 QQ音乐与插件平台的歌曲" = "Tap the heart in aggregate search or platform playlists to favorite QQ Music and plugin-platform songs";
+"搜索QQ音乐歌单" = "Search QQ Music playlists";
+"QQ音乐排行榜" = "QQ Music Charts";
+"排行榜加载失败" = "Could not load charts";
+"暂无排行榜数据" = "No chart data";
+"按场景听歌" = "Listen by scene";
+"专注" = "Focus";
+"写代码、读书时的背景声" = "Background for coding and reading";
+"跑步健身的节奏" = "Pace for running and training";
+"睡眠" = "Sleep";
+"睡前慢慢安静下来" = "Wind down before bed";
+"放空一会儿" = "Zone out for a while";
+"路上听的歌" = "Songs for the road";
+"不打扰的陪伴" = "Undistracting company";
+"心情低落时" = "For low days";
+"把音量开大" = "Turn it up";
+"场景歌单加载失败" = "Could not load scene playlists";
+"这个场景暂时没有歌单" = "No playlists for this scene yet";
+"可以稍后重试，或去探索页看看其他分类" = "Try again later, or browse other categories in Explore";
+"已登录 · VIP" = "Signed in · VIP";
+"已登录" = "Signed in";
+"已导入 QQ音乐账号" = "QQ Music account imported";
+"Cookie 已保存到钥匙串" = "Cookie saved in the keychain";
+"退出 QQ音乐账号" = "Sign out of QQ Music";
+"导入 QQ音乐 Cookie" = "Import QQ Music Cookie";
+"在浏览器登录 y.qq.com 后复制 Cookie 粘贴导入，用于解析会员歌曲；Cookie 只保存在本机钥匙串，不会上传，也不会提供给插件" = "Sign in at y.qq.com in a browser, then paste the cookie here to resolve member tracks. The cookie stays in this device's keychain, is never uploaded, and is never shared with plugins.";
+"还没有插件平台" = "No plugin platforms yet";
+"已启用" = "Enabled";
+"管理插件" = "Manage Plugins";
+"退出 QQ音乐账号？" = "Sign out of QQ Music?";
+"退出并删除 Cookie" = "Sign Out and Delete Cookie";
+"粘贴 QQ音乐 Cookie" = "Paste QQ Music Cookie";
+"需要包含 uin 与 qm_keyst（或 qqmusic_key）。只保存在本机钥匙串。" = "Must contain uin and qm_keyst (or qqmusic_key). Stored only in this device's keychain.";
+"导入 QQ音乐账号" = "Import QQ Music Account";
+"导入" = "Import";
+"该平台暂不支持评论" = "Comments are not supported on this platform";
+"启用支持评论的插件平台后可在这里查看" = "Enable a comment-capable plugin platform to view them here";
+"排行榜与歌单" = "Charts & playlists";
+"各平台喜欢的歌" = "Favorites from every platform";
+"QQ与插件平台" = "QQ & plugin platforms";
+"安装后聚合搜索" = "Install for aggregate search";
+"QQ号 %@" = "QQ %@";
+"登录音乐账号" = "Sign in to a music account";
+"网易云 / QQ音乐 / 汽水音乐扫码登录" = "NetEase / QQ Music / Soda Music QR sign-in";
+"扫码或手机验证码登录" = "QR code or SMS sign-in";
+"已登录 · %@" = "Signed in · %@";
+"已登录 · QQ号 %@" = "Signed in · QQ %@";
+"使用 QQ 扫码登录" = "Scan with QQ to sign in";
+"使用抖音账号扫码或验证码登录" = "Douyin QR or SMS sign-in";
+"登录态只保存在本机钥匙串，不会上传，也不会提供给插件" = "Login states stay in this device's keychain, are never uploaded, and are never shared with plugins";
+"使用 QQ 扫码登录 QQ音乐" = "Scan with QQ to sign in to QQ Music";
+"请在 QQ 上确认" = "Confirm in QQ";
+"%@，请在 QQ 上确认" = "%@, confirm in QQ";
+"打开 QQ，扫一扫登录" = "Open QQ and scan to sign in";
+"等待 QQ 确认…" = "Waiting for QQ confirmation…";
+"正在完成登录…" = "Finishing sign-in…";
+"QQ音乐扫码登录" = "QQ Music QR Sign-In";
+"只有一台设备？截图二维码，到 QQ 的扫一扫里选择相册识别，然后回到这里即可" = "Only one device? Screenshot the QR code, recognize it from QQ's scanner album, then come back here";
+"在下方网页用抖音账号扫码或验证码登录汽水音乐，登录后点右上角「保存登录态」。目前仅保存登录态，汽水场景歌单仍来自现有货架。" = "Sign in to Soda Music below with your Douyin account (QR or SMS), then tap Save Login State. This only preserves the login state for now; scene playlists still come from the existing shelves.";
+"保存登录态" = "Save Login State";
+"保存中…" = "Saving…";
+"汽水音乐登录" = "Soda Music Sign-In";
+"还没检测到登录态，请先在网页里完成登录再保存" = "No login state detected yet — finish signing in on the web page first";
+"QQ登录接口返回异常，请重试" = "QQ sign-in returned an unexpected response, please retry";
+"未能获取登录二维码，请重试" = "Could not load the sign-in QR code, please retry";
+"扫码成功但未拿到完整登录态，请重试" = "Scanned, but the login state was incomplete, please retry";
+"QQ登录失败，请重试" = "QQ sign-in failed, please retry";
+"登录态不完整，请重新扫码登录" = "Login state incomplete, please scan again";
+"已登录 QQ音乐账号" = "Signed in to QQ Music";
+"登录态已保存到钥匙串" = "Login state saved in the keychain";
+"使用 QQ 扫码登录，用于解析会员歌曲；登录态只保存在本机钥匙串，不会上传，也不会提供给插件" = "Scan with QQ to resolve member tracks. The login state stays in this device's keychain, is never uploaded, and is never shared with plugins.";
+"已登录汽水音乐账号" = "Signed in to Soda Music";
+"退出汽水音乐账号" = "Sign out of Soda Music";
+"退出汽水音乐账号？" = "Sign out of Soda Music?";
+"请自备两台设备，用另一台设备的抖音扫码登录；目前仅保存登录态" = "Prepare two devices and scan to sign in with Douyin on the other device; only the login state is saved for now";
+"退出并删除登录态" = "Sign Out and Delete Login State";
+"汽水音乐" = "Soda Music";
+"汽水音乐接口返回异常" = "Soda Music returned an unexpected response";
+"汽水搜索暂不可用：接口未返回数据，可能需要先登录汽水音乐账号后重试" = "Soda search is unavailable: the service returned no data. Sign in to Soda Music first, then retry.";
+"汽水音乐未能提供播放地址（可能需要登录或会员）" = "Soda Music could not provide a playback URL (sign-in or membership may be required)";
+"酷狗/酷我音乐" = "Kugou/Kuwo Music";
+
+// Local aggregate playlists (Beta7)
+"本地聚合歌单" = "Local Aggregate Playlists";
+"还没有本地聚合歌单" = "No local aggregate playlists yet";
+"把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份" = "Put NetEase, QQ Music and Soda Music songs in one playlist. It lives only on this phone and can be exported as a backup.";
+"导入备份文件" = "Import Backup File";
+"%lld 首 · 本地歌单" = "%lld songs · Local";
+"好" = "OK";
+"已恢复歌单「%@」" = "Restored playlist \"%@\"";
+"歌单里还没有歌曲，去搜索或歌单里长按歌曲添加到这里" = "No songs yet — long-press a song in search or a playlist to add it here";
+"编辑歌单" = "Edit Playlist";
+"导出备份文件" = "Export Backup File";
+"%lld 首 · 仅保存在本机" = "%lld songs · On this device only";
+"网易云" = "NetEase";
+"歌单已删除" = "Playlist deleted";
+"选择封面" = "Choose Cover";
+"移除封面" = "Remove Cover";
+"给歌单起个名字" = "Name your playlist";
+"简介" = "Description";
+"写点什么介绍这个歌单（可选）" = "Describe this playlist (optional)";
+"新建本地歌单" = "New Local Playlist";
+"还没有本地歌单，在下面新建一个" = "No local playlists yet — create one below";
+"添加到本地歌单" = "Add to Local Playlist";
+"添加到本地歌单…" = "Add to Local Playlist…";
+"创建并添加" = "Create & Add";
+"已添加到「%@」" = "Added to \"%@\"";
+"这首歌已经在「%@」里了" = "This song is already in \"%@\"";
+"这不是 Pinely 本地歌单备份文件" = "This is not a Pinely local playlist backup file";
+"备份文件版本 %lld 不受支持，请更新 Pinely 后再导入" = "Backup version %lld is not supported — update Pinely and try again";
+"备份文件里的歌单没有名称" = "The playlist in the backup file has no name";
+"备份文件里没有可恢复的歌曲" = "The backup file has no restorable songs";
+"%@（导入）" = "%@ (Imported)";
+"%@（导入 %lld）" = "%@ (Imported %lld)";
+"我的歌单" = "My Playlists";
+"创建歌单" = "Create Playlist";
+"导入歌单" = "Import Playlist";
+"多选" = "Select";
+"已选 %lld 个歌单" = "%lld playlists selected";
+"删除选中的 %lld 个歌单？" = "Delete the %lld selected playlists?";
+"删除后不可恢复，已导出的备份文件不受影响" = "This cannot be undone. Exported backup files are not affected.";
+"确认删除歌单？" = "Delete this playlist?";
+"确定要删除「%@」吗？删除后不可恢复，已导出的备份文件不受影响" = "Delete \"%@\"? This cannot be undone. Exported backup files are not affected.";
+"本地歌单" = "Local Playlists";
+"网易云音乐" = "NetEase Music";
+"未登录，登录后同步你在网易云创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on NetEase.";
+"未登录，登录后同步你在QQ音乐创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on QQ Music.";
+"未登录，登录后同步你在汽水音乐创建和收藏的歌单" = "Not signed in. Sign in to sync playlists you created and saved on Soda Music.";
+"暂无同步到的歌单，下拉刷新试试" = "No synced playlists yet. Pull to refresh.";
+"正在同步QQ音乐歌单…" = "Syncing QQ Music playlists…";
+"正在同步汽水音乐歌单…" = "Syncing Soda Music playlists…";
+"导入到本地歌单" = "Import to Local Playlist";
+"歌单里没有可导入的歌曲" = "No importable songs in this playlist";
+"从%@同步导入" = "Imported from %@";
+"已导入到本地歌单「%@」（%lld 首）" = "Imported to local playlist “%@” (%lld songs)";
+"已登录汽水音乐，但暂无法同步歌单（接口未开放或需要签名）" = "Signed in to Soda Music, but playlist sync is unavailable (endpoint not open or requires signing)";
+"还没有本地聚合歌单，把网易云、QQ音乐、汽水音乐的歌放进同一个歌单，只存在这台手机上，还能导出备份" = "No local aggregate playlists yet. Put NetEase, QQ Music and Soda Music songs in one playlist, stored only on this phone, with backup export.";
+
+// Account switcher + membership badge (Beta8)
+"显示会员标识" = "Show Membership Badge";
+"切换账号" = "Switch Account";
+"添加账号" = "Add Account";
+"删除账号" = "Delete Account";
+"黑胶VIP" = "Vinyl VIP";
+"黑胶SVIP" = "Vinyl SVIP";
+"绿钻" = "Green Diamond";
+"豪华绿钻" = "Luxury Green Diamond";
+"汽水会员" = "Soda Member";
+"QQ音乐账号" = "QQ Music Account";
+"汽水音乐账号" = "Soda Music Account";
+"删除%@账号「%@」？" = "Delete %@ account \"%@\"?";
+"删除后将退出该平台账号，需要重新登录才能恢复；本地歌单和下载不受影响。" = "This signs out of that platform account; you will need to sign in again to restore it. Local playlists and downloads are not affected.";
+"已删除%@账号" = "Deleted %@ account";
+"播放源" = "Playback Source";
+"播放源顺序" = "Playback Source Order";
+"高品质" = "High Quality";
+"SQ无损" = "SQ Lossless";
+"放歌时按此顺序优先匹配播放，找不到自动用下一个；本地歌单里带平台链接的歌曲直接用其平台播放。播放页手动切换的播放源优先于此顺序。" = "Songs play from the first source in this order that has them, falling through to the next on a miss. Songs with a platform link in a local playlist play from their own platform. A source switched manually in the player takes priority over this order.";
+"扫码成功但登录未完成（卡在 %@），请重试" = "Scan succeeded but sign-in did not finish (stuck at %@). Please retry";
+"已检测到抖音登录态，点右上角「保存登录态」完成汽水音乐登录。" = "Douyin sign-in detected. Tap Save Login at the top right to finish Soda Music sign-in.";
+"请自备两台设备，用另一台设备的抖音扫码登录。登录后点右上角「保存登录态」。" = "Please prepare two devices and scan to sign in with Douyin on the other device. After signing in, tap Save Login State at the top right.";
+"热门" = "Hot";
+"最新" = "Latest";
+"排序" = "Sort";
+"评论来自网易云音乐、QQ音乐与汽水音乐" = "Comments come from NetEase, QQ Music and Soda Music";
+"各平台听歌时长" = "Listening time by platform";
+"平台同步" = "Synced from platform";
+"本机统计" = "On-device stats";
+"未登录 · 去登录" = "Not signed in · Sign in";
+"平台同步的时长按播放次数 × 歌曲长度估算；同步不到的平台显示 Pinely 本机统计。" = "Synced listening time is estimated as plays × track length; platforms that cannot sync show Pinely's on-device stats.";
+"时长按播放次数 × 歌曲长度估算" = "Listening time estimated as plays × track length";
+"%lld 次播放 · %lld 首歌曲" = "%lld plays · %lld songs";
+"在这个平台播放一些音乐，报告会从这里开始统计" = "Play some music on this platform and the report will start counting here";
+"登录后可同步这个平台的听歌数据" = "Sign in to sync listening data from this platform";
+"默认模式" = "Default Mode";
+"熟悉模式" = "Familiar Mode";
+"探索模式" = "Explore Mode";
+"新鲜模式" = "Fresh Mode";
+"切换播放源" = "Switch Playback Source";
+"切换模式" = "Switch Mode";
+"汽水音乐会根据你的听歌口味推荐音乐" = "Soda Music recommends songs based on your taste";
+"汽水漫游暂不可用：接口未返回推荐歌曲，可能需要先登录汽水音乐账号后重试" = "Soda roaming is unavailable: the service returned no recommended songs. Sign in to Soda Music and try again.";
+"获取二维码失败：网络请求未完成，请重试" = "Could not load the QR code: the network request did not finish, please retry";
+"获取二维码失败：接口返回 HTTP %lld，请重试" = "Could not load the QR code: the service returned HTTP %lld, please retry";
+"获取二维码失败：接口未返回 qrsig，请重试" = "Could not load the QR code: no qrsig in the response, please retry";
+"获取二维码失败：返回的不是二维码图片，请重试" = "Could not load the QR code: the response was not a QR image, please retry";
+"抖音网页加载失败（%@），请检查网络后重试" = "The Douyin web page failed to load (%@); check your network and retry";
+
+"已检测到汽水登录态，点右上角「保存登录态」完成汽水音乐登录。" = "Soda sign-in detected. Tap Save Login State at the top right to finish.";
+
+"请自备两台设备，用另一台设备的汽水音乐 App 扫码登录（不是抖音扫）。登录后点右上角「保存登录态」。" = "Please prepare two devices and scan with the Soda Music app on the other device (not Douyin). After signing in, tap Save Login State at the top right.";
+"粘贴汽水歌单分享链接导入" = "Import a Soda playlist from a share link";
+"粘贴汽水歌单分享链接" = "Paste a Soda playlist share link";
+"在汽水音乐里分享歌单、复制链接粘贴到这里，不用登录就能导入到本地歌单。" = "Share a playlist in Soda Music, copy its link and paste it here — no sign-in needed to import it into a local playlist.";
+"导入汽水歌单" = "Import Soda Playlist";
+"汽水音乐歌单" = "Soda Music Playlist";
+"导入失败：链接里没找到歌单，或汽水接口未返回数据" = "Import failed: no playlist found in the link, or Soda returned no data";
+
+"登录后查看QQ音乐我喜欢的音乐" = "Sign in to see your QQ Music liked songs";
+
+"登录后查看汽水音乐我喜欢的音乐" = "Sign in to see your Soda Music liked songs";
+
+"未找到QQ音乐「我喜欢」歌单" = "No QQ Music “Liked” playlist found";
+
+"未找到汽水音乐「我喜欢」歌单" = "No Soda Music “Liked” playlist found";
+"添加歌曲" = "Add Songs";
+"已添加" = "Added";
+"已有歌单" = "Existing Playlists";
+"搜索歌曲、歌手" = "Search songs or artists";
+"正在加载…" = "Loading…";
+"搜索结果" = "Search Results";
+"这里还没有歌曲" = "No songs here yet";
+"未登录网易云音乐" = "Not signed in to NetEase Cloud Music";
+"未找到我喜欢的音乐歌单" = "Liked Songs playlist not found";
+"QQ音乐接口返回异常（HTTP %lld）" = "QQ Music returned an unexpected response (HTTP %lld)";
+"QQ音乐接口返回异常（code %lld）" = "QQ Music returned an unexpected response (code %lld)";
+"使用汽水音乐 App 扫码登录" = "Scan with the Soda Music app";
+"请自备两台设备，点页面里的登录，用另一台设备的汽水音乐 App 扫码（不是抖音扫）。登录后点右上角「保存登录态」。" = "Use two devices: tap Sign In on the page and scan with the Soda Music app on the other device (not Douyin). Then tap Save Session at the top right.";
+"QQ音乐与汽水音乐音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接" = "QQ Music and Soda Music sources are locked on: when a stream URL fails, fallbacks are tried in order — QQ Music, Soda Music, pyncmd, then Kugou/Kuwo";
+"二维码已失效，正在刷新…" = "QR code expired, refreshing…";
+"二维码获取失败，点刷新重试或改用网页端登录" = "Could not get a QR code. Refresh to retry or use web sign-in";
+"刷新二维码" = "Refresh QR code";
+"已扫码，请在手机上确认" = "Scanned — confirm on your phone";
+"已确认，正在保存登录态…" = "Confirmed, saving sign-in…";
+"扫码成功但保存登录态失败，请改用网页端登录" = "Scanned, but saving sign-in failed. Please use web sign-in";
+"改用网页端登录" = "Use web sign-in instead";
+"汽水音乐未能提供播放地址：接口未返回数据（需要签名或登录态失效），请重新扫码登录后重试" = "Soda Music returned no stream URL (signing required or sign-in expired). Scan to sign in again and retry";
+"网页端登录：用另一台设备的抖音扫码，登录后点右上角「保存登录态」。" = "Web sign-in: scan with Douyin on another device, then tap Save Sign-in at top right";
+"请自备两台设备，用另一台设备的汽水音乐 App 扫码登录" = "Use two devices: scan with the Soda Music app on the other device";
+
+"QQ扫码" = "Scan with QQ";
+
+"微信扫码" = "Scan with WeChat";
+
+"登录方式" = "Sign-in method";
+
+"使用微信扫码登录 QQ音乐" = "Scan with WeChat to sign in to QQ Music";
+
+"使用 QQ 或微信扫码登录" = "Scan with QQ or WeChat to sign in";
+
+"打开 %@，扫一扫登录" = "Open %@ and scan to sign in";
+
+"等待 %@ 确认…" = "Waiting for %@ confirmation…";
+
+"请在 %@ 上确认" = "Please confirm in %@";
+
+"%@，请在 %@ 上确认" = "%@, please confirm in %@";
+
+"只有一台设备？截图二维码，到 %@ 的扫一扫里选择相册识别，然后回到这里即可" = "Only one device? Screenshot the QR code, recognize it from the album in %@'s scanner, then come back here";
+
+"抖音扫码被风控拦截，点刷新二维码重试，或改用网页端登录" = "Douyin QR sign-in was blocked by risk control. Tap Refresh QR code to retry, or use web sign-in";
+
+"抖音扫码" = "Douyin QR";
+
+"汽水扫码" = "Soda QR";
+
+"网页登录" = "Web sign-in";
+"播放条自动收起" = "Auto-Collapse Player Bar";
+"2秒" = "2s";
+"3秒" = "3s";
+"4秒" = "4s";
+"5秒" = "5s";
+"平台同步 + 本机统计" = "Synced + on-device stats";
+"平台同步的时长按播放次数 × 歌曲长度估算；网易云音乐只显示平台同步（Pinely 播放已计入），QQ音乐和汽水音乐再加上 Pinely 本机统计，合计为两者相加，本机播放若已同步到平台可能重复计算；同步不到的平台只显示本机统计。" = "Synced listening time is estimated as plays × track length; NetEase shows synced data only (Pinely playback already counts there), while QQ Music and Soda Music also add Pinely's on-device stats — the total is the sum of both, and on-device plays that already synced may be counted twice; platforms that cannot sync show on-device stats only.";
+"平台同步 %@ · %lld 次" = "Synced %@ · %lld plays";
+"本机统计 %@ · %lld 次" = "On-device %@ · %lld plays";
+"合计为两者相加；本机播放若已同步到平台可能重复计算。平台同步时长按播放次数 × 歌曲长度估算" = "Total is the sum of both; on-device plays that already synced may be counted twice. Synced time is estimated as plays × track length.";
+
+"导出本机统计备份" = "Export on-device stats backup";
+
+"导入本机统计备份" = "Import on-device stats backup";
+
+"本机统计备份" = "On-device stats backup";
+
+"把这台设备上的本机听歌记录导出成备份文件，换设备后在新设备导入即可合并；重复导入同一文件不会重复计算。" = "Export this device's on-device listening history as a backup file and import it on a new device to merge; importing the same file twice does not double-count.";
+
+"这不是 Pinely 本机听歌统计备份文件" = "This is not a Pinely on-device listening stats backup";
+
+"备份文件里没有听歌记录" = "The backup contains no listening history";
+
+"备份里的记录都已存在，没有新增" = "Everything in the backup already exists; nothing added";
+
+"已导入 %lld 条本机听歌记录" = "Imported %lld on-device listening records";
+
+"歌手加载失败" = "Failed to load artist";
+
+"%lld 张专辑" = "%lld albums";
+
+"QQ音乐、汽水音乐与 pyncmd 音源固定开启：取链失败时依次用QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐找替代链接" = "QQ Music, Soda Music and pyncmd sources are always on: when a link fails, alternatives are tried in QQ Music, Soda Music, pyncmd, Kugou/Kuwo order";
+
+"pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关" = "pyncmd supplies NetEase VIP tracks: without a NetEase VIP membership it is what lets you play VIP songs, so it is locked on";
+
+/* Support / bug report */
+"支持 / 赞赏" = "Support / Donate";
+"反馈 Bug" = "Report a Bug";
+"微信" = "WeChat";
+"支付宝" = "Alipay";
+"赞赏方式" = "Donation method";
+"Pinely 开源免费。如果它对你有帮助，欢迎自愿赞赏，支持后续开发。" = "Pinely is free and open source. If it helps you, voluntary donations support further development.";
+"微信扫一扫赞赏，长按图片可保存到相册" = "Scan with WeChat to donate; long-press to save to Photos";
+"USDT (TRON) 扫一扫，长按图片可保存到相册" = "Scan to send USDT (TRON); long-press to save to Photos";
+"收款地址" = "Receiving address";
+"复制地址" = "Copy address";
+"地址已复制" = "Address copied";
+"仅支持接收 TRON 资产" = "TRON assets only";
+"输入支付宝红包口令" = "Enter Alipay red-packet code";
+"备注（可选）" = "Note (optional)";
+"提交支付宝口令" = "Submit Alipay code";
+"口令会通过免费后端转发到作者邮箱，作者收到后自行领取。" = "The code is forwarded to the author's mailbox via a free backend for claiming.";
+"保存到相册" = "Save to Photos";
+"已保存到相册" = "Saved to Photos";
+"已提交，感谢支持！" = "Submitted — thank you!";
+"提示" = "Notice";
+"好" = "OK";
+"手机型号" = "Device model";
+"手机系统版本" = "System version";
+"联系方式（选填）" = "Contact (optional)";
+"QQ / 微信 / TG，方便联系复现" = "QQ / WeChat / TG, so we can follow up";
+"Bug 详细描述（必填）" = "Bug details (required)";
+"请描述具体异常现象与操作步骤（例如：在哪个页面、开启了什么功能后出现）" = "Describe what went wrong and the steps (e.g. which page, which feature was on)";
+"添加图片 / 视频" = "Add photos / videos";
+"添加文件 / 调试包" = "Add files / debug package";
+"上传截图 / 录屏 / 文件（必传至少 1 张截图，最多 6 个）" = "Screenshots / recordings / files (at least 1 screenshot, up to 6)";
+"提交反馈" = "Submit report";
+"反馈已提交，感谢！" = "Report submitted — thank you!";

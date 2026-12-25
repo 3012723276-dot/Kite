@@ -6,149 +6,158 @@
 
 <div align="center">
 
-<img src="docs/icon.png" width="140" alt="Kite" />
+<img src="docs/icon.png" width="140" alt="Pinely" />
 
-# Kite
+# Pinely
 
-**Kite — 原生 macOS 网易云音乐客户端**
+### 松下听歌
 
-SwiftUI 编写 · 直连网易云真实 API · Sparkle 自动更新
+**网易云音乐、QQ音乐、汽水音乐，一个软件听完。**
 
-[![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-blue?logo=apple)](#构建)
+Pinely 是为 iPhone 和 iPad 写的原生 SwiftUI 音乐客户端。三个平台的账号可以同时登录，歌单、我喜欢的音乐、搜索、漫游和听歌报告都收在一起——不用再为了听一首歌，在三个软件之间来回跳。
+
+[![Platform](https://img.shields.io/badge/platform-iOS%2016%2B-blue?logo=apple)](#安装)
 [![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)](Package.swift)
 [![License](https://img.shields.io/badge/license-LGPL--3.0--only-orange)](LICENSE)
 
-<table>
-  <tr>
-    <td><img src="docs/screenshot-home.png" alt="推荐" /></td>
-    <td><img src="docs/screenshot-nowplaying.png" alt="沉浸播放页" /></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshot-daily.png" alt="每日推荐" /></td>
-    <td><img src="docs/screenshot-lyrics.png" alt="歌词面板" /></td>
-  </tr>
-</table>
-
 </div>
+
+---
 
 ## 名字由来
 
-**Kite** 是一种乘风而行的生灵。古时，人们在旷野放纸鸢，看它乘旋风而起，仿佛要挣脱一切羁绊，却始终被一线牵着，不至迷失天外。原来，自由并非断线而去，而是心有所系，仍敢远行。
+图标是米白底上的一棵松树，黑色粗线条，一笔一笔勾出来。松树四季常青，不吵不闹；坐在树下放一首歌，一天的烦躁就慢慢安静下来。
 
-Kite 这个名字便由此而来。音乐本身亦如风：无形无质，却能托举人心。我希望这款软件能成为这样一只风筝，把云端之声，载入每个人心中的天空。这是我最向往的生活方式：不困于一隅，随风而行，却始终记得最初起飞的地方。
+**Pinely** 就是这个意思：松下听歌。
 
-风起，鸢飞；心动，乐起。
-## 功能
+Pinely 原名 Kite。
 
-- 🔐 **扫码登录** — 网易云 App 扫码，Cookie 本地持久化，自动续期
-- 🏠 **推荐** — 每日推荐、私人漫游、心动模式、推荐歌单、雷达歌单（私人雷达系列，按账号个性化）、排行榜、新碟上架、推荐歌手
-- 🧭 **精选** — 分类歌单（精品 / 官方 / 排行榜 / 场景分类）无限滚动
-- 🎵 **播放** — AVPlayer 引擎，标准 ~ Hi-Res 音质可选（黑胶 VIP 可播无损，自动回落），随机 / 单曲循环 / 列表循环，下一首播放队列，灰色歌曲识别
-- 🚗 **CarPlay（iOS，按需开启）** — Now Playing、分类音乐库、播放队列与搜索模板已写入二进制；激活需 [Apple 授权的 CarPlay 音频能力](https://developer.apple.com/contact/carplay/)，大多数账号不会被授予。默认关闭以保证开源源码树可直接编译，详见下方[启用 CarPlay](#启用-carplayios)
-- 🔓 **灰色歌曲解锁** — 原生实现 UnblockNeteaseMusic 核心音源（pyncmd / 酷我 / 酷狗），无版权或试听歌曲自动匹配第三方音源
-- 🖼 **沉浸播放页** — 封面取色渐变背景 + 大封面 + 大字同步歌词（点击播放条封面进入，Esc 退出）
-- 📻 **私人漫游** — 沉浸式 FM 页面，不喜欢 / 切歌
-- 📝 **歌词** — 侧边玻璃面板，逐行同步 + 翻译，点击跳转
-- 🪟 **桌面歌词** — LyricsX 风格悬浮置顶歌词（含翻译），可拖动、位置持久化，所有空间与全屏应用上可见
-- 📚 **音乐库** — 我喜欢的音乐、创建 / 收藏的歌单、收藏专辑、关注歌手、最近播放、音乐云盘
-- ✏️ **歌单管理** — 新建 / 删除 / 收藏歌单、添加 / 移除歌曲、红心
-- 🔍 **搜索** — 综合 / 单曲 / 歌手 / 专辑 / 歌单，热搜词占位
-- ⌨️ **系统集成** — 媒体键 / 控制中心（Now Playing）、听歌打卡、退出后恢复播放队列
-- ☁️ **iCloud 同步** — 多设备之间接续播放听歌状态、设置偏好及网易云登录登录态；基于 iCloud Drive 共享目录实现，无中心服务器（详见 [iCloud 同步说明](docs/icloud-sync/icloud-sync.md)）
-- 🌐 **多语言** — 简体中文与英文界面，跟随系统语言；Sparkle 更新说明双语
+## 它能做什么
+
+### 三个账号，一个软件
+
+- 网易云音乐、QQ音乐、汽水音乐**同时登录**，互不干扰
+- 网易云音乐：扫码登录 / 手机验证码
+- QQ音乐：QQ 扫码 / 微信扫码
+- 汽水音乐：抖音扫码 / 汽水扫码 / 网页登录
+- 「我的」页顶部可切换当前账号，各平台账号和会员标识一目了然
+- 登录态分开存在系统钥匙串里，不经过任何第三方服务器
+
+### 找歌不用换软件
+
+- 聚合搜索一次搜遍三个平台，也可以只搜某一个平台
+- 三个平台都有**综合 / 单曲 / 歌手 / 专辑 / 歌单**分类，综合页带歌手、专辑、歌单货架
+- 插件音源也能一起搜
+
+### 播放源和音质，按平台自己的规矩来
+
+- 播放页可切换**播放源**：同一首歌，换个平台继续听，后续歌曲也跟着走
+- 音质用各平台自己的档位，不套模板：
+  - 网易云音乐：标准 / 较高 / 极高 / 无损 / Hi-Res
+  - QQ音乐：标准 / NAC / HQ / SQ无损 / 臻品音质 / 臻品全景声
+  - 汽水音乐：按其自身档位
+- 选的音质放不了时，先在当前平台逐档降音质，全部不行才切音源，不会一言不合就跳到别的平台
+- pyncmd、酷狗/酷我音乐作为兜底音源：pyncmd 主要补网易云音乐会员歌曲——没有它，没开会员时这类歌在网易云音乐里听不了
+- 播放源顺序可在设置里拖拽调整
+
+### 歌单全部同步，还能自己攒
+
+- 三个平台**创建的歌单、收藏的歌单、我喜欢的音乐**全部同步进资料库，带平台标识
+- 最近播放三平台合并显示
+- **本地聚合歌单**：把三个平台的歌攒进同一个歌单，自己起名、换封面、写简介、手动排序，只存在本机
+- 本地歌单可导出 `.kiteplaylist` 备份，换设备导入恢复
+
+### 漫游，选哪个模式就听哪个模式
+
+- 汽水音乐全场景模式：默认 / 熟悉 / 新鲜 / DJ / 深夜 EMO / 驾车 / 抖音漫游 / Chill 放松 / 助眠 / 怀旧老歌 / 失恋 / 打游戏 / 快乐 / 洗澡 / 通勤 / 健身 / 电音 / 好运 / 图书馆 / 粤语 / 躺平
+- 模式是实实在在连着你的汽水音乐账号漫游的，不是拿歌单糊弄
+- 网易云音乐私人漫游、心动模式照常可用
+
+### 听歌报告，三家算在一起
+
+- 网易云音乐、QQ音乐、汽水音乐的听歌时长、次数、常听歌曲和歌手聚合显示
+- 网易云音乐显示平台同步数据；在 Pinely 里播放会同步增加网易云音乐的播放次数和时长
+- QQ音乐、汽水音乐为「平台同步 + 本机统计」相加，详情页拆开标注每一部分
+- 本机统计可导出 `.kitestats` 备份（不含账号凭据），换设备导入时合并去重，不重复计数
+
+### 界面细节
+
+- iPhone 横屏 Cover Flow：歌单墙和歌单里的歌曲都变成一张张封面，横屏时只留播放条贴在最下面
+- 底部播放条闲置自动收起，时间可在设置里选（2 / 3 / 4 / 5 秒或关闭）
+- 歌曲评论三平台聚合
+- 逐行同步歌词 + 翻译
+- 本地音乐、插件系统
+- 黑白配色随深色 / 浅色模式自动变换
 
 ## 安装
 
-要求 macOS 15+（Universal：Apple Silicon 与 Intel 均支持）。
+Pinely 是非官方客户端，不上架 App Store，也没有 TestFlight。iOS 版以**未签名 IPA** 形式发布（iOS 16+），用自己的 Apple ID 通过侧载工具签名安装：
 
-### Homebrew
+- [AltStore](https://altstore.io) / [SideStore](https://sidestore.io)
+- [Sideloadly](https://sideloadly.io)
+- Xcode 自行构建安装
 
-```bash
-brew install owo-network/brew/Kite --cask
-```
+更新时下载新 IPA 用同一工具重装即可，登录态、歌单和统计都会保留。
 
-### 手动下载
+当前处于测试版快速迭代阶段，功能以真机反馈为准逐轮修复，欢迎提 Issue。
 
-从 [Releases](https://github.com/missuo/Kite/releases/latest) 下载最新的
-`Kite-x.y.z.zip`，解压后拖入「应用程序」。
+## 从源码构建
 
-应用已使用 Developer ID 签名并通过 Apple 公证，内置 Sparkle 自动更新
-（菜单栏 Kite → 检查更新…）。
-
-### iOS / iPadOS（侧载）
-
-每次发版都会附带**无签名**的 `Kite-iOS-x.y.z.ipa`（iOS 16+）。Kite 是非官方客户端，不会上架 App Store 或 TestFlight，请用侧载工具以自己的 Apple ID 签名安装 —— [AltStore](https://altstore.io)、[SideStore](https://sidestore.io)、[Sideloadly](https://sideloadly.io) 或 Xcode 均可。iOS 26+ 的 Tab Bar 使用系统原生 Liquid Glass；iOS 16–25 则回退为仿制的玻璃栏。
-
-更新：iOS 应用无法自我替换。设置 → 关于 → **检查更新** 会提示是否有新版本并给出下载链接，下载新 IPA 后用同一工具重新安装即可，登录状态与设置会保留。AltStore / SideStore 也可通过 source 自动追踪发布：添加源地址 <https://github.com/missuo/Kite/releases/latest/download/altstore.json>，之后每次发版都会自动出现在更新列表里。
-
-#### 应用内自动更新（仅限 TrollStore / 巨魔）
-
-在装有 **[TrollStore](https://github.com/opa334/TrollStore)（巨魔）** 的设备上，Kite 可自我更新：设置 → 关于 → **检查更新**（启动时也会检查）会带进度圆环下载新 IPA，并通过 `apple-magnifier://install?url=…` 移交给 TrollStore 一键自动安装 —— 与 Dopamine 的机制相同。此功能**仅在 TrollStore 下可用**：普通 AltStore/SideStore 侧载版以个人证书签名，没有在设备上安装 IPA 的权限，因此会降级为打开发布页手动重新侧载。
-
-### 启用 CarPlay（iOS）
-
-CarPlay 的实现代码已完整存在于 `Sources/Kite/Core/CarPlay/`，但**默认构建完全不包含 CarPlay**：既没有 `com.apple.developer.carplay-audio` entitlement，也没有 `UISupportsCarPlay` 和 CarPlay scene 声明。该 entitlement 需要先向 Apple 提交 CarPlay 音频应用[申请](https://developer.apple.com/contact/carplay/)并获批，未授权就打开会导致签名失败：
-
-> Entitlement com.apple.developer.carplay-audio not found and could not be
-> included in profile.
-
-因此 CarPlay 改为一条命令按需开启：
+需要 macOS 与 Xcode 26+（Swift 6.2）。
 
 ```bash
-make configure-carplay   # 开启
-make configure           # 切回默认的无 CarPlay 构建
+make configure        # 默认 iOS 配置（CarPlay 关闭，见下）
+open ios/KiteIOS.xcworkspace
 ```
 
-`make configure-carplay` 会基于 `Config/Info.plist` 与 `Config/KiteIOS.entitlements` 派生出带 CarPlay 的副本放进 `ios/Config/Generated/`，再写一个 `ios/Config/CarPlay.local.xcconfig` 把构建指过去。这三个文件都不纳入 git，且**完全不改动 Xcode 工程文件** —— 开启 CarPlay 后 `git status` 依然干净，不会产生任何需要 review 的 diff。
+在 Xcode 里选 iPhone / iPad 目标构建运行即可。
 
-拿到 Apple 授权后：
+CarPlay 代码在仓库里，但默认构建不包含：它的 entitlement 需要 Apple 单独批准，未获批的账号带上会签名失败。拿到授权后运行 `make configure-carplay` 开启，`make configure` 切回默认。
 
-1. 在 [Apple Developer → Identifiers](https://developer.apple.com/account/resources/identifiers/list) 为你的 App ID 勾选 **CarPlay (Audio)** 能力。
-2. 重新生成 provisioning profile 以携带新能力。
-3. 执行 `make configure-carplay`。
-4. `Cmd + Shift + K` 清理后在真机重新构建。
+## 数据与隐私
 
-没有车也可以测试：Xcode ▸ Open Developer Tool ▸ Simulator，然后 I/O ▸ External Displays ▸ CarPlay。
+- 不设第三方 API 服务器：请求从你的设备直连各平台接口
+- 登录凭据只存在系统钥匙串
+- 本地聚合歌单和本机听歌统计只存在本机，导出备份文件不含账号凭据
+- 能听什么歌、什么音质，取决于你自己各平台账号的会员与版权状态
 
-## 构建
+## 说明
 
-要求 macOS 15+、Xcode 26+。
+Pinely 与网易云音乐、QQ音乐、汽水音乐及其所属公司无任何关联。音乐数据与版权归各平台所有。平台接口随时可能变化，某个功能突然失效时，通常是接口变了，提个 Issue 就好。
 
-```bash
-swift build                    # 编译
-Scripts/build-app.sh           # 打包 .app（输出 .build/app/Kite.app）
-Scripts/compile_and_run.sh     # 杀进程 → 重新打包 → 启动
+## 上游项目
+
+Pinely 是基于以下两个上游项目做完善和修改的：
+
+- [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)
+- [missuo/kumone](https://github.com/missuo/kumone)
+
+## 致谢
+
+Pinely 以 Swift 原生编写，未复制以下项目代码，但参考了它们的设计与实现思路：
+
+- [YesPlayMusic](https://github.com/qier222/YesPlayMusic)（MIT）— 网易云音乐功能与接口行为参考
+- [kaset](https://github.com/sozercan/kaset)（MIT）— UI 设计与 SwiftPM 组织参考
+- [UnblockNeteaseMusic/server](https://github.com/UnblockNeteaseMusic/server)（LGPL-3.0-only）— 灰色歌曲音源匹配思路参考
+- [LyricsX](https://github.com/ddddxxx/LyricsX)（MPL-2.0）— 桌面歌词设计参考
+
+## 协议
+
+[LGPL-3.0-only](LICENSE) 开源，随附 [GPL-3.0](COPYING) 文本。仅供学习与个人使用。
+
+## 支持 Pinely
+
+Pinely 开源免费。如果它对你有帮助，欢迎自愿捐赠，支持后续开发。
+
+<p>
+  <img src="docs/support-wechat.jpg" alt="微信赞赏码" width="260">
+  <img src="docs/support-usdt-tron.jpg" alt="USDT (TRON) 收款码" width="260">
+</p>
+
+微信扫一扫 · USDT (TRON) 扫一扫
+
+USDT (TRON) 收款地址：
+
 ```
-
-## 架构
-
+TXdSsrdn1dSqbfXipB8wwKUUtyJkyivbf3
 ```
-Sources/Kite/
-├── Core/
-│   ├── API/            # NeteaseCrypto（weapi/eapi 加密）、NeteaseClient（传输 + Cookie）、NeteaseAPI（约 50 个端点）
-│   ├── Models/         # 统一 Track 模型（兼容新旧两种 JSON 格式）、歌词解析器
-│   ├── Player/         # PlayerService（队列 / 随机 / 循环 / FM / URL 解析）、UnblockService、NowPlayingManager
-│   ├── Storage/        # AccountStore、SettingsManager、两级图片缓存
-│   └── Sync/           # SyncService（跨设备接续播放、偏好设置及登录态同步，基于 iCloud Drive）
-├── DesignSystem/       # 设计 token、按钮样式（hover 缩放 / 行高亮 / chip）、骨架屏、卡片、跑马灯、封面取色
-└── Features/           # 各页面 + 播放条 + 沉浸播放页 + 歌词/队列面板
-```
-
-不依赖任何第三方 API 服务器：weapi（AES-CBC 双层 + RSA）与 eapi（AES-ECB + MD5 摘要）加密为原生 Swift 实现，请求直达 `music.163.com` / `interface.music.163.com`。
-
-## 相关项目
-
-想要 **tvOS** 版本？欢迎使用我朋友 Svend 维护的 [Sonimbus](https://github.com/gee1k/sonimbus) —— 一个 Apple TV 上的网易云音乐客户端。
-
-## Credits
-
-Kite 是从零编写的 Swift 实现，未复制以下项目的代码，但深度参考了它们的设计与实现思路，在此致谢：
-
-- [YesPlayMusic](https://github.com/qier222/YesPlayMusic)（MIT，© qier222）— 功能设计、网易云 API 端点与行为逻辑的参考
-- [kaset](https://github.com/sozercan/kaset)（MIT，© sozercan）— UI 设计系统、动效与 SwiftPM 打包方案的参考
-- [UnblockNeteaseMusic/server](https://github.com/UnblockNeteaseMusic/server)（LGPL-3.0-only）— 灰色歌曲第三方音源的接口与匹配策略参考（`UnblockService.swift` 为独立的 Swift 重新实现）
-- [LyricsX](https://github.com/ddddxxx/LyricsX)（MPL-2.0，© ddddxxx）— 桌面歌词窗口的设计参考（窗口配置、屏幕比例定位；`DesktopLyrics.swift` 为独立的 SwiftUI 实现）
-
-## 协议与说明
-
-本项目以 [LGPL-3.0-only](LICENSE) 协议开源（随附 [GPL-3.0](COPYING) 文本）。仅供学习交流，音乐数据与版权归网易云音乐及各音源平台所有。不支持下载、无社交功能。

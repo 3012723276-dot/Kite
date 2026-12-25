@@ -25,6 +25,9 @@
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <!-- Long-pressing a support QR code saves it to Photos. -->
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>将赞赏收款码保存到相册</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

@@ -1,15 +1,35 @@
 import Foundation
 
 enum AudioSourceID: String, CaseIterable, Hashable {
+    case qqmusic
+    case qishui
     case pyncmd
     case kugou
     case kuwo
 
+    /// Fixed fallback priority (Beta14): QQ音乐, then 汽水音乐,
+    /// then pyncmd, then 酷狗/酷我. Settings lists the switches
+    /// in this order and UnblockService collects results in it.
+    static let priorityOrder: [AudioSourceID] = [
+        .qqmusic, .qishui, .pyncmd, .kugou, .kuwo,
+    ]
+
+    /// QQ音乐/汽水音乐/pyncmd are locked on: their switches in
+    /// Settings are greyed out and the set always contains them,
+    /// so a failed native resolve always tries them first
+    /// (see `priorityOrder`) as fallback. pyncmd supplies
+    /// NetEase VIP tracks, so without it non-VIP accounts
+    /// cannot play them — it must stay on.
+    static let locked: Set<AudioSourceID> = [.qqmusic, .qishui, .pyncmd]
+    var isLocked: Bool { Self.locked.contains(self) }
+
     var displayName: String {
         switch self {
         case .pyncmd: return "pyncmd"
-        case .kugou: return String(localized: "酷狗音乐")
-        case .kuwo: return String(localized: "酷我音乐")
+        case .kugou: return AppLanguageBundle.localizedString("酷狗音乐")
+        case .kuwo: return AppLanguageBundle.localizedString("酷我音乐")
+        case .qqmusic: return AppLanguageBundle.localizedString("QQ音乐")
+        case .qishui: return AppLanguageBundle.localizedString("汽水音乐")
         }
     }
 }

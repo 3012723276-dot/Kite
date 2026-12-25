@@ -328,7 +328,7 @@ struct LoginSheet: View {
                         Text("登录")
                     }
                 }
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity).padding(.vertical, 13)
                 .background(
                     Capsule().fill(canLogin ? AnyShapeStyle(Theme.accentGradient)

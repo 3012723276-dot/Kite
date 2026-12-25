@@ -1,7 +1,21 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
+    #if os(iOS)
+    /// Monochrome accent on iPhone/iPad (0.1.7-Beta9): black in light
+    /// mode, white in dark mode (`Color.primary` is trait-dynamic).
+    static let accent = Color.primary
+    static let accentDeep = Color.primary.opacity(0.72)
+
+    static let accentGradient = LinearGradient(
+        colors: [Color.primary, accentDeep],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    #else
     /// NetEase red, tuned slightly warmer for macOS.
     static let accent = Color(red: 0.925, green: 0.286, blue: 0.286) // #EC4949
     static let accentDeep = Color(red: 0.788, green: 0.161, blue: 0.161) // #C92929
@@ -10,6 +24,45 @@ enum Theme {
         colors: [Color(red: 0.973, green: 0.357, blue: 0.357), accentDeep],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
+    #endif
+
+    /// Formerly the blue accent (beta3 update sheet, Beta7 global);
+    /// Beta9 makes it monochrome on iOS like `accent`. macOS keeps blue.
+    #if os(iOS)
+    static let updateBlue = Color.primary
+    static let updateBlueGradient = LinearGradient(
+        colors: [Color.primary, Color.primary.opacity(0.72)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    /// Foreground that stays readable on an accent-filled surface:
+    /// white on the light-mode black fill, black on the dark-mode
+    /// white fill.
+    static let onAccent = Color(UIColor.systemBackground)
+    #else
+    static let updateBlue = Color.blue
+    static let updateBlueGradient = LinearGradient(
+        colors: [Color(red: 0.35, green: 0.62, blue: 1.0), Color.blue],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let onAccent = Color.white
+    #endif
+
+    /// Blue kept only where explicitly specified (0.1.7-Beta10):
+    /// the version-update sheet, the bottom tab bar's selected item,
+    /// the My tab's Downloaded/Library row icons, the account
+    /// switcher's Add Account row, the now-playing bottom
+    /// controls' active state, and the roaming
+    /// page's Start Roaming button. Everything else follows the
+    /// monochrome accent; do not use this as a general accent.
+    static let specifiedBlue = Color.blue
+    static let specifiedBlueGradient = LinearGradient(
+        colors: [Color(red: 0.35, green: 0.62, blue: 1.0), Color.blue],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
+    /// Liked/favorite hearts stay red on every platform, independent
+    /// of the monochrome accent.
+    static let favoriteRed = Color.red
 
     enum Radius {
         static let badge: CGFloat = 4

@@ -59,7 +59,7 @@ final class HomeViewModel: ObservableObject {
             await loadRadarPlaylists()
         }
 
-        state = playlists.isEmpty && newAlbums.isEmpty ? .error(String(localized: "网络连接失败")) : .loaded
+        state = playlists.isEmpty && newAlbums.isEmpty ? .error(AppLanguageBundle.localizedString("网络连接失败")) : .loaded
     }
 
     func reload(loggedIn: Bool) async {
@@ -84,7 +84,7 @@ final class HomeViewModel: ObservableObject {
             guard let brief = briefs[id] else { return nil }
             // Names arrive as "今天从《…》听起|私人雷达" — split into title/subtitle.
             let parts = (brief.name ?? "").components(separatedBy: "|")
-            let title = parts.count > 1 ? parts.last! : (brief.name ?? String(localized: "雷达歌单"))
+            let title = parts.count > 1 ? parts.last! : (brief.name ?? AppLanguageBundle.localizedString("雷达歌单"))
             let subtitle = parts.count > 1 ? parts.dropLast().joined(separator: "|") : nil
             return RadarPlaylist(id: id, title: title, subtitle: subtitle, coverURL: brief.coverImgUrl)
         }
@@ -104,6 +104,7 @@ final class HomeViewModel: ObservableObject {
 }
 
 struct HomeView: View {
+    @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
     @StateObject private var model = HomeViewModel.shared
@@ -122,11 +123,63 @@ struct HomeView: View {
                 loadedBody
             }
         }
-        .navigationTitle("推荐")
+        .navigationTitle(AppLanguageBundle.localizedString("推荐"))
         .task(id: account.isLoggedIn) {
             await model.load(loggedIn: account.isLoggedIn)
         }
     }
+
+    #if os(iOS)
+    private var multiPlatformShelf: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "多平台")
+                .padding(.horizontal, Theme.Layout.contentInset)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    homePlatformCard(destination: .qqBrowse, title: "QQ音乐",
+                                     subtitle: "排行榜与歌单",
+                                     systemImage: "music.note")
+                    homePlatformCard(destination: .qishuiScenes, title: "汽水场景",
+                                     subtitle: "按场景听歌",
+                                     systemImage: "drop.fill")
+                    homePlatformCard(destination: .crossPlatformFavorites,
+                                     title: "跨平台收藏", subtitle: "各平台喜欢的歌",
+                                     systemImage: "heart.circle.fill")
+                    homePlatformCard(destination: .platformAccounts,
+                                     title: "平台账号", subtitle: "QQ与插件平台",
+                                     systemImage: "person.2.fill")
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    private func homePlatformCard(destination: Destination,
+                                  title: LocalizedStringKey,
+                                  subtitle: LocalizedStringKey,
+                                  systemImage: String) -> some View {
+        NavigationLink(value: destination) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Theme.accent)
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 128, alignment: .leading)
+            .padding(12)
+            .background(.primary.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.large,
+                                             style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
 
     private var loadingBody: some View {
         VStack(alignment: .leading, spacing: 32) {
@@ -153,6 +206,11 @@ struct HomeView: View {
                 featureCards
                     .padding(.top, 8)
             }
+
+            #if os(iOS)
+            // Stage 5: aggregate multi-platform entry shelf.
+            multiPlatformShelf
+            #endif
 
             if !model.recommendPlaylists.isEmpty {
                 Shelf(title: "推荐歌单", rowHeight: Theme.Layout.coverShelfHeight) {
@@ -280,18 +338,18 @@ struct HomeView: View {
         guard let likedList = account.likedSongsPlaylist else { return }
         Task {
             guard let seed = account.likedTrackIDs.randomElement() else {
-                ToastCenter.shared.show(String(localized: "先收藏一些喜欢的歌曲吧"))
+                ToastCenter.shared.show(AppLanguageBundle.localizedString("先收藏一些喜欢的歌曲吧"))
                 return
             }
             do {
                 let tracks = try await NeteaseAPI.intelligenceList(songID: seed, playlistID: likedList.id)
                 guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
+                    ToastCenter.shared.show(AppLanguageBundle.localizedString("心动模式暂时不可用"))
                     return
                 }
                 player.play(tracks: tracks, source: .playlist(likedList.id),
                             context: .heartbeat)
-                ToastCenter.shared.show(String(localized: "已开启心动模式"))
+                ToastCenter.shared.show(AppLanguageBundle.localizedString("已开启心动模式"))
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
             }

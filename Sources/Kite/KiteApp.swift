@@ -15,7 +15,7 @@ public struct KiteApp: App {
     public init() {}
 
     public var body: some Scene {
-        Window("Kite", id: "main") {
+        Window("Pinely", id: "main") {
             MainWindow()
                 .environmentObject(player)
                 .environmentObject(account)

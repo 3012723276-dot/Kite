@@ -435,7 +435,11 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil) {
+              context: PlayContext? = nil,
+              preserveTrackSources: Bool = false) {
+        // Accepted for signature parity with the iOS player (shared UI
+        // passes it); macOS has no playback-source rerouting yet.
+        _ = preserveTrackSources
         guard !tracks.isEmpty else { return }
         if let context { recordRecent(context) }
         isFMMode = false
@@ -3118,21 +3122,21 @@ final class PlayerService: ObservableObject {
     /// point playback actually begins — the cache-hit path and the streaming
     /// path both reach it, and `startPlaying` clears the flag.
     private func scrobbleStartIfNeeded(_ track: Track) {
-        guard !startScrobbled else { return }
+        guard !startScrobbled,
+              PlaybackReporter.target(for: track) != .none else { return }
         startScrobbled = true
-        let tid = track.id
-        let sid = source.sourceID
-        Task.detached { await NeteaseAPI.scrobbleStart(trackID: tid, sourceID: sid) }
+        PlaybackReporter.reportStart(track: track,
+                                     neteaseSourceID: source.sourceID)
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
         guard let track = currentTrack, !scrobbled, progress > 1 else { return }
         scrobbled = true
-        let seconds = completed ? Int(duration) : Int(progress)
-        let sourceID = source.sourceID
-        Task.detached {
-            await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: seconds)
-        }
+        let seconds = PlaybackReporter.reportSeconds(
+            progress: progress, duration: duration, completed: completed)
+        PlaybackReporter.reportFinish(track: track,
+                                      neteaseSourceID: source.sourceID,
+                                      seconds: seconds)
     }
 
     // MARK: - Shuffle helpers

@@ -11,6 +11,21 @@ final class NowPlayingManager {
     private var artworkTask: Task<Void, Never>?
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
+    /// The track `info` currently describes, kept so the lock-screen
+    /// lyric line can rewrite title / artist without a service round-trip.
+    private var metadataTrack: Track?
+
+    // Lock-screen lyric line timing (iOS): the freshest position handed to
+    // updateElapsed, its wall-clock stamp and rate. Between position
+    // updates the current position is interpolated from these, so a line
+    // change is never computed from a position up to half a second old.
+    private var lastElapsedValue: TimeInterval = 0
+    private var lastElapsedStamp = Date()
+    private var lastRate: Double = 0
+    /// Signature of the last title/artist/lyrics combination pushed to
+    /// the system, so the refresh timer only writes on a real change.
+    private var lastPushedSignature = ""
+    private var lineTimer: Timer?
 
     private init() {}
 
@@ -119,6 +134,101 @@ final class NowPlayingManager {
                 }
             }
             .store(in: &playbackStateCancellables)
+
+        // Lock-screen lyrics (0.1.7): hand the parsed lyrics to the system
+        // player through the standard lyrics metadata key, so they appear
+        // in the system player's lyrics page (the expanded player on the
+        // lock screen and in Control Center). Lyrics load after the track
+        // metadata is set, hence a subscription rather than doing this in
+        // updateMetadata alone.
+        player.$lyrics
+            .sink { [weak self] _ in self?.refreshSystemLyrics() }
+            .store(in: &playbackStateCancellables)
+        player.lyricsCursor.$activeIndex
+            .sink { [weak self] _ in self?.refreshSystemLyrics() }
+            .store(in: &playbackStateCancellables)
+        SettingsManager.shared.$lockScreenLyrics
+            .sink { [weak self] _ in self?.refreshSystemLyrics() }
+            .store(in: &playbackStateCancellables)
+
+        #if os(iOS)
+        // Re-derive the lock-screen lyric line five times a second from
+        // the interpolated position; the write itself is signature-gated,
+        // so this costs nothing while the line is unchanged.
+        lineTimer?.invalidate()
+        lineTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshSystemLyrics() }
+        }
+        #endif
+    }
+
+    /// Publishes (or withdraws) the lyrics in the now-playing info,
+    /// according to the 锁屏歌词 setting. Also called at the end of
+    /// updateMetadata, which rebuilds `info` from scratch.
+    ///
+    /// On iOS this also drives the lock-screen lyric line, QQ Music style:
+    /// the system card renders exactly two text lines (title / artist) and
+    /// cannot be customized, so while the setting is on the title carries
+    /// "Song — Artist" and the artist slot carries the current lyric line,
+    /// updated as the cursor moves. Songs without lyrics keep the standard
+    /// title / artist display.
+    func refreshSystemLyrics() {
+        refreshSystemLyrics(push: true)
+    }
+
+    private func refreshSystemLyrics(push: Bool) {
+        guard !info.isEmpty else { return }
+        let enabled = SettingsManager.shared.lockScreenLyrics
+        if enabled, let lyrics = player?.lyrics, !lyrics.isEmpty {
+            info[MPMediaItemPropertyLyrics] =
+                lyrics.lines.map(\.text).joined(separator: "\n")
+        } else {
+            info[MPMediaItemPropertyLyrics] = nil
+        }
+        #if os(iOS)
+        if let track = metadataTrack {
+            var lyricLine: String? = nil
+            if enabled, let lyrics = player?.lyrics, !lyrics.isEmpty {
+                // Derive the line from the playback position, the same
+                // source the immersive lyrics view uses, so the lock
+                // screen cannot drift from what the app shows. (The shared
+                // lyrics cursor is fed by the engine's raw timeline, which
+                // lags the heard position and does not recover cleanly
+                // after a seek.) The position is interpolated between the
+                // service's position updates and given a slightly larger
+                // lead than the in-app view's 0.2, to absorb the time the
+                // system needs to render the change on the lock screen.
+                let interpolated = lastElapsedValue
+                    + (lastRate > 0 ? Date().timeIntervalSince(lastElapsedStamp) * lastRate : 0)
+                let position = max(interpolated, player?.clock.progress ?? 0) + 0.35
+                let index = lyrics.activeIndex(at: position)
+                    ?? player?.lyricsCursor.activeIndex
+                if let index, lyrics.lines.indices.contains(index) {
+                    let text = lyrics.lines[index].text
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    lyricLine = text.isEmpty ? nil : text
+                }
+            }
+            if let lyricLine {
+                info[MPMediaItemPropertyTitle] = "\(track.name) — \(track.artistNames)"
+                info[MPMediaItemPropertyArtist] = lyricLine
+            } else {
+                info[MPMediaItemPropertyTitle] = track.name
+                info[MPMediaItemPropertyArtist] = track.artistNames
+            }
+        }
+        #endif
+        if push {
+            let signature = [
+                info[MPMediaItemPropertyTitle] as? String ?? "",
+                info[MPMediaItemPropertyArtist] as? String ?? "",
+                info[MPMediaItemPropertyLyrics] != nil ? "L" : "",
+            ].joined(separator: "|")
+            if signature != lastPushedSignature {
+                lastPushedSignature = signature
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+        }
     }
 
     /// Reflects the current track's hearted state on the like command.
@@ -132,6 +242,11 @@ final class NowPlayingManager {
     }
 
     func updateMetadata(for track: Track, duration: TimeInterval) {
+        metadataTrack = track
+        lastElapsedValue = 0
+        lastElapsedStamp = Date()
+        lastRate = 0
+        lastPushedSignature = ""
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -146,6 +261,7 @@ final class NowPlayingManager {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = .playing
         refreshLikeState()
+        refreshSystemLyrics()
 
         artworkTask?.cancel()
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
@@ -165,8 +281,19 @@ final class NowPlayingManager {
     }
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
+        lastElapsedValue = elapsed
+        lastElapsedStamp = Date()
+        lastRate = rate
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        #if os(iOS)
+        // Re-derive the lock-screen lyric line on every position update
+        // (about twice a second while playing, and on every seek), so it
+        // stays glued to the app's lyrics even if a cursor event was
+        // missed. The write below publishes it together with the new
+        // elapsed time.
+        refreshSystemLyrics(push: false)
+        #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
     }
@@ -175,6 +302,9 @@ final class NowPlayingManager {
         artworkTask?.cancel()
         artworkTask = nil
         info = [:]
+        metadataTrack = nil
+        lastPushedSignature = ""
+        lastRate = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
         MPRemoteCommandCenter.shared().likeCommand.isActive = false

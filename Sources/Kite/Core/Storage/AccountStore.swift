@@ -70,7 +70,13 @@ final class AccountStore: ObservableObject {
             guard generation == bootstrapGeneration, binding == NeteaseClient.shared.authenticationFingerprint else { return }
             applyProfile(fetched, binding: binding)
             saveSnapshot()
+            RunLogStore.shared.log(String(localized: "登录状态已恢复"), category: "account")
         } catch {
+            RunLogStore.shared.log(
+                String(localized: "登录状态恢复失败：\(error.localizedDescription)"),
+                level: .warning,
+                category: "account"
+            )
             return
         }
         await refreshLibrary()

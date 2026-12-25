@@ -2,6 +2,7 @@ import SwiftUI
 
 
 struct PlaylistDetailView: View {
+    @EnvironmentObject private var settings: SettingsManager
     let playlistID: Int
     var isLikedList = false
     var recommendationContext: RecommendationContext?
@@ -12,6 +13,7 @@ struct PlaylistDetailView: View {
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showFullDescription = false
     #if os(iOS)
     @State private var showSearch = false
@@ -34,6 +36,17 @@ struct PlaylistDetailView: View {
         return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
         #else
         return false
+        #endif
+    }
+
+    /// Beta17: iPhone landscape shows playlist tracks as a
+    /// Cover Flow, same wall as the playlist flow.
+    private var showsTrackCoverFlow: Bool {
+        #if os(iOS)
+        settings.coverFlowEnabled && verticalSizeClass == .compact
+            && !isSearchActive
+        #else
+        false
         #endif
     }
 
@@ -79,6 +92,7 @@ struct PlaylistDetailView: View {
                                     searchFocused = true
                                 } label: {
                                     Label("在歌单内查找", systemImage: "magnifyingglass")
+                                        .foregroundStyle(.primary)
                                 }
                                 Menu {
                                     Picker("排序方式", selection: $model.sortOrder) {
@@ -88,10 +102,13 @@ struct PlaylistDetailView: View {
                                     }
                                 } label: {
                                     Label("排序方式", systemImage: "arrow.up.arrow.down")
+                                .foregroundStyle(.primary)
                                 }
                             } label: {
                                 Label("更多", systemImage: "ellipsis")
+                                .foregroundStyle(.primary)
                             }
+                            .tint(.primary)
                             .accessibilityIdentifier("likedSongsMenu")
                         }
                     }
@@ -132,8 +149,33 @@ struct PlaylistDetailView: View {
             }
         }
         .clipped()
-        .navigationTitle(model.detail?.name ?? String(localized: "歌单"))
+        .navigationTitle(model.detail?.name ?? AppLanguageBundle.localizedString("歌单"))
         #else
+        Group {
+            if showsTrackCoverFlow,
+               model.loadedScope == account.offlineScope,
+               model.detail != nil, !model.filteredTracks.isEmpty {
+                TrackCoverFlowView(tracks: model.filteredTracks) { index in
+                    let tracks = model.filteredTracks
+                    player.play(tracks: tracks, source: .playlist(playlistID),
+                                startAt: tracks[index],
+                                context: model.detail.map {
+                                    .playlist(id: playlistID, name: $0.name)
+                                })
+                }
+            } else {
+                playlistScrollView
+            }
+        }
+        .detailArtworkBackground(coverURLString: model.detail?.coverImgUrl)
+        .navigationTitle(isSearchActive ? AppLanguageBundle.localizedString("搜索歌单内歌曲") : (showsTrackCoverFlow ? (model.detail?.name ?? "") : ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
+    }
+
+    #if os(iOS)
+    private var playlistScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: isCompact ? 16 : 20) {
                 playlistContents
@@ -153,11 +195,8 @@ struct PlaylistDetailView: View {
             }
             #endif
         }
-        .navigationTitle(isSearchActive ? String(localized: "搜索歌单内歌曲") : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.interactively)
-        #endif
     }
+    #endif
 
     #if os(macOS)
     private func desktopFooterHeight(_ detail: PlaylistDetail) -> CGFloat {
@@ -170,7 +209,15 @@ struct PlaylistDetailView: View {
     #endif
 
     private func trackList(_ tracks: [Track], layout: TrackListView.Layout = .stack) -> some View {
-        TrackListView(
+        #if os(iOS)
+        // Stage 3: iPad (regular width) shows playlist tracks in two
+        // columns; iPhone and search results keep the single column.
+        let resolvedLayout: TrackListView.Layout =
+            (!isCompact && !isSearchActive) ? .twoColumns : layout
+        #else
+        let resolvedLayout = layout
+        #endif
+        return TrackListView(
             tracks: tracks,
             privileges: model.privileges,
             source: .playlist(playlistID),
@@ -179,7 +226,7 @@ struct PlaylistDetailView: View {
             onRemoved: { track in Task { await model.remove(track) } },
             recommendationContext: recommendationContext,
             onRecommendationReduced: { model.replaceRecommendation($0, with: $1) },
-            layout: layout
+            layout: resolvedLayout
         )
     }
 
@@ -272,7 +319,7 @@ struct PlaylistDetailView: View {
             }
             .padding(.vertical, 12)
         } else if model.tracks.isEmpty {
-            Text(detail.trackCount == 0 ? String(localized: "歌单暂无歌曲") : String(localized: "联网后载入歌曲"))
+            Text(detail.trackCount == 0 ? AppLanguageBundle.localizedString("歌单暂无歌曲") : AppLanguageBundle.localizedString("联网后载入歌曲"))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
@@ -312,7 +359,7 @@ struct PlaylistDetailView: View {
                     .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
+                    Text(isLikedList ? AppLanguageBundle.localizedString("我喜欢的音乐") : detail.name)
                         .font(.system(size: 16, weight: .bold))
                         .lineLimit(3)
 
@@ -356,7 +403,7 @@ struct PlaylistDetailView: View {
                                 .font(.system(size: 14))
                                 .padding(20)
                         }
-                        .navigationTitle("歌单简介")
+                        .navigationTitle(AppLanguageBundle.localizedString("歌单简介"))
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
@@ -380,7 +427,7 @@ struct PlaylistDetailView: View {
                         Text("播放全部 (\(playable.count))")
                     }
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(Theme.accentGradient, in: Capsule())
@@ -428,7 +475,7 @@ struct PlaylistDetailView: View {
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(isLikedList ? String(localized: "我喜欢的音乐") : String(localized: "歌单"))
+                Text(isLikedList ? AppLanguageBundle.localizedString("我喜欢的音乐") : AppLanguageBundle.localizedString("歌单"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
@@ -490,7 +537,7 @@ struct PlaylistDetailView: View {
             } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(Theme.accentGradient, in: Capsule())
@@ -514,7 +561,7 @@ struct PlaylistDetailView: View {
                 Button {
                     toggleSubscribe(detail)
                 } label: {
-                    Label(detail.subscribed ? String(localized: "已收藏") : String(localized: "收藏"),
+                    Label(detail.subscribed ? AppLanguageBundle.localizedString("已收藏") : AppLanguageBundle.localizedString("收藏"),
                           systemImage: detail.subscribed ? "checkmark" : "plus")
                         .font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 14)
@@ -561,11 +608,11 @@ struct PlaylistDetailView: View {
             do {
                 let tracks = try await NeteaseAPI.intelligenceList(songID: seed.id, playlistID: playlistID)
                 guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
+                    ToastCenter.shared.show(AppLanguageBundle.localizedString("心动模式暂时不可用"))
                     return
                 }
                 player.play(tracks: tracks, source: .playlist(playlistID), context: .heartbeat)
-                ToastCenter.shared.show(String(localized: "已开启心动模式"))
+                ToastCenter.shared.show(AppLanguageBundle.localizedString("已开启心动模式"))
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
             }

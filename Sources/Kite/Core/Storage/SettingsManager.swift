@@ -1,31 +1,58 @@
+import ObjectiveC
 import SwiftUI
 
 enum AudioQuality: String, CaseIterable, Identifiable {
+    // Declaration order is the shared ladder order (selectedTier,
+    // offline-cache ranking). The QQ-only tiers sit at their QQ
+    // rank: NAC between 标准 and HQ, 臻品音质 / 臻品全景声 above
+    // Hi-Res. They are only offered for QQ音乐 (see
+    // PlaybackSourceID.qualityTiers); other platforms map them
+    // down via `neteaseLevel`.
     case standard
+    case nac
     case higher
     case exhigh
     case lossless
     case hires
+    case zhenpin
+    case atmos
+
+    /// NetEase `level` parameter for this tier: QQ-only tiers map
+    /// to the nearest NetEase rung instead of sending a level
+    /// NetEase does not know.
+    var neteaseLevel: String {
+        switch self {
+        case .nac: return AudioQuality.standard.rawValue
+        case .zhenpin, .atmos: return AudioQuality.hires.rawValue
+        default: return rawValue
+        }
+    }
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .standard: return String(localized: "标准")
-        case .higher: return String(localized: "较高")
-        case .exhigh: return String(localized: "极高")
-        case .lossless: return String(localized: "无损")
+        case .standard: return AppLanguageBundle.localizedString("标准")
+        case .nac: return "NAC"
+        case .higher: return AppLanguageBundle.localizedString("较高")
+        case .exhigh: return AppLanguageBundle.localizedString("极高")
+        case .lossless: return AppLanguageBundle.localizedString("无损")
         case .hires: return "Hi-Res"
+        case .zhenpin: return AppLanguageBundle.localizedString("臻品音质")
+        case .atmos: return AppLanguageBundle.localizedString("臻品全景声")
         }
     }
 
     var badge: String {
         switch self {
-        case .standard: return String(localized: "标准")
-        case .higher: return String(localized: "较高")
-        case .exhigh: return String(localized: "极高")
-        case .lossless: return String(localized: "无损")
-        case .hires: return String(localized: "高解析")
+        case .standard: return AppLanguageBundle.localizedString("标准")
+        case .nac: return "NAC"
+        case .higher: return AppLanguageBundle.localizedString("较高")
+        case .exhigh: return AppLanguageBundle.localizedString("极高")
+        case .lossless: return AppLanguageBundle.localizedString("无损")
+        case .hires: return AppLanguageBundle.localizedString("高解析")
+        case .zhenpin: return AppLanguageBundle.localizedString("臻品音质")
+        case .atmos: return AppLanguageBundle.localizedString("臻品全景声")
         }
     }
 }
@@ -37,9 +64,9 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .auto: return String(localized: "跟随系统")
-        case .light: return String(localized: "浅色")
-        case .dark: return String(localized: "深色")
+        case .auto: return AppLanguageBundle.localizedString("跟随系统")
+        case .light: return AppLanguageBundle.localizedString("浅色")
+        case .dark: return AppLanguageBundle.localizedString("深色")
         }
     }
 
@@ -49,6 +76,39 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .light: return .light
         case .dark: return .dark
         }
+    }
+}
+
+/// In-app language (beta2). Each option is always shown in its own script —
+/// never translated — so 简体中文 stays 简体中文, 繁體中文 stays 繁體中文,
+/// and English stays English, whichever UI language is active.
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case simplifiedChinese = "zh-Hans"
+    case traditionalChinese = "zh-Hant"
+    case english = "en"
+    case japanese = "ja"
+    case korean = "ko"
+
+    var id: String { rawValue }
+
+    var nativeName: String {
+        switch self {
+        case .simplifiedChinese: return "简体中文"
+        case .traditionalChinese: return "繁體中文"
+        case .english: return "English"
+        case .japanese: return "日本語"
+        case .korean: return "한국어"
+        }
+    }
+
+    /// The language the app bundle itself would pick for the system language.
+    static var systemDefault: AppLanguage {
+        let first = Bundle.main.preferredLocalizations.first ?? ""
+        if first.hasPrefix("zh-Hant") { return .traditionalChinese }
+        if first.hasPrefix("zh") { return .simplifiedChinese }
+        if first.hasPrefix("ja") { return .japanese }
+        if first.hasPrefix("ko") { return .korean }
+        return .english
     }
 }
 
@@ -62,9 +122,9 @@ enum LyricsAnnotation: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .off: return String(localized: "关闭")
-        case .romaji: return String(localized: "罗马音")
-        case .furigana: return String(localized: "汉字读音")
+        case .off: return AppLanguageBundle.localizedString("关闭")
+        case .romaji: return AppLanguageBundle.localizedString("罗马音")
+        case .furigana: return AppLanguageBundle.localizedString("汉字读音")
         }
     }
 }
@@ -79,10 +139,10 @@ public enum NowPlayingMode: String, CaseIterable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .vinyl: return String(localized: "黑胶模式")
-        case .classic: return String(localized: "经典模式")
-        case .immersive: return String(localized: "沉浸模式")
-        case .minimal: return String(localized: "简洁模式")
+        case .vinyl: return AppLanguageBundle.localizedString("黑胶模式")
+        case .classic: return AppLanguageBundle.localizedString("经典模式")
+        case .immersive: return AppLanguageBundle.localizedString("沉浸模式")
+        case .minimal: return AppLanguageBundle.localizedString("简洁模式")
         }
     }
 }
@@ -98,6 +158,8 @@ final class SettingsManager: ObservableObject {
         static let quality = "settings.audioQuality"
         static let appearance = "settings.appearance"
         static let nowPlayingMode = "settings.nowPlayingMode"
+        static let openAlbumOnArtworkClick = "settings.openAlbumOnArtworkClick"
+        static let lockScreenLyrics = "settings.lockScreenLyrics"
         static let showTranslation = "settings.showLyricsTranslation"
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
         static let annotation = "settings.lyricsAnnotation"
@@ -118,9 +180,19 @@ final class SettingsManager: ObservableObject {
         static let outputDevice = "settings.outputDeviceUID"
         #endif
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
+        static let language = "settings.appLanguage"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
+        static let hasSeenOnboarding = "settings.hasSeenOnboarding"
+        static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
+        static let coverFlowEnabled = "settings.coverFlowEnabled"
+        static let showMembershipBadge = "settings.showMembershipBadge"
+        static let miniPlayerAutoCollapseDelay = "settings.miniPlayerAutoCollapseDelay"
+        static let playbackSourceOrder = "settings.playbackSourceOrder"
+        static let preferredPlaybackSource = "settings.preferredPlaybackSource"
         static let enableAudioCache = "settings.enableAudioCache"
+        static let enablePluginAudioSources = "settings.enablePluginAudioSources"
+        static let pluginSourcePriority = "settings.pluginSourcePriority"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
     }
@@ -170,8 +242,42 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: Keys.appearance) }
     }
 
+    /// Explicit in-app language choice, or nil to follow the system language.
+    /// The picker only offers the three languages; there is no "follow system"
+    /// row — once a language is picked it stays picked.
+    @Published var appLanguage: AppLanguage? {
+        didSet {
+            if let appLanguage {
+                UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.language)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Keys.language)
+            }
+            AppLanguageBundle.install()
+        }
+    }
+
+    /// The language actually in use: the explicit choice, or the system one.
+    var effectiveAppLanguage: AppLanguage { appLanguage ?? .systemDefault }
+
+    /// Picker order: the current language first, then the other two in
+    /// canonical order (Simplified, Traditional, English).
+    var orderedAppLanguages: [AppLanguage] {
+        [effectiveAppLanguage] + AppLanguage.allCases.filter { $0 != effectiveAppLanguage }
+    }
+
     @Published var nowPlayingMode: NowPlayingMode {
         didSet { UserDefaults.standard.set(nowPlayingMode.rawValue, forKey: Keys.nowPlayingMode) }
+    }
+
+    @Published var openAlbumOnArtworkClick: Bool {
+        didSet { UserDefaults.standard.set(openAlbumOnArtworkClick, forKey: Keys.openAlbumOnArtworkClick) }
+    }
+
+    /// Provide lyrics to the system player (lock screen / Control Center)
+    /// via MPMediaItemPropertyLyrics (0.1.7). Stored on both platforms;
+    /// only surfaced by iOS's player UI.
+    @Published var lockScreenLyrics: Bool {
+        didSet { UserDefaults.standard.set(lockScreenLyrics, forKey: Keys.lockScreenLyrics) }
     }
 
     @Published var showLyricsTranslation: Bool {
@@ -195,8 +301,9 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(lyricsAnnotation.rawValue, forKey: Keys.annotation) }
     }
 
-    /// Karaoke-style word-by-word highlighting when the song has verbatim
-    /// (yrc) lyrics; falls back to line highlighting when it doesn't.
+    /// Karaoke-style word-by-word highlighting: NetEase's own timing when the
+    /// song has verbatim (yrc) lyrics, else the line's time spread across its
+    /// characters.
     @Published var verbatimLyrics: Bool {
         didSet { UserDefaults.standard.set(verbatimLyrics, forKey: Keys.verbatimLyrics) }
     }
@@ -209,6 +316,11 @@ final class SettingsManager: ObservableObject {
     /// Built-in third-party sources eligible for gray-track resolution.
     @Published var enabledAudioSourceIDs: Set<AudioSourceID> {
         didSet {
+            // Locked sources can never be switched off.
+            if !AudioSourceID.locked.isSubset(of: enabledAudioSourceIDs) {
+                enabledAudioSourceIDs.formUnion(AudioSourceID.locked)
+                return
+            }
             UserDefaults.standard.set(
                 enabledAudioSourceIDs.map(\.rawValue).sorted(),
                 forKey: Keys.unblockSources
@@ -217,7 +329,28 @@ final class SettingsManager: ObservableObject {
     }
 
     var canResolveUnblockedTracks: Bool {
-        enableUnblock && !enabledAudioSourceIDs.isEmpty
+        enableUnblock && (!enabledAudioSourceIDs.isEmpty
+            || (enablePluginAudioSources
+                && !PluginManager.shared.enabledAudioSourcePlugins.isEmpty))
+    }
+
+    /// Stage 4 (iOS): allow enabled plugins / custom-source scripts to
+    /// join gray-track resolution. Default off — third-party code only
+    /// runs when the user opts in here and enables a plugin.
+    @Published var enablePluginAudioSources: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                enablePluginAudioSources, forKey: Keys.enablePluginAudioSources)
+        }
+    }
+
+    /// Where plugin sources sit after the official URL: after the
+    /// built-in unblock sources (default) or before them.
+    @Published var pluginSourcePriority: PluginSourcePriority {
+        didSet {
+            UserDefaults.standard.set(
+                pluginSourcePriority.rawValue, forKey: Keys.pluginSourcePriority)
+        }
     }
 
     /// Floating desktop lyrics window (LyricsX-style).
@@ -319,8 +452,110 @@ final class SettingsManager: ObservableObject {
             )
         }
     }
+    /// Whether the iOS first-launch onboarding has been completed or
+    /// skipped. Re-openable from Settings regardless of this flag.
+    @Published var hasSeenOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasSeenOnboarding, forKey: Keys.hasSeenOnboarding) }
+    }
+
+    /// Stage 3 (iOS): slowly flowing artwork-tinted layer over the
+    /// now-playing backdrop. Still pauses itself for Reduce Motion and
+    /// Low Power Mode; this switch turns it off entirely.
+    @Published var fluidNowPlayingBackground: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                fluidNowPlayingBackground, forKey: Keys.fluidNowPlayingBackground)
+        }
+    }
+
+    /// Stage 3 (iOS): iPhone landscape shows the library playlists as a
+    /// Cover Flow instead of the list. Portrait always keeps the list.
+    @Published var coverFlowEnabled: Bool {
+        didSet { UserDefaults.standard.set(coverFlowEnabled, forKey: Keys.coverFlowEnabled) }
+    }
+
+    /// Beta8: show the membership badge （黑胶/绿钻/SVIP level) next
+    /// to the account nickname in「我的」and in the account
+    /// switcher list. Off by default; the user turns it on manually
+    /// in Settings → 外观， between 语言 and 点击封面打开专辑.
+    @Published var showMembershipBadge: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                showMembershipBadge, forKey: Keys.showMembershipBadge)
+        }
+    }
+
+    /// Beta17: seconds of no interaction with the bottom mini
+    /// player before it collapses to the small inline bar on its
+    /// own (not only on scroll down). 0 = 关闭 (never collapse);
+    /// allowed values are 0/2/3/4/5, default 5. Set in
+    /// Settings → 外观， between 显示会员标识 and 点击封面打开专辑.
+    @Published var miniPlayerAutoCollapseDelay: Int {
+        didSet {
+            let normalized = Self.normalizedMiniPlayerAutoCollapseDelay(
+                miniPlayerAutoCollapseDelay)
+            guard normalized == miniPlayerAutoCollapseDelay else {
+                miniPlayerAutoCollapseDelay = normalized
+                return
+            }
+            UserDefaults.standard.set(
+                miniPlayerAutoCollapseDelay,
+                forKey: Keys.miniPlayerAutoCollapseDelay)
+        }
+    }
+
+    static func normalizedMiniPlayerAutoCollapseDelay(_ value: Int) -> Int {
+        [0, 2, 3, 4, 5].contains(value) ? value : 5
+    }
+
+    /// Beta8: 播放源顺序 — playback prefers the first source that has
+    /// the song, walking down this order on a miss. Reorderable in
+    /// Settings → 播放 → 播放源顺序 (iOS).
+    @Published var playbackSourceOrder: [PlaybackSourceID] {
+        didSet {
+            UserDefaults.standard.set(
+                playbackSourceOrder.map(\.rawValue),
+                forKey: Keys.playbackSourceOrder)
+        }
+    }
+
+    /// Beta8: source pinned by a manual switch in the player menu.
+    /// Sits ahead of `playbackSourceOrder` and persists until the
+    /// next manual switch.
+    @Published var preferredPlaybackSource: PlaybackSourceID? {
+        didSet {
+            if let preferredPlaybackSource {
+                UserDefaults.standard.set(
+                    preferredPlaybackSource.rawValue,
+                    forKey: Keys.preferredPlaybackSource)
+            } else {
+                UserDefaults.standard.removeObject(
+                    forKey: Keys.preferredPlaybackSource)
+            }
+        }
+    }
+
+    /// The source playback currently aims at: the manual pin when
+    /// set, otherwise the head of the order.
+    var effectivePlaybackSource: PlaybackSourceID {
+        preferredPlaybackSource ?? playbackSourceOrder.first ?? .netease
+    }
+
     private init() {
         let defaults = UserDefaults.standard
+        hasSeenOnboarding = defaults.object(forKey: Keys.hasSeenOnboarding) as? Bool ?? false
+        fluidNowPlayingBackground = defaults.object(
+            forKey: Keys.fluidNowPlayingBackground) as? Bool ?? true
+        coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
+        showMembershipBadge = defaults.object(
+            forKey: Keys.showMembershipBadge) as? Bool ?? false
+        miniPlayerAutoCollapseDelay = Self.normalizedMiniPlayerAutoCollapseDelay(
+            defaults.object(forKey: Keys.miniPlayerAutoCollapseDelay) as? Int ?? 5)
+        playbackSourceOrder = PlaybackSourceID.normalizedOrder(
+            defaults.stringArray(forKey: Keys.playbackSourceOrder) ?? [])
+        preferredPlaybackSource = defaults.string(
+            forKey: Keys.preferredPlaybackSource)
+            .flatMap(PlaybackSourceID.init(rawValue:))
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.
@@ -332,15 +567,24 @@ final class SettingsManager: ObservableObject {
         audioCacheSizeMB = normalizedAudioCacheSizeMB
         defaults.set(normalizedAudioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
+        appLanguage = defaults.string(forKey: Keys.language).flatMap(AppLanguage.init)
+        AppLanguageBundle.install()
         nowPlayingMode = defaults.string(forKey: Keys.nowPlayingMode).flatMap(NowPlayingMode.init) ?? .immersive
+        openAlbumOnArtworkClick = defaults.object(forKey: Keys.openAlbumOnArtworkClick) as? Bool ?? true
+        lockScreenLyrics = defaults.object(forKey: Keys.lockScreenLyrics) as? Bool ?? true
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true
         // Carry over the old on/off romaji toggle for anyone who had it on.
         lyricsAnnotation = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init)
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
+        enablePluginAudioSources = defaults.object(
+            forKey: Keys.enablePluginAudioSources) as? Bool ?? false
+        pluginSourcePriority = defaults.string(forKey: Keys.pluginSourcePriority)
+            .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
         if let rawSourceIDs = defaults.stringArray(forKey: Keys.unblockSources) {
             enabledAudioSourceIDs = Set(rawSourceIDs.compactMap(AudioSourceID.init))
+                .union(AudioSourceID.locked)
         } else {
             enabledAudioSourceIDs = Set(AudioSourceID.allCases)
         }
@@ -369,5 +613,62 @@ final class SettingsManager: ObservableObject {
             max(storedAmbientBackgroundIntensity, Self.mainWindowAmbientBackgroundIntensityRange.lowerBound),
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
+    }
+}
+
+/// In-app language override (beta2): redirect Bundle.main string lookups to
+/// the chosen language's .lproj so picking a language re-localizes the UI
+/// immediately, without restarting the app. When no language is chosen, the
+/// stored key is absent and lookups behave exactly as before (system
+/// language). The choice is read straight from UserDefaults here so the
+/// redirect is safe from any thread; the swizzle itself installs once.
+enum AppLanguageBundle {
+    /// Installs the redirect exactly once: touching `token` runs its lazy
+    /// initializer a single time, thread-safely, and later calls are no-ops.
+    static func install() {
+        _ = token
+    }
+
+    /// Looks a key up in the language the user picked in Settings, not the
+    /// system language. This is what the option names (quality, theme,
+    /// player mode, lyrics reading, audio source) must use: plain
+    /// `String(localized:)` resolves against the system language and ignores
+    /// the in-app choice, which is why those values stayed Chinese in the
+    /// English UI. When no language is picked, falls back to the system
+    /// lookup (which the swizzle above also redirects, if installed).
+    static func localizedString(_ key: String) -> String {
+        if let code = UserDefaults.standard.string(forKey: "settings.appLanguage"),
+           let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+           let bundle = Bundle(path: path) {
+            return bundle.localizedString(forKey: key, value: key, table: "Localizable")
+        }
+        return NSLocalizedString(key, tableName: "Localizable", bundle: .main, value: key, comment: "")
+    }
+
+    private static let token: Void = {
+        guard
+            let original = class_getInstanceMethod(
+                Bundle.self, #selector(Bundle.localizedString(forKey:value:table:))),
+            let swizzled = class_getInstanceMethod(
+                Bundle.self, #selector(Bundle.kite_localizedString(forKey:value:table:)))
+        else { return }
+        method_exchangeImplementations(original, swizzled)
+    }()
+}
+
+extension Bundle {
+    @objc func kite_localizedString(forKey key: String, value: String?, table tableName: String?) -> String {
+        // After the exchange, calling kite_localizedString invokes the
+        // original implementation — both in the redirect below (the language
+        // bundle is not .main) and in the fallthrough.
+        if self === Bundle.main,
+           // Same key as SettingsManager.Keys.language, spelled out here so
+           // this nonisolated method never depends on the @MainActor type.
+           let code = UserDefaults.standard.string(forKey: "settings.appLanguage"),
+           let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+           let languageBundle = Bundle(path: path) {
+            return languageBundle.kite_localizedString(forKey: key, value: value, table: tableName)
+        }
+        return self.kite_localizedString(forKey: key, value: value, table: tableName)
     }
 }

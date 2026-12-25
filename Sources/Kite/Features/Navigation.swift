@@ -48,6 +48,10 @@ struct PlayerChromeModifier: ViewModifier {
                     LyricsPanel()
                 case .queue:
                     QueuePanel()
+                #if os(iOS)
+                case .comments:
+                    SongCommentsColumn(isPanel: true)
+                #endif
                 }
             }
             .padding(.top, 12)
@@ -92,6 +96,31 @@ enum Destination: Hashable {
     case collections
     case cloud
     case search(String)
+    // Stage 1 (Coda parity, iOS entries): standalone library / liked songs
+    // and the about and run-log pages.
+    case library
+    case likedSongs
+    case about
+    case runLog
+    // Stage 2 (Coda parity, iOS entries): listening report and the
+    // imported local-music library.
+    case listeningReport
+    case localMusic
+    // Stage 4 (Coda parity, iOS entry): plugins and custom sources.
+    case plugins
+    // Stage 5 (Coda parity, iOS entries): multi-platform accounts,
+    // QQ browse, 汽水 scenes, platform playlists, cross-platform
+    // favorites.
+    case platformAccounts
+    case qqBrowse
+    case qishuiScenes
+    case qishuiScene(String)
+    case platformPlaylist(PlatformPlaylistRef)
+    case platformArtist(PlatformArtistRef)
+    case crossPlatformFavorites
+    // Beta7 (iOS entries): device-only aggregate playlists + detail.
+    case localPlaylists
+    case localPlaylist(UUID)
 }
 
 extension Array where Element == Destination {
@@ -131,6 +160,42 @@ struct DestinationsModifier: ViewModifier {
                     CloudView()
                 case .search(let query):
                     SearchView(query: query)
+                case .library:
+                    LibraryView()
+                case .likedSongs:
+                    LikedSongsView()
+                case .about:
+                    AboutView()
+                case .runLog:
+                    RunLogView()
+                case .listeningReport:
+                    ListeningReportView()
+                case .localMusic:
+                    LocalMusicView()
+                case .plugins:
+                    PluginsView()
+                case .platformAccounts:
+                    PlatformAccountsView()
+                case .qqBrowse:
+                    QQMusicBrowseView()
+                case .qishuiScenes:
+                    QishuiScenesView()
+                case .qishuiScene(let id):
+                    if let scene = QishuiScene.all.first(where: { $0.id == id }) {
+                        QishuiSceneDetailView(scene: scene)
+                    } else {
+                        QishuiScenesView()
+                    }
+                case .platformPlaylist(let playlist):
+                    PlatformPlaylistView(playlist: playlist)
+                case .platformArtist(let artist):
+                    PlatformArtistView(artist: artist)
+                case .crossPlatformFavorites:
+                    CrossPlatformFavoritesView()
+                case .localPlaylists:
+                    LocalPlaylistsView()
+                case .localPlaylist(let id):
+                    LocalPlaylistDetailView(playlistID: id)
                 }
             }
             .playerContentInset()

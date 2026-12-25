@@ -95,7 +95,7 @@ struct ChipButtonStyle: ButtonStyle {
                         : AnyShapeStyle(.primary.opacity(isHovering ? 0.1 : 0.06))
                 )
             )
-            .foregroundStyle(isSelected ? .white : .primary)
+            .foregroundStyle(isSelected ? Theme.onAccent : .primary)
             .scaleEffect(configuration.isPressed ? 0.95 : (isHovering ? 1.03 : 1.0))
             .animation(AppAnimation.spring, value: configuration.isPressed)
             .animation(AppAnimation.spring, value: isHovering)
@@ -108,11 +108,11 @@ struct ChipButtonStyle: ButtonStyle {
             .background(
                 Capsule().fill(
                     isSelected
-                        ? AnyShapeStyle(Theme.accent)
+                        ? AnyShapeStyle(Theme.updateBlue)
                         : AnyShapeStyle(.primary.opacity(0.06))
                 )
             )
-            .foregroundStyle(isSelected ? .white : .primary)
+            .foregroundStyle(isSelected ? Theme.onAccent : .primary)
             .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
             .animation(AppAnimation.spring, value: configuration.isPressed)
         #endif

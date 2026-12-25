@@ -17,7 +17,7 @@ import PackageDescription
 //      against the framework (autolink intact).
 //   2. ln -sfn "$CLT/Frameworks/Testing.framework/Versions/A/Modules/\
 //      Testing.swiftmodule" .build/arm64-apple-macosx/debug/Modules/ ,
-//      rm -rf .build/arm64-apple-macosx/debug/KitePackageTests.derived ,
+//      rm -rf .build/arm64-apple-macosx/debug/PinelyPackageTests.derived ,
 //      then KITE_CLT_TESTING=1 swift test — the runner regenerates with
 //      Testing visible while the cached test objects keep their autolink
 //      records.
@@ -35,7 +35,7 @@ let cltTestingLinkerSettings: [LinkerSetting] = cltHasTesting
     : []
 
 let package = Package(
-    name: "Kite",
+    name: "Pinely",
     defaultLocalization: "zh-Hans",
     platforms: [.macOS("15.0"), .iOS("16.0")],
     products: [

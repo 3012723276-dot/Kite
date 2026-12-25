@@ -25,6 +25,10 @@ struct NowPlayingView: View {
     @State private var isUserScrolling = false
     @State private var showLyricsOnMobile = false
     @State private var showQueueOnMobile = false
+    #if os(iOS)
+    /// Stage 3: comments beside the regular (iPad / landscape) layout.
+    @State private var showCommentsInRegular = false
+    #endif
 
     var body: some View {
         GeometryReader { geo in
@@ -59,6 +63,14 @@ struct NowPlayingView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
+                ZStack(alignment: .topTrailing) {
+                #if os(iOS)
+                if !isCompact {
+                    RegularNowPlayingMenu(showComments: $showCommentsInRegular)
+                        .padding(.top, 20)
+                        .padding(.trailing, 20)
+                }
+                #endif
                 if isCompact, showsClassicChrome(isCompact: isCompact) {
                     Button {
                         withAnimation(AppAnimation.standard) {
@@ -74,6 +86,7 @@ struct NowPlayingView: View {
                     .buttonStyle(.pressable)
                     .padding(.top, 20)
                     .padding(.trailing, 20)
+                }
                 }
             }
             #if os(iOS)
@@ -215,6 +228,9 @@ struct NowPlayingView: View {
                 colors: [.clear, .black.opacity(0.35)],
                 startPoint: .top, endPoint: .bottom
             )
+            #if os(iOS)
+            FluidBackdropLayer(colors: colors)
+            #endif
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.8), value: colors)
@@ -256,14 +272,39 @@ struct NowPlayingView: View {
         // `.infinity` across an ultra-wide display (iPad landscape, ~1368pt)
         // left the left column's content floating in an oversized half and a
         // wide blank gutter on the right (#62).
-        let maxBandWidth: CGFloat = hasLyricsColumn ? 1040 : 560
+        #if os(iOS)
+        let showsComments = showCommentsInRegular
+        #else
+        let showsComments = false
+        #endif
+        // Wide enough (iPad landscape): cover + lyrics + comments side by
+        // side. Narrower (iPhone landscape): comments take the lyrics
+        // column's place instead of squeezing all three.
+        let commentsBesideLyrics = showsComments && size.width >= 1100
+        let maxBandWidth: CGFloat = commentsBesideLyrics
+            ? 1320
+            : (hasLyricsColumn || showsComments ? 1040 : 560)
         return HStack(spacing: 0) {
             leftColumn(artworkSize: artworkSize)
                 .frame(maxWidth: .infinity)
-            if hasLyricsColumn {
+            if hasLyricsColumn && (!showsComments || commentsBesideLyrics) {
                 lyricsColumn
                     .frame(maxWidth: .infinity)
             }
+            #if os(iOS)
+            if showsComments {
+                SongCommentsColumn()
+                    .frame(width: 340)
+                    .frame(maxHeight: .infinity)
+                    .background(.white.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: Theme.Radius.panel,
+                                                     style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel,
+                                                style: .continuous))
+                    .padding(.leading, 16)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            #endif
         }
         .frame(maxWidth: maxBandWidth)
         .frame(maxWidth: .infinity)
@@ -446,6 +487,7 @@ struct NowPlayingView: View {
 
             ZStack {
                 immersiveArtworkContent(artworkDimension: artworkDimension)
+                    .artworkSwipeToSkip(player: player)
                     .opacity(showsExpandedArtwork ? 1 : 0)
                     .allowsHitTesting(showsExpandedArtwork)
                     .accessibilityHidden(!showsExpandedArtwork)
@@ -695,8 +737,18 @@ struct NowPlayingView: View {
     // MARK: - Views
 
     private func artworkView(size: CGFloat) -> some View {
+        #if os(iOS)
+        artworkContent(size: size)
+            .artworkSwipeToSkip(player: player)
+        #else
+        artworkContent(size: size)
+        #endif
+    }
+
+    private func artworkContent(size: CGFloat) -> some View {
         Group {
-            if let album = player.currentTrack?.album, album.id > 0, !album.name.isEmpty {
+            if settings.openAlbumOnArtworkClick,
+               let album = player.currentTrack?.album, album.id > 0, !album.name.isEmpty {
                 Button {
                     onOpenDestination(.album(album.id))
                 } label: {
@@ -805,7 +857,7 @@ struct NowPlayingView: View {
                 let liked = account.isLiked(track.id)
                 circleButton(
                     icon: liked ? "heart.fill" : "heart",
-                    size: 15, tint: liked ? Theme.accent : nil
+                    size: 15, tint: liked ? Theme.favoriteRed : nil
                 ) {
                     Task { await account.toggleLike(trackID: track.id) }
                 }
@@ -952,6 +1004,7 @@ struct NowPlayingView: View {
                         startPoint: .top, endPoint: .bottom
                     )
                 )
+                .id(player.currentTrack?.id)
                 .onChange(of: lyricsCursor.activeIndex) { index in
                     guard index != activeIndex else { return }
                     activeIndex = index
@@ -967,7 +1020,13 @@ struct NowPlayingView: View {
                     adoptCursor(proxy: proxy)
                 }
                 .onChange(of: player.currentTrack?.id) { _ in
-                    activeIndex = nil
+                    // 切歌立即清状态，不让旧歌词的滚动/高亮动画串到新歌
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        activeIndex = nil
+                        isUserScrolling = false
+                    }
                 }
                 .lyricsScrollTracking(isUserScrolling: $isUserScrolling)
             }
@@ -1073,22 +1132,31 @@ struct LyricMainText: View {
     }
 
     /// One opacity per character of `line.text`: sung characters are bright,
-    /// the current one fades in, unsung stay dim.
+    /// the current one fades in, unsung stay dim. A word's time is shared by
+    /// its letters; punctuation and spaces take none and light up with the
+    /// character before them (or the first one, when they open the line).
     static func alphas(for line: LyricLine, words: [LyricWord], at time: TimeInterval) -> [Double] {
         let unsung = 0.28
         var out: [Double] = []
         for word in words {
             let chars = Array(word.text)
-            let per = chars.isEmpty ? word.duration : word.duration / Double(chars.count)
+            guard !chars.isEmpty else { continue }
+            let letters = chars.indices.filter { chars[$0].isLetter || chars[$0].isNumber }
+            let slots = letters.isEmpty ? Array(chars.indices) : letters
+            // A token NetEase timed at nothing still ramps, over 50 ms.
+            let per = max(word.duration, 0.05) / Double(slots.count)
+            var lit: [Int: Double] = [:]
+            for (slot, index) in slots.enumerated() {
+                let frac = min(max((time - (word.start + per * Double(slot))) / per, 0), 1)
+                lit[index] = unsung + (1 - unsung) * frac
+            }
+            let opening = lit[slots[0]] ?? unsung
             for index in chars.indices {
-                let charStart = word.start + per * Double(index)
-                let frac = per > 0 ? min(max((time - charStart) / per, 0), 1)
-                                   : (time >= charStart ? 1 : 0)
-                out.append(unsung + (1 - unsung) * frac)
+                out.append(lit[index] ?? out.last ?? opening)
             }
         }
-        // `line.text` is the words joined and *then* trimmed, so drop the
-        // opacities for whitespace the line no longer starts with.
+        // The words' text joined is the line's text; should they ever differ,
+        // keep one opacity per character of the line.
         let joined = words.map(\.text).joined()
         guard joined.count != line.text.count else { return out }
         let leading = joined.count - joined.drop(while: \.isWhitespace).count
@@ -1124,6 +1192,7 @@ private struct IOSImmersiveLyricsColumn: View {
                         .padding(.horizontal, 4)
                     }
                     .mask(edgeMask)
+                    .id(player.currentTrack?.id)
                     .accessibilityIdentifier("syncedLyricsScroll")
                     .onChange(of: lyricsCursor.activeIndex) { index in
                         guard index != activeIndex else { return }
@@ -1137,7 +1206,12 @@ private struct IOSImmersiveLyricsColumn: View {
                         adoptCursor(proxy: proxy)
                     }
                     .onChange(of: player.currentTrack?.id) { _ in
-                        activeIndex = nil
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            activeIndex = nil
+                            isUserScrolling = false
+                        }
                     }
                     .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
                         guard let activeIndex else { return }
@@ -1269,6 +1343,10 @@ private struct CompactTrackHeader: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @State private var showAddToPlaylist = false
+    @State private var showAddToLocalPlaylist = false
+    #if os(iOS)
+    @State private var showComments = false
+    #endif
 
     let showsExpandedArtwork: Bool
     let onOpenDestination: (Destination) -> Void
@@ -1327,7 +1405,7 @@ private struct CompactTrackHeader: View {
                     } label: {
                         Image(systemName: liked ? "heart.fill" : "heart")
                             .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
+                            .foregroundStyle(liked ? Theme.favoriteRed : .white.opacity(0.88))
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.pressable)
@@ -1349,9 +1427,27 @@ private struct CompactTrackHeader: View {
                             Label("加入歌单…", systemImage: "music.note.list")
                         }
 
+                        #if os(iOS)
+                        Button {
+                            showAddToLocalPlaylist = true
+                        } label: {
+                            Label("添加到本地歌单…", systemImage: "music.note.list")
+                        }
+                        #endif
+
                         Divider()
 
                         #if os(iOS)
+                        Button {
+                            showComments = true
+                        } label: {
+                            Label("歌曲评论", systemImage: "text.bubble")
+                        }
+
+                        NowPlayingSourceMenu()
+
+                        NowPlayingQualityMenu()
+
                         SleepTimerMenu(player: player)
 
                         Divider()
@@ -1384,6 +1480,20 @@ private struct CompactTrackHeader: View {
                 AddToPlaylistSheet(track: track)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showAddToLocalPlaylist) {
+            if let track = player.currentTrack {
+                AddToLocalPlaylistSheet(track: track)
+            }
+        }
+        #endif
+        #if os(iOS)
+        .sheet(isPresented: $showComments) {
+            SongCommentsColumn()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        #endif
     }
 }
 
@@ -1553,7 +1663,7 @@ private struct CompactSecondaryControls: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(isActive ? Theme.accent : .white.opacity(0.72))
+                .foregroundStyle(isActive ? Theme.specifiedBlue : .white.opacity(0.72))
                 .frame(width: 44, height: 44)
                 .background(.white.opacity(0.08), in: Circle())
                 .frame(maxWidth: .infinity)
@@ -1795,6 +1905,7 @@ private struct IOSMinimalLyricsColumn: View {
                         }
                         .coordinateSpace(name: "immersiveLyrics")
                         .mask(edgeMask)
+                        .id(player.currentTrack?.id)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: closeLyrics)
                         .accessibilityIdentifier("syncedLyricsScroll")
@@ -1832,10 +1943,16 @@ private struct IOSMinimalLyricsColumn: View {
                             }
                         }
                         .onChange(of: player.currentTrack?.id) { _ in
-                            activeIndex = nil
-                            selectedIndex = nil
-                            nearestIndex = nil
-                            suppressesAutoScroll = false
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) {
+                                activeIndex = nil
+                                selectedIndex = nil
+                                nearestIndex = nil
+                                lineCenters = [:]
+                                isDragging = false
+                                suppressesAutoScroll = false
+                            }
                             scrollSettleTask?.cancel()
                             scrollSettleTask = nil
                             selectionTimeoutTask?.cancel()
@@ -2059,6 +2176,7 @@ private struct MinimalTrackInfoRow: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @State private var showAddToPlaylist = false
+    @State private var showAddToLocalPlaylist = false
     @State private var airPlayRequest = 0
     let onOpenDestination: (Destination) -> Void
     var metadataOnly = false
@@ -2094,6 +2212,13 @@ private struct MinimalTrackInfoRow: View {
                 AddToPlaylistSheet(track: track)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showAddToLocalPlaylist) {
+            if let track = player.currentTrack {
+                AddToLocalPlaylistSheet(track: track)
+            }
+        }
+        #endif
     }
 
     private func metadata(
@@ -2131,7 +2256,7 @@ private struct MinimalTrackInfoRow: View {
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(liked ? Theme.accent : .white.opacity(0.88))
+                .foregroundStyle(liked ? Theme.favoriteRed : .white.opacity(0.88))
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.pressable)
@@ -2161,9 +2286,21 @@ private struct MinimalTrackInfoRow: View {
                 Label("加入歌单…", systemImage: "music.note.list")
             }
 
+            #if os(iOS)
+            Button {
+                showAddToLocalPlaylist = true
+            } label: {
+                Label("添加到本地歌单…", systemImage: "music.note.list")
+            }
+            #endif
+
             Divider()
 
             #if os(iOS)
+            NowPlayingSourceMenu()
+
+            NowPlayingQualityMenu()
+
             SleepTimerMenu(player: player)
 
             Divider()
@@ -2418,7 +2555,7 @@ struct MiniLyricsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
-                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: current?.id)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: "\(player.currentTrack?.id ?? 0)-\(current?.id ?? -1)")
             } else {
                 Color.clear
             }
@@ -2433,7 +2570,7 @@ struct MiniLyricsView: View {
             .lineLimit(1)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 28)
-            .id(line?.id)
+            .id("\(player.currentTrack?.id ?? 0)-\(line?.id ?? -1)")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 }

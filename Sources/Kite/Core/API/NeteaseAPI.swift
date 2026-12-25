@@ -98,6 +98,65 @@ enum NeteaseAPI {
         return try client.decoded(AccountResponse.self, from: data).profile
     }
 
+    /// 黑胶/SVIP membership with level, from the membership info
+    /// endpoint the web client uses. Best-effort: returns nil when
+    /// the endpoint answers with nothing usable, and the caller
+    /// falls back to the profile's `vipType` (badge without level).
+    /// Never fabricates a level.
+    static func vipMembership() async -> MembershipBadgeInfo? {
+        for path in ["/music-vip-membership/front/vip/info", "/vip/info"] {
+            guard let data = try? await client.weapi(path),
+                  let info = parseVipMembership(data) else { continue }
+            return info
+        }
+        return nil
+    }
+
+    /// Tolerant parser for the membership payload: `data.associator`
+    /// is the 黑胶 package, `data.musicPackage` the music package,
+    /// and `data.redVipLevel` carries the SVIP level when present.
+    /// Pure so tests can pin the shapes.
+    static func parseVipMembership(_ data: Data) -> MembershipBadgeInfo? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        let payload = (root["data"] as? [String: Any]) ?? root
+
+        func int(_ dict: [String: Any], _ keys: [String]) -> Int? {
+            for key in keys {
+                if let value = dict[key] as? NSNumber {
+                    return value.intValue
+                }
+                if let value = dict[key] as? String {
+                    return Int(value)
+                }
+            }
+            return nil
+        }
+        func isActive(_ dict: [String: Any]) -> Bool {
+            // expireTime is epoch ms; 0/absent means no package.
+            if let expire = int(dict, ["expireTime", "expire_time"]) {
+                return expire > Int(Date().timeIntervalSince1970 * 1000)
+            }
+            return int(dict, ["vipCode", "vip_code"]) != nil
+        }
+
+        let associator = payload["associator"] as? [String: Any] ?? [:]
+        let musicPackage = payload["musicPackage"] as? [String: Any] ?? [:]
+        let redVipLevel = int(payload, ["redVipLevel", "red_vip_level"])
+        let associatorLevel = int(
+            associator, ["vipLevel", "vip_level", "level"])
+
+        if let redVipLevel, redVipLevel > 0 {
+            return MembershipBadgeInfo(kind: .neteaseSVIP,
+                                       level: redVipLevel)
+        }
+        if isActive(associator) || isActive(musicPackage) {
+            return MembershipBadgeInfo(kind: .neteaseVinyl,
+                                       level: associatorLevel)
+        }
+        return nil
+    }
+
     // MARK: - User library
 
     struct UserPlaylistsResponse: Decodable {
@@ -484,13 +543,26 @@ enum NeteaseAPI {
         let data: [Track]?
     }
 
-    static func personalFM() async throws -> [Track] {
-        try await weapi(FMResponse.self, "/v1/radio/get").data ?? []
+    /// Personal FM （私人漫游） next batch. `mode` is NetEase's own
+    /// roaming mode: `DEFAULT` （默认模式）, `FAMILIAR` （熟悉模式） or
+    /// `EXPLORE` （探索模式）.
+    static func personalFM(mode: String = "DEFAULT") async throws -> [Track] {
+        try await weapi(FMResponse.self, "/v1/radio/get",
+                        ["mode": mode]).data ?? []
     }
 
     static func fmTrash(id: Int) async throws {
         _ = try await weapi(CodeOnly.self, "/radio/trash/add?alg=RT&songId=\(id)&time=25",
                             ["songId": id])
+    }
+
+    /// Song comments (read-only). Classic weapi resource-comments endpoint
+    /// (`R_SO_4_<id>` is the song resource key), the same one the web player
+    /// uses; the first page carries `hotComments` alongside the latest list.
+    static func songComments(id: Int, limit: Int = 20, offset: Int = 0) async throws -> SongCommentsPage {
+        try await weapi(SongCommentsPage.self, "/v1/resource/comments/R_SO_4_\(id)",
+                        ["rid": "R_SO_4_\(id)", "offset": offset, "limit": limit,
+                         "beforeTime": 0])
     }
 
     struct SimiSongResponse: Decodable {

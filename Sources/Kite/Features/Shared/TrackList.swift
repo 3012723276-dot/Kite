@@ -42,6 +42,7 @@ struct TrackRow: View {
     // transient state and asynchronous completions to the song they belong to.
     @State private var hoveredTrackID: Int?
     @State private var addToPlaylistTrack: Track?
+    @State private var addToLocalPlaylistTrack: Track?
     @State private var reducingRecommendationIDs: Set<Int> = []
     /// Only this track's download state, so another row's transfer cannot
     /// re-evaluate this body four times a second.
@@ -184,9 +185,15 @@ struct TrackRow: View {
         .sheet(item: $addToPlaylistTrack) { selectedTrack in
             AddToPlaylistSheet(track: selectedTrack)
         }
+        #if os(iOS)
+        .sheet(item: $addToLocalPlaylistTrack) { selectedTrack in
+            AddToLocalPlaylistSheet(track: selectedTrack)
+        }
+        #endif
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             addToPlaylistTrack = nil
+            addToLocalPlaylistTrack = nil
         }
     }
 
@@ -325,7 +332,7 @@ struct TrackRow: View {
             } label: {
                 Image(systemName: liked ? "heart.fill" : "heart")
                     .font(.system(size: 12))
-                    .foregroundStyle(liked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(liked ? AnyShapeStyle(Theme.favoriteRed) : AnyShapeStyle(.secondary))
             }
             .buttonStyle(.pressable)
             .opacity(liked || isHovering ? 1 : 0)
@@ -352,6 +359,13 @@ struct TrackRow: View {
         Button("收藏到歌单…") {
             addToPlaylistTrack = track
         }
+        #if os(iOS)
+        if !track.isLocal {
+            Button("添加到本地歌单…") {
+                addToLocalPlaylistTrack = track
+            }
+        }
+        #endif
         if let pid = removableFromPlaylistID {
             Button("从歌单中删除", role: .destructive) {
                 Task {
@@ -593,6 +607,9 @@ final class SpectrumBarsView: PlatformView {
 struct TrackListView: View {
     enum Layout {
         case stack
+        /// Stage 3: two side-by-side columns (iPad playlist detail).
+        /// Row-major order, same rows and playback queue as `.stack`.
+        case twoColumns
         #if os(macOS)
         /// One reusable native table cell, retaining the complete playback queue.
         case singleRow(Int)
@@ -623,6 +640,15 @@ struct TrackListView: View {
         switch layout {
         case .stack:
             LazyVStack(spacing: rowSpacing) { rows(in: tracks.indices) }
+        case .twoColumns:
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                    GridItem(.flexible(), spacing: 18, alignment: .top),
+                ],
+                alignment: .leading,
+                spacing: rowSpacing
+            ) { rows(in: tracks.indices) }
         #if os(macOS)
         case .singleRow(let index):
             // The native table already provides one reusable cell. A keyed

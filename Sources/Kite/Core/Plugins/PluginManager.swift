@@ -1,0 +1,183 @@
+import Combine
+import Foundation
+
+/// Stage 4: installed-plugin registry.
+///
+/// Scripts live as `<id>.js` under `KitePaths.applicationSupport/Plugins`
+/// with an `index.json` describing them. The directory is injectable so
+/// tests can use a temporary folder, mirroring `RunLogStore` /
+/// `LocalMusicStore`. Plugins are account-independent (they are code the
+/// user chose to install, not account data) and start disabled.
+@MainActor
+final class PluginManager: ObservableObject {
+    static let shared = PluginManager()
+
+    /// Hard cap on script size; anything bigger is not a music plugin.
+    nonisolated static let maximumScriptBytes = 2 * 1024 * 1024
+
+    enum PluginError: LocalizedError {
+        case scriptTooLarge
+        case unreadableScript
+        case missingManifest
+        case unknownPlugin
+
+        var errorDescription: String? {
+            switch self {
+            case .scriptTooLarge:
+                return String(localized: "脚本文件过大，无法导入")
+            case .unreadableScript:
+                return String(localized: "无法读取脚本文件")
+            case .missingManifest:
+                return String(localized: "脚本缺少插件声明（kite-plugin 清单或 @name 头）")
+            case .unknownPlugin:
+                return String(localized: "插件不存在")
+            }
+        }
+    }
+
+    @Published private(set) var plugins: [InstalledPlugin] = []
+
+    private let directory: URL
+    private var indexURL: URL { directory.appendingPathComponent("index.json") }
+
+    init(directory: URL? = nil) {
+        let directory = directory
+            ?? KitePaths.applicationSupport.appendingPathComponent("Plugins", isDirectory: true)
+        self.directory = directory
+        self.plugins = Self.loadIndex(
+            from: directory.appendingPathComponent("index.json"))
+            .filter { FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent($0.fileName).path) }
+    }
+
+    var enabledPlugins: [InstalledPlugin] {
+        plugins.filter(\.isEnabled)
+    }
+
+    /// Enabled plugins that declare the audio-source capability, in
+    /// install order. This is the plugin leg of the resolution chain.
+    var enabledAudioSourcePlugins: [InstalledPlugin] {
+        enabledPlugins.filter { $0.manifest.capabilities.contains(.audioSource) }
+    }
+
+    func plugin(id: String) -> InstalledPlugin? {
+        plugins.first { $0.id == id }
+    }
+
+    /// Installs (or replaces) a plugin from script text. The manifest is
+    /// parsed from the script header; the script itself is stored verbatim
+    /// and only ever executed inside `PluginRuntime`'s sandbox.
+    /// Reinstalling keeps the previous enabled state.
+    @discardableResult
+    func install(script: String) throws -> InstalledPlugin {
+        guard script.utf8.count <= Self.maximumScriptBytes else {
+            throw PluginError.scriptTooLarge
+        }
+        guard let (manifest, origin) = PluginManifest.parse(script: script) else {
+            throw PluginError.missingManifest
+        }
+        let fileName = "\(manifest.id).js"
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true)
+            try Data(script.utf8).write(
+                to: directory.appendingPathComponent(fileName), options: .atomic)
+        } catch {
+            throw PluginError.unreadableScript
+        }
+        let previous = plugin(id: manifest.id)
+        let installed = InstalledPlugin(
+            manifest: manifest,
+            origin: origin,
+            fileName: fileName,
+            isEnabled: previous?.isEnabled ?? false,
+            installedAt: previous?.installedAt ?? Date()
+        )
+        if let index = plugins.firstIndex(where: { $0.id == manifest.id }) {
+            plugins[index] = installed
+        } else {
+            plugins.append(installed)
+        }
+        persistIndex()
+        PluginRuntime.shared.invalidate(pluginID: manifest.id)
+        RunLogStore.shared.log(
+            "插件已安装：\(manifest.name) \(manifest.version)（\(origin.displayName)）",
+            category: "plugin")
+        return installed
+    }
+
+    /// Installs from a user-picked file URL (security-scoped when needed).
+    @discardableResult
+    func install(fileAt url: URL) throws -> InstalledPlugin {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw PluginError.unreadableScript
+        }
+        guard data.count <= Self.maximumScriptBytes else {
+            throw PluginError.scriptTooLarge
+        }
+        guard let script = String(data: data, encoding: .utf8) else {
+            throw PluginError.unreadableScript
+        }
+        return try install(script: script)
+    }
+
+    func setEnabled(_ enabled: Bool, pluginID: String) {
+        guard let index = plugins.firstIndex(where: { $0.id == pluginID }) else { return }
+        plugins[index].isEnabled = enabled
+        persistIndex()
+        if !enabled {
+            PluginRuntime.shared.invalidate(pluginID: pluginID)
+        }
+        RunLogStore.shared.log(
+            "插件\(enabled ? "已启用" : "已停用")：\(plugins[index].manifest.name)",
+            category: "plugin")
+    }
+
+    func remove(pluginID: String) {
+        guard let plugin = plugin(id: pluginID) else { return }
+        plugins.removeAll { $0.id == pluginID }
+        try? FileManager.default.removeItem(
+            at: directory.appendingPathComponent(plugin.fileName))
+        persistIndex()
+        PluginRuntime.shared.invalidate(pluginID: pluginID)
+        RunLogStore.shared.log("插件已删除：\(plugin.manifest.name)", category: "plugin")
+    }
+
+    func remove(atOffsets offsets: IndexSet) {
+        let ids = offsets.map { plugins[$0].id }
+        ids.forEach { remove(pluginID: $0) }
+    }
+
+    /// The stored script text, or nil when the file vanished.
+    func scriptSource(for plugin: InstalledPlugin) -> String? {
+        let url = directory.appendingPathComponent(plugin.fileName)
+        guard let data = try? Data(contentsOf: url),
+              data.count <= Self.maximumScriptBytes else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func loadIndex(from url: URL) -> [InstalledPlugin] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([InstalledPlugin].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    private func persistIndex() {
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(plugins)
+            try data.write(to: indexURL, options: .atomic)
+        } catch {
+            RunLogStore.shared.log(
+                "插件索引保存失败：\(error.localizedDescription)",
+                level: .warning, category: "plugin")
+        }
+    }
+}

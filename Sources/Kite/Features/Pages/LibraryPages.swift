@@ -3,7 +3,18 @@ import SwiftUI
 // MARK: - 最近播放
 
 struct RecentsView: View {
-    @State private var records: [PlayRecordItem] = []
+    /// One merged row: NetEase / QQ音乐 / 汽水音乐 recent plays.
+    /// `plays` is nil only for Soda rows whose payload carries no
+    /// count — shown without a count, never invented.
+    struct RecentRow: Identifiable {
+        let track: Track
+        let plays: Int?
+        let platformID: String
+        var id: Int { track.id }
+    }
+
+    @EnvironmentObject private var settings: SettingsManager
+    @State private var records: [RecentRow] = []
     @State private var week = false
     @State private var isLoading = true
 
@@ -11,7 +22,7 @@ struct RecentsView: View {
     private let player = PlayerService.shared
 
     var body: some View {
-        TrackListScrollView(trackIDs: records.map { $0.song.id }, style: .compact, spacing: 16) {
+        TrackListScrollView(trackIDs: records.map { $0.track.id }, style: .compact, spacing: 16) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Picker("", selection: $week) {
@@ -25,11 +36,13 @@ struct RecentsView: View {
                     Spacer()
 
                     Button {
-                        player.play(tracks: records.map(\.song), source: .none, context: .recents)
+                        player.play(tracks: records.map(\.track), source: .none,
+                                    context: .recents,
+                                    preserveTrackSources: true)
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(Theme.accentGradient, in: Capsule())
@@ -54,7 +67,7 @@ struct RecentsView: View {
         } footer: {
             PlayerClearanceSpacer()
         }
-        .navigationTitle("最近播放")
+        .navigationTitle(AppLanguageBundle.localizedString("最近播放"))
         .task(id: week) {
             await load()
         }
@@ -63,9 +76,9 @@ struct RecentsView: View {
     @ViewBuilder
     private func recordList(layout: TrackListView.Layout) -> some View {
         switch layout {
-        case .stack:
+        case .stack, .twoColumns:
             LazyVStack(spacing: 1) {
-                ForEach(Array(records.enumerated()), id: \.element.song.id) { index, _ in recordRow(at: index) }
+                ForEach(Array(records.enumerated()), id: \.element.id) { index, _ in recordRow(at: index) }
             }
         #if os(macOS)
         case .singleRow(let index):
@@ -76,24 +89,65 @@ struct RecentsView: View {
 
     private func recordRow(at index: Int) -> some View {
         let record = records[index]
+        let label = AggregatePlatformService.displayName(for: record.platformID)
+        let trailing = record.plays.map {
+            label + " · " + String(
+                format: AppLanguageBundle.localizedString("%lld 次"), $0)
+        } ?? label
         return TrackRow(
-            track: record.song,
+            track: record.track,
             index: index + 1,
             style: .compact,
-            trailingText: String(localized: "\(record.playCount) 次")
+            trailingText: trailing
         ) {
-            player.play(tracks: records.map(\.song), source: .none, startAt: record.song,
-                        context: .recents)
+            player.play(tracks: records.map(\.track), source: .none,
+                        startAt: record.track, context: .recents,
+                        preserveTrackSources: true)
         }
     }
 
+    /// Three platforms concurrently; a platform that is signed
+    /// out or cannot answer contributes no rows instead of
+    /// failing the page. Counted rows sort by plays descending,
+    /// uncounted Soda rows keep their returned order after them.
     private func load() async {
-        guard let uid = account.profile?.userId else {
-            isLoading = false
-            return
-        }
         isLoading = records.isEmpty
-        records = (try? await NeteaseAPI.playRecords(uid: uid, week: week)) ?? []
+        let week = self.week
+        let uid = account.profile?.userId
+        async let netease: [RecentRow] = {
+            guard let uid,
+                  let items = try? await NeteaseAPI.playRecords(
+                      uid: uid, week: week) else { return [] }
+            return items.map {
+                RecentRow(track: $0.song, plays: $0.playCount,
+                          platformID: "netease")
+            }
+        }()
+        async let qq: [RecentRow] = {
+            let rows = (try? await QQMusicClient.recentPlays(
+                week: week)) ?? []
+            return rows.map {
+                RecentRow(track: Track(platformRef: $0.ref),
+                          plays: $0.plays, platformID: $0.ref.platformID)
+            }
+        }()
+        async let soda: [RecentRow] = {
+            let rows = (try? await SodaMusicClient.recentPlays(
+                week: week)) ?? []
+            return rows.map {
+                RecentRow(track: Track(platformRef: $0.ref),
+                          plays: $0.plays, platformID: $0.ref.platformID)
+            }
+        }()
+        let merged = await netease + qq + soda
+        records = merged.enumerated().sorted { a, b in
+            switch (a.element.plays, b.element.plays) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
         isLoading = false
     }
 }
@@ -101,6 +155,7 @@ struct RecentsView: View {
 // MARK: - 音乐云盘
 
 struct CloudView: View {
+    @EnvironmentObject private var settings: SettingsManager
     @State private var items: [CloudSongItem] = []
     @State private var sizeInfo: String?
     @State private var isLoading = true
@@ -123,7 +178,7 @@ struct CloudView: View {
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(Theme.accentGradient, in: Capsule())
@@ -149,7 +204,7 @@ struct CloudView: View {
         } footer: {
             PlayerClearanceSpacer()
         }
-        .navigationTitle("音乐云盘")
+        .navigationTitle(AppLanguageBundle.localizedString("音乐云盘"))
         .task {
             if items.isEmpty {
                 await load()
@@ -168,7 +223,7 @@ struct CloudView: View {
             if let size = response.size, let max = response.maxSize, max > 0 {
                 let used = String(format: "%.1f", Double(size) / 1_073_741_824)
                 let total = String(format: "%.0f", Double(max) / 1_073_741_824)
-                sizeInfo = String(localized: "已使用 \(used) GB / \(total) GB")
+                sizeInfo = String(format: AppLanguageBundle.localizedString("已使用 %@ GB / %@ GB"), used, total)
             }
         }
         isLoading = false

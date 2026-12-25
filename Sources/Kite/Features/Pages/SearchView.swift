@@ -65,9 +65,27 @@ final class SearchViewModel: ObservableObject {
     }
 }
 
+/// Stage 5 aggregate search sources (iOS). NetEase keeps the native
+/// tabbed results; the others render grouped platform results.
+enum AggregateSearchSource: String, CaseIterable, Identifiable {
+    case netease = "网易云"
+    case qq = "QQ音乐"
+    case soda = "汽水音乐"
+    case plugins = "插件平台"
+    case all = "聚合"
+
+    var id: String { rawValue }
+    var includeQQ: Bool { self == .qq || self == .all }
+    var includeSoda: Bool { self == .soda || self == .all }
+    var includePlugins: Bool { self == .plugins || self == .all }
+    var includeNetease: Bool { self == .all }
+}
+
 struct SearchView: View {
+    @EnvironmentObject private var settings: SettingsManager
     @StateObject private var model: SearchViewModel
     @State private var searchText: String = ""
+    @State private var source: AggregateSearchSource = .netease
 
     init(query: String) {
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -81,6 +99,9 @@ struct SearchView: View {
         // toolbar search field is unavailable. On macOS, MainWindow owns the
         // only search field and navigates here with its submitted query.
         .searchable(text: $searchText, prompt: "搜索歌曲、歌手、专辑、歌单")
+        // beta4: the blinking input caret follows tint; it was red (the app
+        // accent) — make it blue like the other beta4 accents.
+        .tint(Theme.accent)
         .onSubmit(of: .search) {
             model.setQuery(searchText)
             Task { await model.load(tab: model.tab) }
@@ -95,7 +116,7 @@ struct SearchView: View {
             }
         }
         #endif
-        .navigationTitle(searchText.isEmpty ? "搜索" : String(localized: "搜索：\(searchText)"))
+        .navigationTitle(searchText.isEmpty ? AppLanguageBundle.localizedString("搜索") : String(format: AppLanguageBundle.localizedString("搜索：%@"), searchText))
         .task(id: model.tab) {
             await model.load(tab: model.tab)
         }
@@ -122,14 +143,56 @@ struct SearchView: View {
             mixedResults.clipped()
         }
         #else
-        mixedResults
+        if source == .netease {
+            mixedResults
+        } else if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            ScrollView {
+                VStack(spacing: 20) {
+                    sourcePicker
+                    emptySearchPrompt
+                    PlayerClearanceSpacer()
+                }
+            }
+        } else {
+            VStack(spacing: 0) {
+                sourcePicker
+                    .padding(.bottom, 4)
+                AggregateSearchView(
+                    query: searchText,
+                    categorizedPlatformID: source == .qq
+                        ? QQMusicClient.platformID
+                        : source == .soda
+                            ? SodaMusicClient.platformID : nil,
+                    includeQQ: source.includeQQ,
+                    includeSoda: source.includeSoda,
+                    includePlugins: source.includePlugins,
+                    includeNetease: source.includeNetease)
+            }
+        }
         #endif
     }
+
+    #if os(iOS)
+    private var sourcePicker: some View {
+        Picker("", selection: $source) {
+            ForEach(AggregateSearchSource.allCases) { source in
+                Text(LocalizedStringKey(source.rawValue)).tag(source)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, Theme.Layout.contentInset)
+        .padding(.top, 12)
+    }
+    #endif
 
     private var mixedResults: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    #if os(iOS)
+                    sourcePicker
+                    #endif
                     tabPicker
 
                     if model.isLoading && currentEmpty {

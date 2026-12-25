@@ -54,7 +54,7 @@ private struct RoutePickerRepresentable: UIViewRepresentable {
         let view = AVRoutePickerView()
         view.backgroundColor = .clear
         view.tintColor = tint
-        view.activeTintColor = UIColor(Theme.accent)
+        view.activeTintColor = UIColor(Theme.specifiedBlue)
         view.prioritizesVideoDevices = false // audio routing, not screen mirroring
         return view
     }

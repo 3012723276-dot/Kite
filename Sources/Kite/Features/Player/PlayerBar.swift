@@ -40,7 +40,7 @@ struct PlayerBar: View {
                         VIPBadge()
                     }
                 }
-                Text(player.currentTrack?.artistNames ?? "Kite")
+                Text(player.currentTrack?.artistNames ?? "Pinely")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -230,6 +230,15 @@ struct PlayerBar: View {
                 player.activePanel = player.activePanel == .queue ? nil : .queue
             }
             .help("播放队列")
+            #if os(iOS)
+            PlayerIconButton(
+                icon: "text.bubble", size: 13,
+                isActive: player.activePanel == .comments
+            ) {
+                player.activePanel = player.activePanel == .comments ? nil : .comments
+            }
+            .help("歌曲评论")
+            #endif
             #if os(macOS)
             RoutePickerButton(diameter: 26, glyphSize: 13,
                               tint: .secondary, background: .clear)
@@ -292,6 +301,7 @@ struct PlayerIconButton: View {
     let icon: String
     var size: CGFloat = 14
     var isActive = false
+    var activeColor: Color = Theme.accent
     var disabled = false
     let action: () -> Void
 
@@ -302,7 +312,7 @@ struct PlayerIconButton: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: size, weight: .medium))
-                .foregroundStyle(isActive ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary))
+                .foregroundStyle(isActive ? AnyShapeStyle(activeColor) : AnyShapeStyle(.primary))
                 .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -337,7 +347,7 @@ struct LikeButton: View {
         let liked = account.isLiked(trackID)
         PlayerIconButton(
             icon: liked ? "heart.fill" : "heart", size: size,
-            isActive: liked
+            isActive: liked, activeColor: Theme.favoriteRed
         ) {
             Task { await account.toggleLike(trackID: trackID) }
         }

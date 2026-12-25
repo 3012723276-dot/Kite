@@ -1,11 +1,535 @@
 # Changelog
 
 每个版本必须在此记录变更；发布流程会提取对应版本的段落，作为 GitHub Release
-正文并渲染进 Sparkle appcast 的更新说明。段落格式：`## <版本号> - <日期>`，条目必须写成单行。
+正文并渲染进 Sparkle appcast 的更新说明。段落格式：`## iOS <版本号> - <日期>`（0.1.62 之前的版本为 `## <版本号> - <日期>`，提取脚本两种都识别），条目必须写成单行。
 
 每个版本先写完整的**英文**部分（`### Added` / `### Fixed` / `### Improved`），再用一条
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
+
+## iOS 0.1.7-Beta17 - 2026-12-25
+
+### Added
+
+- The app is now called Pinely （松下听歌）: new pine-tree icon on cream, display name and About/onboarding copy updated, and the README introduction rewritten from scratch in both English and Simplified Chinese for the multi-platform client (the old NetEase-only macOS introduction, upstream download links and screenshots are gone). Internal identifiers, bundle id, on-device data paths and backup file formats are unchanged, so sign-in state, playlists and statistics carry over.
+- QQ Music and Soda Music search now have the same category tabs as NetEase （综合/单曲/歌手/专辑/歌单）: 综合 shows track preview plus artist/album/playlist shelves, each tab pages its own kind, and tapping an artist opens their page. Verified live 2026-12-25 (QQ search_type 0/1/2/3; Soda search/all + artist/album/playlist). Aggregate and plugin search stay grouped. Soda album/artist pages read the artist/album tracks from search, filtered to that artist/album, since no unsigned detail endpoint answers.
+- The bottom mini player now collapses to the small inline bar by itself after a configurable idle time with no tap on it (Settings → Appearance → 播放条自动收起， between 显示会员标识 and 点击封面打开专辑： 2s/3s/4s/5s/关闭， default 5s), instead of only shrinking on scroll down. Tapping the collapsed bar expands it again. Note: iOS offers no API to minimise the system tab bar itself programmatically, so in portrait the tab bar stays expanded and only the player bar shrinks.
+- iPhone landscape playlist detail (NetEase/QQ Music/Soda Music, liked lists included) now shows its tracks as a Cover Flow, same wall as the playlist flow: swipe through track covers, tap a side cover to centre it, tap the centred cover to play from that track. Portrait keeps the list; local playlist detail is unchanged.
+- On-device listening statistics can now be exported as a .kitestats backup file from the listening report and imported on another device; import merges by event id, so importing the same file twice does not double-count.
+- Listening report: QQ Music and Soda Music with synced data now also add Kite's on-device statistics on top, labelled 平台同步 + 本机统计； NetEase shows synced data only, since Kite playback already increments its play count and duration (verified on device), so adding local would double-count. the platform detail page breaks the total into its synced and on-device parts and notes that on-device plays which already synced may be counted twice (the synced aggregate has no per-play timestamps to deduplicate against). Platforms without sync still show on-device statistics only.
+
+- Settings cleanup: the audio-quality picker is gone from Settings (quality is still switchable from the player menu), pyncmd is now locked on like QQ Music/Soda Music with a short note explaining it supplies NetEase VIP tracks so non-VIP accounts can still play them, and the Japanese/Korean/Traditional Chinese translations are completed (80 missing strings each, now matching English). The old Settings account section (current account / sign out) was already removed in Beta15 and stays gone.
+
+- Settings → 联系作者 gains 反馈 Bug and 支持 / 赞赏 after Email: support is a 微信/支付宝/USDT segmented page (WeChat and USDT QR codes long-press to save to Photos, USDT address copyable, Alipay takes a red-packet code + note form), and the bug form auto-detects the user's device model and system version (read-only) with contact, description and up to 6 screenshot/file attachments. Both submit through the free FormSubmit relay to the author's mailbox — no server of our own; the first submission needs the author's one-time activation click in that mailbox.
+
+### Fixed
+
+- QQ/Soda play counts and duration never synced to the platforms (NetEase does, via its weblog scrobble): QQ musicu writes now carry the full comm + authst identity (the stripped comm read fine but writes were silently dropped) and are verified by reading listenCnt back before counting as done, the listening-time XML now carries the real uid; Soda reporting drops the pc/action catch-all (200 with no status_code even anonymous) for the real auth-gated POST me/recently-played, checks status_code, logs every outcome, verifies via recently-played read-back, and retries from an outbox instead of swallowing failures.
+- QQ Music created playlists (Kite, 凛江劍起雪, …) still missing from Library's created section on Beta16: the homepage creator fields are encrypted uins, and extracting their digits to compare with the account uin demoted every mydiss row to collected. mydiss rows are now created unconditionally (the homepage is queried with the account's own userid), GetPlaylistByUin tries its documented request-shape variants, and the run log records payload keys/counts and each playlist's classification basis.
+- Soda Music sign-in switcher moved under the title as a segmented picker （抖音扫码/汽水扫码/网页登录）, matching NetEase 扫码登录/手机验证码； the bottom「改用…」buttons are gone.
+- The「我的」tab no longer lists created playlists (the section and its new-playlist button are gone); Library keeps its aggregated created-playlists section unchanged.
+- Soda Music Douyin QR sign-in failed to fetch a QR code: aid 386088 now answers error_code 4031 (version gate) on every host, so passport QR generation tries Douyin web (aid 6383) and Fanqie same-origin passport (aid 2503) first, with the passport_jssdk parameters those endpoints require; a 4031 poll answer now surfaces a risk-control hint instead of waiting forever.
+- QQ/WeChat QR channel switch used the iOS 17 zero-parameter onChange form against the iOS 16 target; it now takes the value parameter, so the workflow no longer needs the deployment-target override.
+- Local playlist detail showed two horizontal lines under the last track; the bottom one (the player-clearance spacer row's list separator) is now hidden, the track row separator stays.
+- iPhone landscape Cover Flow (the「我的」playlist wall and playlist tracks) no longer shows the bottom tab row at all — 推荐/精选/漫游/我的 and search are gone there, only the mini player stays pinned to the very bottom; rotating back to portrait restores the tab bar.
+
+---
+
+### 新增
+
+- 软件改名 Pinely（松下听歌）：新图标为米白底黑色松树，显示名与关于/新手引导文案更新，README 简介中英双版推倒重写、按多平台客户端重新介绍（旧的网易云单平台 Mac 简介、上游下载链接和截图全部删除）。内部标识、Bundle ID、本机数据路径与备份文件格式不变，登录态、歌单和统计不受影响。
+- QQ音乐和汽水音乐搜索现在和网易云一样有综合/单曲/歌手/专辑/歌单分类：综合是单曲预览加歌手/专辑/歌单货架，各分类页单独翻页，点歌手进歌手页。2026-12-25 实测接口（QQ search_type 0/1/2/3；汽水 search/all 与 artist/album/playlist）。聚合和插件搜索保持分组。汽水专辑/歌手页因无免签名详情接口，用搜索里该歌手/专辑的歌曲过滤显示。
+- 底部播放条不点它、闲置一段时间后自动收起成小条，不再只靠下滑才变小；时间在设置→外观→播放条自动收起（显示会员标识和点击封面打开专辑中间）可选 2秒/3秒/4秒/5秒/关闭，默认 5秒。点收起的小条可展开。注：iOS 没给程序触发系统底栏收起的接口，所以竖屏底栏本身不收，只收播放条。
+- iPhone 横屏点开歌单（网易云/QQ音乐/汽水音乐，含我喜欢）时，里面的歌曲也显示成 Cover Flow，同歌单墙样式：滑动翻歌曲封面，点旁边封面居中，点中间封面从那首开始播放。竖屏保持列表；本地歌单详情不变。
+- 本机听歌统计可在听歌报告页导出成 .kitestats 备份文件，换设备后导入合并；按记录 id 去重，重复导入同一文件不会重复计算。
+- 听歌报告：QQ音乐和汽水音乐有平台同步时再加上 Kite 本机统计，标签为「平台同步 + 本机统计」；网易云音乐只显示平台同步，因为 Kite 播放已实测会同步增加其播放次数和时长，再加本机统计会重复计算。点进平台详情能看到平台同步与本机统计各自的时长和次数，并注明本机播放若已同步到平台可能重复计算（平台同步是聚合数、没有逐次时间，无法去重）。同步不到的平台仍只显示本机统计。
+
+- 设置清理：设置里的音质选择删除（播放页菜单里仍可切换音质）；pyncmd 同 QQ音乐/汽水音乐锁定开启、不能关，并加了简单解释（它是补网易云会员歌曲的，没开通会员靠它才能听会员歌）；日文/韩文/繁体中文翻译补全（各缺 80 条，现与英文对齐）。设置里旧的账号栏（当前账号/退出登录）Beta15 已删除，保持没有。
+
+- 设置→联系作者在 Email 后新增反馈 Bug 和支持 / 赞赏：赞赏页是微信/支付宝/USDT 三段切换（微信与 USDT 收款码长按保存到相册、USDT 地址可复制、支付宝是红包口令+备注填表），反馈表单自动识别使用者设备型号与系统版本（不可改），含联系方式、详细描述和最多 6 个截图/文件附件。两者都走免费 FormSubmit 后端转发到作者邮箱、无自有服务器；首次提交需作者在该邮箱点一次激活确认。
+
+### 修复
+
+- QQ音乐/汽水音乐播放次数和时长一直同步不到平台（网易云靠 weblog 打卡能同步）：QQ musicu 写请求改带完整 comm + authst 身份（剥过的 comm 能读不能写、写了被静默丢弃），写完回读 listenCnt 验证生效才算完成，时长 XML 带上真实 uid；汽水上报删掉 pc/action 假接口（匿名也回 200 无 status_code），改走真接口 POST me/recently-played，查 status_code、每次记日志、回读最近播放验证、失败进队列重试，不再吞错。
+- QQ音乐创建的歌单（Kite、凛江劍起雪等）Beta16 仍没进资料库创建区：主页 creator 字段是加密 uin，抽出其中数字和本人 uin 比对，把 mydiss 全部降成了收藏。现在 mydiss 无条件算创建（主页本就按本人 userid 查询），GetPlaylistByUin 依次试其文档形状变体，运行日志记回包字段/条数和每个歌单的分类依据。
+- 汽水音乐登录切换移到标题下分段式（抖音扫码/汽水扫码/网页登录），同网易云扫码/手机验证码样式；底部「改用…」按钮删除。
+- 「我的」页不再显示创建的歌单区（整区和新建歌单按钮删除）；资料库的创建歌单聚合区保留不变。
+- 汽水音乐抖音扫码二维码获取失败：aid 386088 在所有 host 都回 error_code 4031（版本门），passport 二维码改先试抖音网页版（aid 6383）和番茄同源 passport（aid 2503），并带上接口要求的 passport_jssdk 参数；轮询回 4031 时显示风控提示，不再干等。
+- QQ/微信扫码切换用了 iOS 17 零参 onChange，项目目标是 iOS 16；改成带参数写法，workflow 不用再硬抬部署目标。
+- 本地歌单详情最后一首歌下面有两条横线；删掉最下面那条（底部留白行的列表分隔线），歌曲行下面那条保留。
+- iPhone 横屏 Cover Flow（「我的」歌单墙和歌单内歌曲）不再显示底下那排推荐/精选/漫游/我的和搜索，只留正在播放的播放条在最下面；转回竖屏底栏恢复。
+
+## iOS 0.1.7-Beta16 - 2026-12-24
+
+### Added
+
+- QQ Music sign-in now offers WeChat QR alongside QQ QR (segmented switch on the login page, hints follow the channel); the WeChat code trades via music.login.LoginServer/Login (tmeLoginType=1) into the same Keychain credential.
+
+### Fixed
+
+- QQ Music Hi-Res tracks fell back to Kugou/Kuwo: playback now downgrades quality step by step (Hi-Res, lossless, exhigh, higher, standard) before any source switch; Kugou/Kuwo sources are kept as last resort.
+- QQ Music created playlists now all show in Library (mydiss.list is the created list; Beta15 creator-uin split never matched).
+- Soda Music login now uses the passport QR flow that yields a real sessionid, so liked/created playlists can sync.
+- QQ play count/duration reporting no longer fails silently when a playlist track lacks its numeric song id; it resolves the id and logs every outcome.
+- Landscape Cover Flow now includes QQ Music and Soda Music playlists and liked lists with platform badges.
+- Soda Music playback now tries the unsigned h5 shapes first (h5/track_v2, h5/seo_track player-info) before the signature-gated pc/track_v2; playlist detail follows next_cursor pagination so big playlists import in full, and user-playlist sync uses the real me/playlist + me/collection/mixed endpoints (404 candidates pruned).
+
+---
+
+### 新增
+
+- QQ音乐登录加微信扫码（登录页 QQ扫码/微信扫码切换开关，提示文案随通道改）；微信 code 走 music.login.LoginServer/Login（tmeLoginType=1）换同一份钥匙串凭证。
+
+### 修复
+
+- QQ音乐 Hi-Res 放不了跳酷狗/酷我：先逐档降音质（Hi-Res、无损、极高、较高、标准），全部失败才切音源；酷狗酷我保留兜底。
+- QQ音乐创建的歌单全部进资料库（mydiss.list 本身就是自建列表）。
+- 汽水音乐登录改 passport 扫码流直接出 sessionid，我喜欢/歌单可同步。
+- QQ次数时长上报不再因缺数字 songID 静默失败，自动补全并记日志。
+- 横屏 Cover Flow 加入 QQ音乐、汽水音乐歌单和收藏，带平台标签。
+- 汽水播放先走免签名 h5 通道（h5/track_v2、h5/seo_track 的 player-info），再试要签名的 pc/track_v2；歌单详情跟 next_cursor 翻页，大歌单导入不再截断；歌单同步改用真实接口 me/playlist + me/collection/mixed，删掉 404 的候选。
+
+## iOS 0.1.7-Beta15 - 2026-12-24
+
+### Fixed
+
+- QQ Music VIP tracks still fell back to Kuwo despite membership: the vkey request now uses a persistent random guid (QQ binds the issued vkey to it; a shared constant is risk-flagged), the web-player comm shape (cv 0, authst in both param and comm), and an extra C400 m4a filename rung; when purl comes back empty the run log now records the module code and per-song result (e.g. 104003) plus which credentials were present, so the next failure says why.
+- Playlists created in QQ Music (Kite, 凛江剑起雪, …) were labelled collected and never reached Library: profile-homepage puts user-created playlists in mydiss.list next to collected ones, so they are now split by creator uin == own uin and all created playlists show in Library's 创建区.
+- Soda Music scan login stored only the car access_code, which account endpoints reject (1000016): login now trades it for a real Luna session (sessionid) immediately, playlist sync retries the trade for existing logins, and each candidate's HTTP/status_code and harvested cookie names are logged.
+- QQ Music listening time now reports through the imusic_tj statistics gateway (gzip XML with authst and played seconds, result logged) alongside the recent-play count write, so time played in Kite can move the account total.
+- Settings no longer shows the 账号 section （当前账号 / 退出登录）.
+
+---
+### 修复
+
+- QQ音乐 VIP 歌有会员仍走酷我：取链改用持久随机 guid（QQ 把 vkey 绑 guid，写死常量会被风控）、网页播放器 comm 形状（cv 0，authst 同时进 param 与 comm），并加 C400 m4a 文件名档；purl 为空时运行日志记录 module code 与每首 result（如 104003）及凭证是否齐全，下次失败能直接定位。
+- 在 QQ音乐创建的歌单（Kite、凛江剑起雪等）此前被标成收藏、进不了资料库：个人主页接口把自建歌单放在 mydiss.list 与收藏混排，现按创建者 uin 等于本人拆分，全部创建歌单进资料库创建区。
+- 汽水音乐扫码登录只存了车机 access_code，账号接口不认（1000016）：登录后立即换正式 Luna 会话（sessionid），歌单同步时对旧登录态重试换取，每条候选的 HTTP/status_code 与拿到的 cookie 名都记日志。
+- QQ音乐听歌时长现在走 imusic_tj 统计通道上报（gzip XML，带 authst 与实际播放秒数，结果记运行日志），与最近播放次数写入一起发，在 Kite 里听的时长能同步到账号。
+- 设置里删掉账号一栏（当前账号 / 退出登录）。
+
+## iOS 0.1.7-Beta14 - 2026-12-24
+
+### Added
+
+- Listening report syncs QQ Music play counts for real: week/month/year from the official ListenReport rank, all-time from the recent-play window listenCnt; duration stays labelled as plays × track length estimate. NetEase (week/all only) and Soda (recent list carries no counts) keep local statistics for periods they cannot answer — nothing is faked.
+- Every platform playlist detail page (QQ Music, Soda Music, plugins — liked pages included) now uses the NetEase playlist layout: cover header, title and track count, play-all capsule, download and collect buttons, NetEase-style song rows; local playlist detail keeps its own layout.
+- Library「创建的歌单」now aggregates local playlists plus created playlists from NetEase, QQ Music and Soda Music, each row badged with its source and opening its detail page; collected playlists stay out of the section, and a platform that cannot sync simply shows no rows.
+- Recent plays merge NetEase, QQ Music (PlayRecentlyRead / weekly ListenReport rank) and Soda Music (me/recently-played) with platform labels and counts where the platform gives them — Soda rows without counts show none; play-all keeps each track on its own platform.
+- Add-songs「已有歌单」now lists local, NetEase, QQ Music and Soda Music playlists with source badges — tap one to pick songs from it; the playlist being added to is never shown as a source.
+- Inside an add-songs liked/playlist source (NetEase, QQ Music or Soda Music), a search-in-playlist field filters that playlist's songs by title or artist; tapping a row plays it on its own platform, and the plus still adds it to the target playlist.
+
+### Fixed
+
+- Lyrics no longer overlap/flicker when switching tracks: each lyrics column is keyed by track so the old scroll layout is discarded, track-change state resets without animation, and mini-lyrics line identity includes the track.
+- QQ Music VIP tracks could not play despite membership: the vkey request sent comm uin 0 and no authst, so QQ treated it as anonymous; it now sends the real uin/g_tk and the musickey credential, and the QQ-first audio-source order keeps Kugou/Kuwo from pre-empting it.
+
+- QQ Music play reporting wrote to a musicu module/method that does not exist on the wire, so counts never moved; it now writes ReportPlayRecentlyInfo with listenCnt read back and incremented. QQ listening duration is a separate statistics gateway bound to the stream vkey and is not yet reported.
+- Soda Music playlist/liked sync tries the published account paths (non-pc me/playlist candidates, pc/me/collection/playlist, then pc/me → pc/user/playlist), logs each answer status_code and cookie names for diagnosis, and the web JS channel re-injects the current session instead of a stale cached one. Soda recent plays read the real non-pc me/recently-played table.
+- Settings audio-source switches for QQ Music and Soda Music no longer show a lock icon; they stay fixed on and cannot be tapped off.
+
+### Improved
+
+- Audio sources are ordered QQ Music, Soda Music, pyncmd, then Kugou/Kuwo — both the Settings switch list and the stream-URL fallback priority follow this fixed order.
+- Local playlist detail's play-all and add-songs buttons shrink to NetEase playlist capsule size (13pt label, capsule background) instead of the large system bordered buttons.
+
+---
+
+### 新增
+
+- 听歌报告同步 QQ音乐真实播放次数：本周/本月/今年走官方听歌报告排行，全部走最近播放窗口的 listenCnt；时长仍标注为次数 × 歌曲长度估算。网易云（只有本周/全部）与汽水音乐（最近播放不带次数）答不了的周期继续显示本机统计，不冒充平台数据。
+- 所有平台歌单详情页（QQ音乐、汽水音乐、插件，含我喜欢页）改成网易云同款：头图、标题与首数、播放全部胶囊、下载与收藏按钮、网易云式歌曲行；本地歌单详情保持原样。
+- 资料库「创建的歌单」聚合本地歌单与网易云、QQ音乐、汽水音乐创建的歌单，每行带来源标签、点进详情；收藏歌单不混入创建区，同步不到的平台不显示、不造假。
+- 最近播放合并网易云、QQ音乐（PlayRecentlyRead／本周听歌报告排行）与汽水音乐（me/recently-played），带平台标签与平台给出的次数，汽水无次数不编；播放全部保源。
+- 添加歌曲「已有歌单」加入本地、网易云、QQ音乐、汽水音乐歌单并带来源标签，点进选歌添加；当前正在添加到的目标歌单本身不显示。
+- 添加歌曲点进网易云、QQ音乐或汽水音乐的我喜欢/某个歌单后，可在歌单内按歌名或歌手搜索过滤；点歌曲行保源播放，右侧加号仍是添加到目标歌单。
+
+### 修复
+
+- 切歌时歌词不再重叠闪烁：歌词列按歌曲换身份丢弃旧滚动布局，切歌状态无动画清零，迷你歌词行身份带歌曲。
+- QQ音乐有会员却放不了 VIP 歌：取链请求 comm 里 uin 写死 0 且没带 authst，QQ 按匿名处理；现带真实 uin/g_tk 与 musickey 凭证，音源 QQ 优先不被酷狗/酷我抢。
+
+- QQ音乐播放上报此前写的是线上不存在的 musicu module/method，次数一直不涨；现改走 ReportPlayRecentlyInfo，先回读 listenCnt 再 +1 写入。QQ听歌时长是另一条绑播放 vkey 的统计通道，尚未上报。
+- 汽水音乐歌单/我喜欢同步改试公开资料的账号路径（非 pc 的 me/playlist 候选、pc/me/collection/playlist，再 pc/me → pc/user/playlist），日志记录每条回包 status_code 与 cookie 名便于定位；网页 JS 通道每次重新注入当前登录态，不再用缓存的旧会话。汽水最近播放改读非 pc 的 me/recently-played 真表。
+- 设置音源里 QQ音乐、汽水音乐开关去掉锁图标，仍固定开启、点不动。
+
+### 改进
+
+- 音源顺序改为 QQ音乐、汽水音乐、pyncmd、酷狗/酷我音乐：设置开关排列与取链兜底优先级都按这个固定顺序。
+- 本地歌单详情的「播放全部」和「添加歌曲」按钮做小，改成和网易云歌单胶囊差不多大（13 号字、胶囊底），不再用系统大号按钮。
+
+## iOS 0.1.7-Beta13 - 2026-12-24
+
+### Added
+
+- Soda Music sign-in is now a native QR code in Kite (scan with the Soda Music app on a second device, status polled in-app), with web sign-in kept as a fallback; the old qishui.com page is a download landing page and can no longer sign in.
+- Settings → Audio Sources gains QQ Music and Soda Music switches, locked on: when a stream URL cannot be resolved, both are tried as fallbacks in playback source order.
+- Aggregate search includes NetEase Cloud Music again, grouped in playback source order, with native playback and playlist navigation.
+
+### Fixed
+
+- QQ Music QR sign-in exchange used the wrong musicu module/method pairing, so it never received the qm_keyst session and playlists/liked songs answered code 1000; it now trades the QQ Connect code through QQConnectLogin.LoginServer/QQLogin and stores the full credential set.
+- QQ Music search returns full results again (cover, duration, album, playlists) through the web player's encrypted ag-1 channel — the plaintext channel risk-filters search empty with or without a cookie — and search results play: missing media_mid and friends are batch-filled from track detail before resolving.
+- Soda Music playback tries the Luna open-platform (car) channel for a plain stream URL before the signature-gated track_v2, and failures now say why (signing required or sign-in expired) instead of a generic unavailable.
+
+---
+
+### 新增
+
+- 汽水音乐登录改成 Kite 内原生二维码（用另一台设备的汽水音乐 App 扫码，状态在 App 内轮询），网页端登录保留为备选；原来的 qishui.com 已是下载落地页，登不了。
+- 设置音源新增 QQ音乐、汽水音乐两个开关，锁定打开：播放取链失败时按播放源顺序用这两家找替代链接兜底。
+- 聚合搜索重新包含网易云音乐，按播放源顺序分组，播放与歌单跳转走原生路径。
+
+### 修复
+
+- QQ音乐扫码换证的 musicu module/method 配对写错，一直拿不到 qm_keyst 登录态，歌单/我喜欢因此报 code 1000；现改走 QQConnectLogin.LoginServer/QQLogin 换证并保存完整凭证。
+- QQ音乐搜索恢复完整结果（封面、时长、专辑、歌单）：明文通道对搜索做风控过滤（带不带 cookie 都空），改走网页播放器的 ag-1 加密通道；搜索结果点播放也修好，缺失的 media_mid 等字段播放前批量查详情补全。
+- 汽水音乐播放先走 Luna 开放平台（车机）通道拿明文播放地址，再试需要签名的 track_v2；失败时明确说明原因（需要签名或登录态失效），不再只报无法播放。
+
+## iOS 0.1.7-Beta12 - 2026-12-24
+
+### Fixed
+
+- QQ Music search works again: the legacy search endpoints now answer HTTP 500 / code -3003 unsigned, so search moved to musicu's desktop search module with the signed-in cookie attached, falling back to the smartbox suggestions when the result list is filtered empty. QQ QR sign-in exchange is hardened (relative authorize redirects, a GET authorize retry, both req/req_1 QQConnectLogin envelopes) so it can reach the full qm_keyst session the playlist/profile endpoints accept instead of the p_skey-only fallback; the run log records cookie names and API/HTTP codes (never values) so a failure says exactly where it broke.
+- Soda Music sign-in opens the official Luna web client (www.qishui.com) for the Soda desktop QR instead of sso.douyin.com, whose session died quickly; the saved qishui.com session is refreshed against the web client and merged back before playlist sync retries pc/me → pc/user/playlist.
+- Search source switching no longer shows the previous source's content under the newly selected tab, stutters, or flashes a cancellation error: results are cached per query and source set, sources load concurrently with a per-source timeout so one hung platform cannot stall the others, and superseded loads are dropped silently.
+- Soda Music search covers load again: Luna image envelopes carry a bare CDN prefix plus uri/template, and the full cover URL is now assembled from them (verified live) instead of using the prefix alone.
+
+---
+
+### 修复
+
+- QQ音乐搜索恢复：旧搜索接口无签名时已返回 HTTP 500 / code -3003，搜索改走 musicu 桌面搜索模块并带已登录 cookie，结果被过滤为空时用智能提示兜底。QQ扫码换证加固（authorize 相对重定向、GET 重试、QQConnectLogin 的 req/req_1 两种信封都试），尽量拿到歌单/资料接口认的完整 qm_keyst 登录态，而不是只有 p_skey 的回退态；运行日志只记 cookie 名与接口/HTTP code（不记值），失败能定位到具体一步。
+- 汽水音乐登录改打开官方 Luna 网页客户端（www.qishui.com）出汽水桌面端二维码，不再用活不久的 sso.douyin.com 登录态；歌单同步前会先向网页客户端刷新已存登录态并合并回钥匙串，再重试 pc/me → pc/user/playlist。
+- 搜索来源切换不再出现选中与内容错位、卡顿或「已取消」报错：结果按关键词与来源组合缓存，各来源并发加载并带单来源超时，一个平台卡住不拖其他来源，被取代的加载静默丢弃。
+- 汽水音乐搜索封面恢复：Luna 图片字段是 CDN 前缀加 uri/模板，现按实测形状拼出完整封面地址，不再只用前缀。
+
+## iOS 0.1.7-Beta11 - 2026-12-24
+
+### Added
+
+- Liked Songs gains a platform switcher on iPhone/iPad (NetEase Cloud Music / QQ Music / Soda Music): each tab shows that platform's liked playlist — QQ's「我喜欢」from the signed-in profile playlists, Soda's from the synced user playlists — with a sign-in prompt when that platform is signed out and an explicit not-found state instead of guessing another playlist. The default tab follows the first entry of Settings → Playback Source Order (plugin first falls through to the first of the three music platforms).
+- Local playlists gain an Add Songs page beside Play All (whose label is now centered): search NetEase Cloud Music / QQ Music / Soda Music, or pick from Liked Songs and existing playlists, adding with the plus button while tracks already in the playlist show as added.
+- Soda playlist share-link import: paste a Soda Music playlist share link in My Playlists (Soda section) to import it into a local playlist without signing in. Soda playback resolution and playlist sync also retry through a hidden web-view JS channel (same-origin on api.qishui.com with the saved login cookies) when the native request answers empty; the official Soda page loads no signing component and the API grants no CORS to it, so if the empty body is pure signature gating this channel degrades to the native request and an explicit error instead of fake data.
+
+### Fixed
+
+- QQ Music QR sign-in no longer stalls at check_sig after a successful scan: the check_sig request now stops at its 302 and reads uin/p_skey off that first response instead of following into the landing page that can overwrite them, Set-Cookie headers are parsed manually (URLSession comma-joins them and the system parser drops expiring cookies such as p_skey), ptlogin requests carry the xlogin referer, and uin falls back to p_uin/pt2gguin or the check_sig URL. Failures now name the exact stage (check_sig: no p_skey / no uin / HTTP status / network).
+- Soda Music search works again and returns playlists too: search/track answers with an empty body without request signing, so search now uses the unsigned search/all and search/playlist endpoints (verified live), and playlist results are parsed from the result groups. Soda playlist sync uses the real pc/me + pc/user/playlist endpoints instead of guessed paths that all 404. Soda sign-in now opens the official passport page with Luna's aid and api.qishui.com as service — the Soda desktop login QR, scanned with the Soda Music app on a second device (not Douyin) — and qishui.com cookies are kept with the saved session.
+
+### Improved
+
+- Pull-to-refresh in song comments no longer reports a CancellationError load failure or wipes the comments already on screen: a cancelled refresh is ignored silently and existing comments stay until the new page lands.
+- The QQ QR sign-in Retry label is monochrome black/white following the color scheme instead of blue.
+- Deleting a local playlist always asks for final confirmation first: swipe-to-delete now opens a confirmation naming the playlist (full swipe no longer triggers it), multi-select delete keeps its count confirmation, and every delete button — swipe action, multi-select bar and the confirmation's delete action — is red instead of the monochrome accent. Synced platform playlists remain undeletable in Kite.
+
+---
+
+### 新增
+
+- 「我喜欢的音乐」在 iPhone/iPad 上新增平台切换（网易云音乐 / QQ音乐 / 汽水音乐）：每个标签显示对应平台我喜欢的音乐——QQ 取登录账号歌单里的「我喜欢」，汽水取同步歌单里的我喜欢歌单；未登录对应平台时提示去登录，找不到时明确提示、不拿别的歌单冒充。默认打开的平台与设置里播放源顺序的第一位一致（插件排第一时取顺序中第一个三平台之一）。
+- 本地歌单在「播放全部」旁新增「添加歌曲」（播放全部文字居中）：可搜索网易云音乐 / QQ音乐 / 汽水音乐添加，也可从我喜欢的音乐和已有歌单里选择添加，点加号添加、已在歌单的显示已添加。
+- 汽水歌单分享链接导入：在「我的歌单」汽水区粘贴汽水音乐歌单分享链接，不用登录即可导入到本地歌单。汽水播放取链与歌单同步在原生请求返回空响应时，还会通过隐藏网页 JS 通道重试（api.qishui.com 同源页面+已存登录 cookie）；官方汽水页不加载签名组件、接口也不给它 CORS 放行，若空响应纯属签名拦截，该通道会降级回原生请求并明确报错，不造假数据。
+
+### 修复
+
+- QQ音乐扫码成功后不再卡在 check_sig：check_sig 请求停在它的 302 上、直接从第一跳响应读取 uin/p_skey，不再跟进可能覆盖这些 cookie 的落地页；Set-Cookie 改为手动解析（URLSession 会把多个 Set-Cookie 逗号拼接，系统解析器会丢掉带过期时间的 p_skey 等 cookie）；ptlogin 请求改带 xlogin 来源页；uin 可从 p_uin/pt2gguin 或 check_sig 链接兜底。失败会标明具体阶段（check_sig 无 p_skey / 无 uin / HTTP 状态 / 网络）。
+- 汽水音乐搜索恢复并能搜到歌单：search/track 无签名时返回空响应，搜索改走无需签名的 search/all 与 search/playlist 接口（已实测），歌单结果从结果分组中解析。汽水歌单同步改用真实的 pc/me + pc/user/playlist 接口，不再猜测全部 404 的路径。汽水登录改打开带 Luna aid 与 api.qishui.com 回调的官方 passport 页——即汽水桌面端登录二维码，用另一台设备的汽水音乐 App 扫码（不是抖音扫）；保存登录态时一并保留 qishui.com 的 cookie。
+
+### 改进
+
+- 评论区下拉刷新不再报 CancellationError 加载失败、也不再清空已显示的评论：被取消的刷新静默忽略，新一页到达前保留原有评论。
+- QQ扫码登录页「重试」文字改为黑白随深浅模式变换，不再是蓝色。
+- 删除本地歌单前一律先弹最终确认：左滑删除改为弹出带歌单名的确认（长滑不再直接触发），多选删除保留带数量的确认；左滑删除按钮、多选删除按钮和确认弹窗的删除动作都改为红色，不再跟随黑白强调色。平台同步歌单仍不可在 Kite 里删除。
+
+## iOS 0.1.7-Beta10 - 2026-12-24
+
+### Fixed
+
+- QQ Music QR sign-in shows the QR code again: Beta9's hand-made cookie jar never surfaced the ptqrshow qrsig, so the fetch failed before the code appeared. The login session is back on the ephemeral configuration's own jar, qrsig is read straight from the ptqrshow Set-Cookie header, and every redirect hop's cookies (check_sig's uin/p_skey) are harvested manually for the exchange chain. QR fetch failures now say which stage broke (network / HTTP status / missing qrsig / non-image response). The Soda sign-in web view pairs its desktop user agent with desktop content mode and no longer cancels subframe or redirect navigations, so the Douyin web page renders instead of a blank page; load failures are shown instead of silence. Soda sign-in now opens Douyin's main-site passport login page (sso.douyin.com) instead of the www front page, which client-side redirects to the Jingxuan feed whose login demanded an unscannable QR second verification after SMS sign-in. The sign-in page now simply asks the user to prepare two devices and scan the QR code with Douyin on the other device (the login QR cannot be recognised from a screenshot), then tap Save Login State; there is no native password/SMS switch.
+
+- Track changes stop the previous song immediately: switching songs used to leave the old item in the player while the new song's source was still resolving (playback-source matching can take seconds), so the previous song kept playing under the new song's UI, and its end-of-item event could even skip past the song just picked. The outgoing item is now paused, removed and released the moment a switch starts — including roaming next/trash and source/mode switches, whose batch fetch could also leave the old song playing — and concurrent roaming advances settle on the last tap instead of whichever fetch finishes last.
+
+### Added
+
+- Two-source roaming: the Roaming page gains a source switch at the far right of the title bar (NetEase Cloud Music ⇄ Soda Music, roaming's only two sources) and a mode switch beside it. Each platform keeps its own native modes — NetEase 默认模式 / 熟悉模式 / 探索模式 (sent as the `mode` parameter of the personal-FM request) and Soda 默认模式 / 熟悉模式 / 新鲜模式 (sent as the `mode` parameter of the Luna feed request) — remembered separately per platform, so switching source shows that source's mode. Switching source or mode while roaming drops the upcoming batch and the next song comes from the new source/mode; Soda roaming tracks keep their Soda playback link, and the trash button simply skips on Soda (no trash endpoint). When Soda's feed returns nothing usable, roaming says so plainly instead of inventing songs.
+
+### Improved
+
+- Specified blue exceptions on iPhone/iPad: the version-update sheet (download icon, primary button, download link), the bottom tab bar's selected item, the My tab's Downloaded and Library row icons, the account switcher's Add Account row, the Start Roaming button's icon, the QQ QR sign-in Retry button, the Soda sign-in Save button, and the now-playing bottom controls (lyrics / AirPlay / volume / queue) while active are blue again. Everything else keeps the Beta9 monochrome black/white accent and red favorite hearts.
+
+---
+
+### 修复
+
+- QQ音乐扫码登录二维码恢复显示：Beta9 手工创建的 cookie 存储读不回 ptqrshow 的 qrsig，二维码还没出现就获取失败。登录会话改回临时配置自带的 cookie 存储，qrsig 直接从 ptqrshow 的 Set-Cookie 响应头读取，每一跳重定向的 cookie（check_sig 的 uin/p_skey）手动收割供换证链使用。获取二维码失败会标明卡在哪一步（网络 / HTTP 状态 / 无 qrsig / 非图片响应）。汽水登录网页的桌面 UA 配上桌面内容模式，且不再拦截子框架与重定向导航，抖音网页版不再一片空白；加载失败会显示原因不再静默。汽水登录改打开抖音主站登录页（sso.douyin.com），不再打开会跳转抖音精选的 www 首页——精选的登录在验证码后要求扫二维码二次验证，一台手机扫不了。登录页顶部改为精炼提示：请自备两台设备，用另一台设备的抖音扫码登录（登录二维码不能截图用相册识别），登录后点右上角「保存登录态」；不再提供原生密码/验证码切换。
+
+- 切歌立即停掉上一首：此前切歌后要等新歌的播放源解析完才换掉播放器里的旧歌曲（播放源匹配可能要几秒），这期间上一首还在响、界面已经是新歌，旧歌播完的事件甚至可能把刚选的歌跳过去。现在一切换就立刻暂停、移除并释放旧歌曲——漫游的下一首/垃圾桶、切换漫游源或模式同样如此（此前等漫游批次拉取时旧歌也会继续响）——并发的漫游推进以最后一次点击为准，不再看哪个请求先回来。
+
+### 新增
+
+- 漫游双源：漫游页标题栏最右边新增播放源切换（网易云音乐 ⇄ 汽水音乐，漫游只有这两个源），旁边新增模式切换。两个平台各用自己的原生模式——网易云默认模式 / 熟悉模式 / 探索模式（以 `mode` 参数随私人漫游请求发送）、汽水默认模式 / 熟悉模式 / 新鲜模式（以 `mode` 参数随汽水推荐流请求发送）——模式按平台分别记住，切换源时显示该源的模式。漫游中切换源或模式会丢弃待播批次，下一首即来自新源/新模式；汽水漫游歌曲保留汽水播放链接，汽水下垃圾桶按钮只是跳过（无垃圾桶接口）。汽水推荐流无可用数据时明确提示，不造假歌曲。
+
+### 改进
+
+- iPhone/iPad 指定蓝色例外：版本更新弹窗（下载图标、主按钮、下载链接）、底部互动栏选中项、「我的」页已下载与资料库行前图标、账号切换展开列表的「添加账号」行、漫游页「开始漫游」按钮图标、QQ扫码登录页「重试」按钮、汽水登录页「保存登录态」按钮、播放页底部四个按钮（歌词/投送/音量/播放列表）激活时改回蓝色。其余保持 Beta9 黑白动态强调色与红色收藏爱心。
+
+## iOS 0.1.7-Beta9 - 2026-12-24
+
+### Fixed
+
+- QQ Music QR sign-in now completes: the login session keeps its cookies in an explicit jar (the ephemeral session silently dropped the check_sig uin/p_skey, so every scan ended in an incomplete-login error), then performs the QQ Connect authorize POST signed with g_tk and trades the returned code via musicu QQConnectLogin for the qm_keyst session key, falling back to the uin+p_skey cookie when the trade fails. Failures now name the stage that broke. QQ requests derive g_tk from the stored session key instead of the signed-out constant.
+- Soda Music sign-in no longer opens the download landing page: it loads the Douyin web front page with a desktop user agent, where the top-right sign-in offers Douyin QR / SMS login for the shared Soda account, blocks app-download jumps, and detects the session cookie automatically. QQ and Soda sign-in titles are centered.
+
+### Improved
+
+- Monochrome accent on iPhone/iPad: blue accents become black in light mode and white in dark mode everywhere (player menu icons, tab selection, chips, filled buttons with inverted labels, the woven-knot My Playlists icon), while liked/favorite hearts stay red. This also covers the multi-platform shelf card icons (QQ Music, Soda scenes, Cross-Platform Favorites, Platform Accounts, Plugins) and all eight Soda scene icons.
+- Aggregated song comments: the same song is matched on NetEase, QQ Music and Soda Music and their comments merge into one list, each row tagged with its source platform at the bottom-right. A Hot / Latest switch at the top sorts by likes (default) or by time; pagination merges the next page from every platform, and a platform with no match or a failed request simply contributes nothing.
+- Faster track changes: playback-source matching now searches all earlier sources concurrently under a 3-second budget and caches results (30 min hits / 5 min misses) instead of one serial search per source; the next song's match and stream URL are prefetched while the current song plays, so a sequential next skips the search and URL round trips; rapid skips cancel the superseded track's requests; gray-track unblock sources and QQ's quality ladder are asked concurrently in priority order; the spectrum probe no longer delays audible playback by up to 2 seconds, and QQ/Soda requests time out sooner.
+- Three-platform listening report: the report now aggregates NetEase, QQ Music and Soda Music — the headline card is the combined total, each platform row shows its own listening time and play count, and tapping a platform opens its most-played tracks (with counts, tap to play) and artists. Signed-in platforms sync their account listening data when available (NetEase play ranking; QQ/Soda recent plays with counts), with duration estimated as plays × track length and labelled as such; platforms that cannot sync fall back to Kite's on-device statistics, now recorded per platform, and are labelled accordingly. Signed-out platforms offer sign-in from the report. The share card includes the per-platform breakdown. In My and Library, the Liked Songs heart and title are red while every other row icon (Library, Downloaded, My Playlists knot, Daily, Recents, Collections, Cloud, Listening Report, Local Music, Cross-Platform Favorites) is monochrome black/white following the color scheme.
+
+---
+
+### 修复
+
+- QQ音乐扫码登录现在能走完：登录会话改用显式 cookie 存储（此前临时会话把 check_sig 下发的 uin/p_skey 静默丢掉，每次扫码都报未拿到完整登录态），随后带 g_tk 签名走 QQ 互联 authorize 授权，再用 musicu 的 QQConnectLogin 把 code 换成 qm_keyst 登录态；换证失败时回退到 uin+p_skey 登录态。失败提示会标明卡在哪一步。QQ 请求的 g_tk 改为由已存登录态推导，不再用未登录的常量。
+- 汽水音乐登录不再打开下载落地页：改用桌面 UA 打开抖音网页版，点右上角「登录」即可用抖音扫码或手机号验证码登录同一账号，并拦截下载跳转、自动检测登录态。QQ 与汽水登录页标题居中显示。
+
+### 改进
+
+- iPhone/iPad 强调色改黑白动态：蓝色元素在浅色模式变黑、深色模式变白（播放页菜单图标、底部选中态、标签、填充按钮及反色文字、「我的歌单」编织结图标），收藏爱心保持红色。
+- 歌曲评论三平台聚合：同一首歌在网易云、QQ音乐、汽水音乐逐个匹配，三家评论合并为一个列表，每条右下角小字标注来源平台；顶部新增「热门 / 最新」切换，默认按点赞数排序，最新按时间倒序；加载更多会合并各平台下一页，某平台没匹配到或请求失败不影响其他平台。
+- 听歌报告三平台聚合：报告直接同步聚合网易云、QQ音乐、汽水音乐，顶部卡片为三平台合计，下面分别显示每个平台听了多久、播放多少次，点进平台可查看该平台常听歌曲（带次数、可点播）与常听歌手。已登录平台优先同步账号听歌数据（网易云听歌排行；QQ/汽水带次数的最近播放），时长按播放次数 × 歌曲长度估算并标注；同步不到的平台显示 Kite 本机统计（现已按平台拆分记录）并标注来源，未登录平台可从报告里去登录。分享卡同步带上各平台时长。「我的」页与资料库页里「我喜欢的音乐」爱心和文字都为红色，其他行前图标（资料库、已下载、我的歌单编织结、每日推荐、最近播放、我的收藏、音乐云盘、听歌报告、本地音乐、跨平台收藏）全部黑白随深浅模式变换。
+
+## iOS 0.1.7-Beta8 - 2026-12-24
+
+### Added
+
+- Multi-platform account switcher in the My tab: the header account now has a chevron-down switch mark after the nickname. Tapping it lists every signed-in platform account (NetEase, QQ Music, Soda Music) with avatar, nickname and a small platform caption at the right edge, plus an Add Account row into the sign-in center. Tap an account to make it the header account (persisted across relaunch; the header never shows the platform name), or swipe right on an account to delete it after a final confirmation — deleting signs out of that platform only and leaves local playlists and downloads untouched, and deleting the displayed account falls back to another signed-in account.
+- Membership badges synced from each account (NetEase Vinyl VIP/SVIP with level, QQ Music Green Diamond / Luxury Green Diamond / SVIP with level, Soda membership), drawn to echo each platform's own VIP mark. Badges are hidden by default: turn on Settings → Appearance → Show Membership Badge (between Language and Open Album on Artwork Tap) to show the current membership level after the nickname in My and in the switcher list. A platform that reports no membership data shows no badge — levels are never fabricated.
+- Playback source switching: the player menu gains a Playback Source entry between Song Comments and Quality, listing NetEase Music, QQ Music, Soda Music and plugins (when a search-capable plugin is enabled). The source in use sits on top with a checkmark, the rest follow your source order; each source is matched against the current song (title, artist, duration) and greyed out when that platform has no such song. Tapping a source restarts the song from that platform and pins it for the following songs (falling back down the order on a miss) until the next manual switch. Quality tiers and names follow the current source (QQ Music: Standard / High Quality / SQ Lossless / Hi-Res; NetEase: Standard / Higher / Exhigh / Lossless / Hi-Res) in both the player menu and Settings. Settings → Playback gains Playback Source Order (after the gray-song unlock note): drag to reorder, and playback then prefers the first source that has each song — except songs with an explicit platform link in a local aggregate playlist, which always play from their own platform.
+
+---
+
+### 新增
+
+- 「我的」多平台账号切换：顶部账号昵称后新增向下切换标志，点击展开所有已登录平台账号（网易云、QQ音乐、汽水音乐），每行显示头像、昵称，最右边小字标注平台名，列表最后有「添加账号」进入登录中心继续添加。点击账号即切换为顶部显示账号并持久保存（顶部不显示平台名）；右划账号可删除，删除前有最后确认，删除只退出该平台账号，本地歌单与下载不受影响，删掉当前显示账号会自动切到另一个已登录账号。
+- 会员标识同步各账号真实等级（网易云黑胶VIP/SVIP等级、QQ音乐绿钻/豪华绿钻/SVIP等级、汽水会员），样式尽量还原各应用原始 VIP 标识。标识默认不显示：在设置 → 外观 →「显示会员标识」（位于「语言」与「点击封面打开专辑」之间）手动打开后，「我的」账号昵称后与切换列表中才显示当前会员等级。平台未返回会员数据时不显示标识，不假造等级。
+- 播放源切换：播放页菜单在「歌曲评论」与「音质」之间新增「播放源」，列出网易云音乐、QQ音乐、汽水音乐与插件（有可用搜索插件时显示）。当前使用的播放源置顶并打勾，其余按播放源顺序排列；打开时逐个平台匹配当前歌曲（歌名、歌手、时长），没有这首歌的平台灰色不可点。点击切换后当前歌曲从该平台重新播放，并持续用于后续歌曲（找不到时按顺序回退），直至下次手动切换。音质档位与称呼随当前播放源变化（QQ音乐：标准/高品质/SQ无损/Hi-Res；网易云：标准/较高/极高/无损/Hi-Res），播放页菜单与设置里同步。设置 → 播放新增「播放源顺序」（在灰色歌曲解锁说明之后）：可拖拽排序，放歌默认优先用排在前面的播放源匹配，找不到依次用下一个；本地聚合歌单里带平台链接的歌曲始终用其对应平台播放，不被顺序改走。
+
+## iOS 0.1.7-Beta7 - 2026-12-24
+
+### Added
+
+- Local aggregate playlists ("My Playlists" between Liked Songs and Daily Recommendations after sign-in, with a woven-knot icon): build your own playlists with a custom name, photo cover and description, mixing NetEase, QQ Music, Soda Music and plugin-platform songs in one queue. Add songs by long-pressing them in search, playlist pages or the player menu. Playlists live only on this device, support drag-to-reorder, and can be exported to a `.kiteplaylist` backup file and imported back after reinstalling the app (order and cover included).
+- "My Playlists" now also syncs the playlists on your signed-in accounts, grouped by platform with badges: NetEase created/saved playlists, QQ Music created/saved playlists (via the QR sign-in), and Soda Music playlists when its endpoint answers (otherwise an explicit unavailable note with retry, never fake data). Pull to refresh re-syncs. Synced platform playlists are read-only in Kite — view, play, or long-press to import a copy into a local aggregate playlist for backup; they cannot be deleted from Kite (no swipe delete, not part of multi-select, no delete entry in detail). Only local playlists can be deleted. Plugin platforms have no user-playlist capability yet, so no plugin group is shown.
+- Play reporting now routes by platform: NetEase plays keep counting via the existing scrobble, and QQ Music / Soda Music plays are reported back to the signed-in account (recent plays and actual listening seconds, once per play session) so they count toward that platform's play count and listening time. Reporting is best-effort and silent on failure; local files and plugin-platform songs report nowhere.
+- Unified music account sign-in: the Library entry is now "Sign in to a music account" and opens a sign-in center with NetEase, QQ Music QR sign-in (scan with QQ), and 汽水音乐 sign-in via its web page (Douyin account). QQ cookie paste import is removed; login states stay in the device keychain. 汽水 sign-in currently preserves the login state only — scene playlists still come from the existing shelves. Search gains a Soda Music source (also included in aggregate results) with playback through the platform queue; when the Soda endpoint returns no data, the group shows an explicit error with retry instead of fake results. The plugin install button and plugin accents are now blue.
+
+### Improved
+
+- The iPhone/iPad accent color is now blue everywhere, including player menus and the comments button.
+- Kugou and Kuwo audio sources now share one switch in Settings.
+- Onboarding icons are now white and the Continue button is blue; the About page icon, multi-platform shelf icons, QQ Music badges and Play All, the selected category chip, and the Library login icon changed from red to blue.
+
+---
+
+### 新增
+
+- 本地聚合歌单（登录后「我喜欢的音乐」与「每日推荐」之间的「我的歌单」，编织结图标）：自建歌单可自命名、选相册封面、写简介，把网易云、QQ音乐、汽水音乐与插件平台歌曲聚合进同一歌单混排播放；在搜索、歌单页或播放页菜单长按/点菜单即可加歌。歌单仅保存在本机不上云，支持拖拽排序，可导出 `.kiteplaylist` 备份文件，删 App 后导入即可恢复（顺序与封面一并恢复）。
+- 「我的歌单」新增各平台账号歌单同步，按平台分组带徽标：网易云创建/收藏的歌单、QQ音乐创建/收藏的歌单（走扫码登录态）、汽水音乐歌单（接口可用时显示，不可用时明确提示暂无法同步并可重试，不展示假数据）；下拉刷新重新同步。同步过来的平台歌单在 Kite 里只读——可查看、播放，长按可导入一份副本到本地聚合歌单备份；不能在 Kite 里删除（无左滑删除、不进多选、详情页无删除入口），只有本地创建的歌单可以删除。插件平台暂无用户歌单能力，不显示插件分组。
+- 播放上报按平台路由：网易云播放继续走原有上报计入次数与时长，QQ音乐、汽水音乐的播放也会回传到已登录账号（最近播放与实际播放秒数，每首歌每次播放只上报一次），同步增加对应平台的播放次数与听歌时长。上报为尽力而为、失败静默不影响播放；本地文件与插件平台歌曲不上报。
+- 统一音乐账号登录：资料库入口改为「登录音乐账号」，点开是登录中心，可选网易云、QQ音乐扫码登录（用 QQ 扫一扫）和汽水音乐网页登录（抖音账号）。删除 QQ Cookie 粘贴导入；登录态只保存在本机钥匙串。汽水登录目前仅保存登录态，场景歌单仍来自现有货架。搜索新增汽水音乐来源（聚合结果也包含汽水分组），可通过平台队列播放；汽水接口无数据时显示明确错误与重试，不展示假结果。「去插件页安装」按钮与插件强调色改为蓝色。
+
+### 改进
+
+- iPhone/iPad 全局强调色改为蓝色，包括播放页菜单与评论按钮。
+- 设置里酷狗与酷我音源合并为一个开关。
+- 新手引导图标改为白色、「继续」按钮改为蓝色；关于页图标、多平台货架图标、QQ 音乐徽标与「播放全部」、精选页选中分类、资料库登录图标由红色改为蓝色。
+
+## iOS 0.1.7-Beta6 - 2026-12-24
+
+### Added
+
+- Test build for iPhone/iPad only, adding a large set of new screens on top of Beta5 while keeping Kite's existing design.
+- About page, run log viewer (local only, no credentials recorded), first-launch onboarding, a standalone Library page and a Liked Songs page.
+- Song comments: hot and latest comments with paging and pull-to-refresh, shown beside the player on iPad and as a sheet on iPhone (read-only for now).
+- Listening report: weekly/monthly/yearly/all-time totals, most-played songs and artists, and a shareable card image; statistics are stored per account on device.
+- Local music: import audio files into a separate local library with tag reading, play-all and swipe-to-delete.
+- Cover Flow: rotating to landscape on iPhone turns My Music and Library into a reflective cover flow (can be turned off in Settings).
+- Now Playing enhancements: fluid artwork-tinted backdrop, swipe the artwork to skip tracks, in-player quality switching (applies from the next track), a full overflow menu in the wide layout, and comments beside the lyrics in landscape.
+- Playlist and album pages get an artwork-tinted backdrop; playlist tracks use two columns at regular width on iPad.
+- Plugin system: import `.js` plugins and lx-music style custom source scripts from Settings → General → Plugins, enable or disable each one, and choose whether built-in unblock sources or plugin sources are tried first. Plugin audio sources are off by default and only join playback after you turn on the master switch and enable a plugin; plugins run in a sandbox with no access to your accounts or cookies.
+- Multi-platform: aggregate search across NetEase, QQ Music and plugin platforms, a multi-platform shelf on Home and Explore, QQ Music browsing (charts and playlists), scene playlists, a platform accounts page, cross-platform favorites, and comments routed by the current track's platform.
+- QQ Music account via cookie import: the cookie is stored only in the Keychain on this device and is only sent with QQ Music requests; it never enters logs or the plugin sandbox.
+
+---
+
+### 新增
+
+- iPhone/iPad 专属测试版：在 Beta5 基础上新增大量界面，保留 Kite 原有设计元素。
+- 关于页、运行日志（仅存本机、不记录凭据）、首次启动新手引导、独立资料库页与「我喜欢的音乐」页。
+- 歌曲评论：热门与最新评论、分页与下拉刷新，iPad 在播放页旁并排显示，iPhone 以弹窗打开（暂时只读）。
+- 听歌报告：周/月/年/全部统计、常听歌曲与歌手、可分享的卡片图片；统计按账号隔离存本机。
+- 本地音乐：导入音频文件到独立本地库，读取标签，支持播放全部与左滑删除。
+- Cover Flow：iPhone 横屏时「我的」与资料库变为带倒影的封面流（可在设置中关闭）。
+- 播放页增强：封面取色流光背景、滑动封面切歌、播放页内音质切换（对下一首生效）、宽屏布局补齐更多菜单、横屏时评论与歌词并排。
+- 歌单与专辑详情页新增封面取色背景；iPad 宽屏下歌单曲目双列显示。
+- 插件系统：在 设置 → 通用 → 插件 导入 `.js` 插件与 lx-music 风格自定义音源脚本，逐个启停，并可选择内置解灰音源与插件音源的优先顺序。插件音源默认关闭，需手动打开总开关并启用插件后才参与播放；插件运行在沙箱中，无法访问你的账号与 Cookie。
+- 多平台：聚合搜索（网易云/QQ 音乐/插件平台）、首页与探索页多平台入口、QQ 音乐浏览（榜单与歌单）、汽水场景歌单、平台账号页、跨平台收藏，以及按当前曲目平台路由的评论。
+- QQ 音乐账号采用 Cookie 导入：Cookie 仅存于本机钥匙串，只随 QQ 音乐请求发送，不进日志、不进插件沙箱。
+
+## iOS 0.1.7-Beta5 - 2026-10-28
+
+### Fixed
+
+- Lock Screen Lyrics switch lines more promptly: the current position is now interpolated between the player's position updates and the line is re-derived five times a second, removing the remaining fraction-of-a-second lag behind the in-app lyrics.
+
+---
+
+### 修复
+
+- 锁屏歌词换行更及时：现在会在播放器两次位置更新之间对当前位置做插值，并以每秒五次的频率重新计算歌词行，消除了此前相对应用内歌词剩余的零点几秒延迟。
+
+## iOS 0.1.7-Beta4 - 2026-10-28
+
+### Fixed
+
+- Lock Screen Lyrics now stay in sync with the lyrics shown in the app: the line is derived from the playback position (the same source the in-app lyrics use) and refreshed on every position update, fixing a constant lag and the wrong line shown after scrubbing the progress bar.
+
+---
+
+### 修复
+
+- 锁屏歌词现在与应用内歌词保持同步：歌词行改为按播放位置计算（与应用内歌词同一数据源），并在每次位置更新时刷新，修复了固有延迟以及拖动进度条后歌词对不上的问题。
+
+## iOS 0.1.7-Beta3 - 2026-10-28
+
+### Added
+
+- Lock Screen Lyrics: while a song with lyrics plays, the system player's card on the Lock Screen and in Control Center shows the current lyric line under the "Song — Artist" title, advancing line by line with playback. Toggle it in Settings → Appearance → Lock Screen Lyrics (on by default).
+
+---
+
+### 新增
+
+- 锁屏歌词：播放有歌词的歌曲时，锁屏和控制中心的系统播放器卡片会在「歌名 — 歌手」下方显示当前歌词行，并随播放逐行推进。开关在 设置 → 外观 → 锁屏歌词（默认开启）。
+
+## iOS 0.1.7-Beta2 - 2026-10-27
+
+### Added
+
+- Lock Screen Lyrics: Kite now provides a song's lyrics to the system player, so they appear in the lyrics view of the iOS player on the Lock Screen and in Control Center (open the player to read them). Toggle it in Settings → Appearance → Lock Screen Lyrics (on by default).
+
+---
+
+### 新增
+
+- 锁屏歌词：Kite 现在会把歌词提供给系统播放器，在锁屏和控制中心的 iOS 播放器中展开即可查看歌词。开关在 设置 → 外观 → 锁屏歌词（默认开启）。
+
+## iOS 0.1.62 - 2026-10-27
+
+### Added
+
+- **iOS**: Korean (한국어) joins the in-app languages — Settings → Language now offers 简体中文 / 繁體中文 / English / 日本語 / 한국어, with the full interface translated.
+- **iOS**: a setting to stop the now-playing artwork from opening the album when clicked — Settings → Click Artwork to Open Album, on by default.
+- **iOS**: word-by-word lyrics now run for every song — when NetEase has no verbatim timing for a track, the line's time is spread across its characters, so the karaoke wipe no longer falls back to plain line highlighting. Punctuation and spaces light up with the character before them instead of taking singing time of their own.
+
+### Fixed
+
+- **iOS**: translations and romaji line up with verbatim lyrics that start a few hundred milliseconds off the plain lyric grid, and a song that ships verbatim lyrics without a plain body shows its lyrics instead of none.
+- **iOS**: the English settings page no longer shows untranslated labels for the now-playing mode, ambient colour, desktop lyrics and update options.
+
+---
+
+### 新增
+
+- **iOS**：应用内语言新增韩文（한국어）——设置 → 语言现在可选简体中文 / 繁體中文 / English / 日本語 / 한국어，界面文案已完整翻译。
+- **iOS**：新增「点击封面打开专辑」开关（设置 → 外观），默认开启；关闭后播放页点击封面不再跳转到专辑。
+- **iOS**：逐字歌词覆盖所有歌曲——网易云没有提供逐字时间轴的歌曲，把每行时长按字分摊，卡拉OK 式逐字点亮不再退回整行高亮；标点和空格不再占用演唱时间，跟随前一个字点亮。
+
+### 修复
+
+- **iOS**：逐字歌词与普通歌词时间轴相差几百毫秒时，翻译和罗马音不再丢失；只有逐字歌词、没有普通歌词的歌曲也能正常显示歌词。
+- **iOS**：英文界面的设置页补齐了播放页模式、环境色、桌面歌词、更新等选项的翻译。
+
+## 0.1.61-Beta7 - 2026-10-27
+
+### Improved
+
+- **iOS + macOS**: the "Click Artwork to Open Album" toggle in Settings now sits directly under Language, and its switch is green when on, matching the other settings toggles.
+
+---
+
+### 改进
+
+- **iOS + macOS**：设置页「点击封面打开专辑」开关移到「语言」行下方，开关打开时为绿色，与其他设置开关保持一致。
+
+## 0.1.61-Beta6 - 2026-10-27
+
+### Added
+
+- **iOS + macOS**: a setting to stop the now-playing artwork from opening the album when clicked — Settings → 点击封面打开专辑, on by default. Synced from upstream Kumone 0.3.22 (#144).
+- **iOS + macOS**: word-by-word lyrics now run for every song — when NetEase has no verbatim timing for a track, the line's time is spread across its characters, so the karaoke wipe no longer falls back to plain line highlighting. Punctuation and spaces light up with the character before them instead of taking singing time of their own. Synced from upstream Kumone 0.3.22.
+
+### Fixed
+
+- **macOS**: the collapse chevron on the immersive now-playing page is clickable again — the hidden toolbar's sidebar-toggle slot was swallowing the click, so the page only answered to Escape. Synced from upstream Kumone 0.3.22.
+- **iOS + macOS**: translations and romaji line up with verbatim lyrics that start a few hundred milliseconds off the plain lyric grid, and a song that ships verbatim lyrics without a plain body shows its lyrics instead of none. Synced from upstream Kumone 0.3.22.
+- **iOS + macOS**: the English settings page no longer shows untranslated labels for the now-playing mode, ambient colour, desktop lyrics and update options. Synced from upstream Kumone 0.3.22 (#145).
+
+---
+
+### 新增
+
+- **iOS + macOS**：新增「点击封面打开专辑」开关（设置 → 外观），默认开启；关闭后播放页点击封面不再跳转到专辑。同步自上游 Kumone 0.3.22（#144）。
+- **iOS + macOS**：逐字歌词覆盖所有歌曲——网易云没有提供逐字时间轴的歌曲，把每行时长按字分摊，卡拉OK 式逐字点亮不再退回整行高亮；标点和空格不再占用演唱时间，跟随前一个字点亮。同步自上游 Kumone 0.3.22。
+
+### 修复
+
+- **macOS**：沉浸式播放页左上角的收起按钮恢复可点击——此前被隐藏工具栏中侧边栏开关的占位区域挡住，只能按 Esc 关闭。同步自上游 Kumone 0.3.22。
+- **iOS + macOS**：逐字歌词与普通歌词时间轴相差几百毫秒时，翻译和罗马音不再丢失；只有逐字歌词、没有普通歌词的歌曲也能正常显示歌词。同步自上游 Kumone 0.3.22。
+- **iOS + macOS**：英文界面的设置页补齐了播放页模式、环境色、桌面歌词、更新等选项的翻译。同步自上游 Kumone 0.3.22（#145）。
+
+## 0.1.61 - 2026-10-26
+
+### **Added**
+
+· In the setting appearance column, a new language switching option has been added.
+· Japanese, the fourth language, has been added.
+
+### **Fixed.**
+
+· Solved some known problems.
+
+### **Improved.**
+
+· Change the red of the bottom UI activity to blue.
+· The color style of some local fonts and icons in the settings has been changed.
+· Deleted the WeChat contact information in the column of contacting the author.
+· The contact information of the mailbox in the contact author column has been changed.
+
+The above is only an introduction to the general content of this update. Please focus on the actual software update for specific software updates.
+
+---
+
+### **新增**
+
+·在设置外观一栏中，新增加了语言切换选项
+·新增第四种语言日文。
+
+### **修复**
+
+·解决了一些已知问题。
+
+### **改进**
+
+·将底部UI活动的红色更改为蓝色。
+·更改了设置内等一些地方字体以及图标的颜色样式。
+·删除了联系作者一栏中微信的联系方式。
+·更改了联系作者一栏中邮箱的联系方式。
+
+以上仅作为本次更新的大致内容的介绍，具体软件的更新请以实际软件内的更新为主。
 
 ## 0.3.21 - 2026-10-19
 
@@ -542,13 +1066,11 @@
 - Release notes are now structured by change category with English and Chinese stacked under each section (GitHub Releases and Sparkle update notes)
 - 更新说明改为按变更分类组织，每节内英文在上、中文在下（GitHub Release 与 Sparkle 更新弹窗同步生效）
 
-## 0.1.6 - 2026-08-16
-
-### Improved / 改进
-
-- The "+" button next to Created Playlists now anchors to the trailing edge aligned with the playlist rows, independent of header text length in any language
-- 「创建的歌单」的加号按钮改为尾部锚定并与歌单行右缘对齐，位置不再受各语言标题长度影响
-
+## 0.1.6 - 2026-10-25
+### Added / 新增
+- Added Traditional Chinese localization
+- 新增繁体中文界面
+  
 ## 0.1.5 - 2026-08-16
 
 ### Added / 新增
