@@ -396,6 +396,17 @@ struct QishuiLoginView: View {
     @State private var qrToken: String?
     @State private var passportQR: SodaMusicClient.PassportQRCode?
     @State private var qrStatus = ""
+    /// Beta18: risk-block / polling-failure status renders
+    /// red and semibold — a plain secondary caption was how
+    ///「扫了没反应」stayed invisible.
+    @State private var qrStatusIsError = false
+    /// Passport channels (`host|aid`) whose polling was
+    /// risk-blocked (4031) this round; excluded on re-issue
+    /// so the code switches channel instead of dying silently.
+    @State private var triedPassportCandidates: Set<String> = []
+    /// Consecutive polling throws; surfaced after 3 instead
+    /// of the old `try? … else { continue }` silence.
+    @State private var consecutivePollFailures = 0
     @State private var finished = false
 
     var body: some View {
@@ -454,8 +465,11 @@ struct QishuiLoginView: View {
                     .padding(.horizontal, 32)
                 if !qrStatus.isEmpty {
                     Text(qrStatus)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(qrStatusIsError
+                              ? .subheadline.weight(.semibold)
+                              : .caption)
+                        .foregroundStyle(qrStatusIsError
+                                         ? Color.red : Color.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 8)
                         .padding(.horizontal, 32)
@@ -494,23 +508,51 @@ struct QishuiLoginView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 if mode == .passport {
-                    guard let qr = passportQR,
-                          let status = try? await SodaMusicClient
-                              .passportQRStatus(qr) else { continue }
+                    guard let qr = passportQR else { continue }
+                    let status: SodaMusicClient.PassportQRStatus
+                    do {
+                        status = try await SodaMusicClient
+                            .passportQRStatus(qr)
+                        consecutivePollFailures = 0
+                    } catch {
+                        // Beta18: never swallow polling errors —
+                        // log every one, show them after 3 in a
+                        // row (the old try? made a dead poll
+                        // look exactly like「扫了没反应」).
+                        notePollFailure(error, channel: "抖音扫码")
+                        continue
+                    }
                     switch status {
                     case .waiting:
                         break
                     case .scanned:
+                        qrStatusIsError = false
                         qrStatus = String(localized: "已扫码，请在手机上确认")
                     case .verificationRequired:
+                        qrStatusIsError = true
                         qrStatus = String(localized:
                             "抖音要求身份验证，请在手机上完成验证；如一直无法通过，请改用网页端登录")
-                    case .riskBlocked:
+                    case .riskBlocked(let description):
+                        // Stop polling this channel (it stays
+                        // 4031) and auto-switch: exclude it and
+                        // re-issue on the next candidate.
+                        triedPassportCandidates.insert(qr.candidateKey)
+                        qrStatusIsError = true
                         qrStatus = String(localized:
-                            "抖音扫码被风控拦截，点刷新二维码重试，或改用网页端登录")
+                            "抖音扫码被风控拦截，正在自动换通道重新出码…")
+                        RunLogStore.shared.log(
+                            "抖音扫码通道 \(qr.candidateKey) 被风控4031"
+                            + "（\(description ?? "无说明")），自动换通道",
+                            level: .warning, category: "qishui")
+                        Task {
+                            await switchPassportChannel(
+                                description: description)
+                        }
+                        return
                     case .expired, .refused:
+                        qrStatusIsError = false
                         qrStatus = String(localized: "二维码已失效，正在刷新…")
-                        Task { await loadQR() }
+                        Task { await loadQR(keepTriedChannels: true) }
                         return
                     case .confirmed(let header):
                         finished = true
@@ -538,14 +580,23 @@ struct QishuiLoginView: View {
                         return
                     }
                 } else {
-                    guard let token = qrToken,
-                          let status = try? await SodaMusicClient
-                              .carQRStatus(token: token) else { continue }
+                    guard let token = qrToken else { continue }
+                    let status: SodaMusicClient.CarQRStatus
+                    do {
+                        status = try await SodaMusicClient
+                            .carQRStatus(token: token)
+                        consecutivePollFailures = 0
+                    } catch {
+                        notePollFailure(error, channel: "汽水扫码")
+                        continue
+                    }
                     switch status {
                     case .waiting: break
                     case .scanned:
+                        qrStatusIsError = false
                         qrStatus = String(localized: "已扫码，请在手机上确认")
                     case .expired, .refused:
+                        qrStatusIsError = false
                         qrStatus = String(localized: "二维码已失效，正在刷新…")
                         Task { await loadQR() }
                         return
@@ -585,35 +636,102 @@ struct QishuiLoginView: View {
         try platformAccounts.saveQishuiCookie(merged)
     }
 
-    private func loadQR() async {
+    /// Beta18: one polling throw — logged every time, shown
+    /// in red from the 3rd consecutive failure on. Polling
+    /// continues (a transient network drop recovers), but it
+    /// is never silent again.
+    private func notePollFailure(_ error: Error, channel: String) {
+        consecutivePollFailures += 1
+        RunLogStore.shared.log(
+            "\(channel)轮询失败（连续第\(consecutivePollFailures)次）："
+            + error.localizedDescription,
+            level: .warning, category: "qishui")
+        if consecutivePollFailures >= 3 {
+            qrStatusIsError = true
+            qrStatus = String(
+                format: String(localized:
+                    "扫码状态查询连续失败 %lld 次（%@），还在重试；如一直失败请点刷新二维码或改用网页端登录"),
+                Int64(consecutivePollFailures),
+                error.localizedDescription)
+        }
+    }
+
+    /// Beta18 auto-switch after a 4031: re-issue excluding
+    /// every channel already risk-blocked this round. When
+    /// no channel is left, say so in red and stop — no more
+    /// polling a dead code.
+    private func switchPassportChannel(
+        description: String?
+    ) async {
+        if await loadQR(keepTriedChannels: true) {
+            qrStatusIsError = true
+            qrStatus = String(localized:
+                "刚才的扫码通道被抖音风控拦截，已自动换通道重新出码，请扫上面的新码")
+        } else {
+            qrToken = nil
+            qrStatusIsError = true
+            let detail = description.map { "（\($0)）" } ?? ""
+            qrStatus = String(
+                format: String(localized:
+                    "抖音扫码被风控拦截%@，所有通道都试过了，请稍后再点刷新二维码重试，或改用网页端登录"),
+                detail)
+            RunLogStore.shared.log(
+                "抖音扫码所有通道均被风控/不可用，已停止轮询"
+                + "（已排除 \(triedPassportCandidates.sorted().joined(separator: ","))）",
+                level: .error, category: "qishui")
+        }
+    }
+
+    /// - Parameter keepTriedChannels: true for auto-switch /
+    ///   expiry refresh (stay off risk-blocked channels);
+    ///   false for a manual refresh or mode switch, which
+    ///   retries every channel from the top （番茄 2503 first).
+    @discardableResult
+    private func loadQR(
+        keepTriedChannels: Bool = false
+    ) async -> Bool {
+        if !keepTriedChannels {
+            triedPassportCandidates.removeAll()
+        }
         qrStatus = ""
+        qrStatusIsError = false
+        consecutivePollFailures = 0
         saveError = nil
         finished = false
         qrImage = nil
         if mode == .passport {
             do {
-                let qr = try await SodaMusicClient.passportQRCode()
+                let qr = try await SodaMusicClient.passportQRCode(
+                    excluding: triedPassportCandidates)
                 passportQR = qr
                 qrImage = qr.imageData.flatMap(UIImage.init(data:))
                     ?? qr.content.flatMap(Self.qrImage(from:))
                 qrToken = qr.token
                 if qrImage == nil {
+                    qrStatusIsError = true
                     qrStatus = String(localized:
                         "二维码图片解析失败，点刷新重试或改用网页端登录")
+                    return false
                 }
+                return true
             } catch {
                 passportQR = nil
                 qrToken = nil
+                qrStatusIsError = true
                 qrStatus = String(localized:
                     "抖音扫码二维码获取失败，点刷新重试，或改用汽水 App 扫码/网页端登录")
+                return false
             }
         } else {
             do {
                 let qr = try await SodaMusicClient.carQRCode()
                 qrImage = UIImage(data: qr.imageData)
                 qrToken = qr.token
+                return qrImage != nil
             } catch {
+                qrStatusIsError = true
                 qrStatus = String(localized: "二维码获取失败，点刷新重试或改用网页端登录")
+                return false
             }
         }
     }

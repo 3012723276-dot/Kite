@@ -7,6 +7,42 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta18 - 2026-12-25
+
+### Added
+
+- The player menu gains a 播放页模式 submenu (all four modes, current checked), sharing the same setting as Settings → Appearance; switching takes effect immediately.
+
+### Fixed
+
+- Feedback Bug and Alipay red-packet submissions never reached the author's mailbox: requests now carry a Referer, disable the captcha and use the ajax endpoint, and only a JSON success response counts as submitted — failures show the server message instead of pretending success. The first real submission still needs the author's one-time activation click.
+- Douyin QR sign-in scanned but never reacted: the Douyin channel's status polling is risk-blocked (4031), so the Fanqie channel (whose polling answers normally) is tried first and a blocked channel auto-switches with a new code; risk/failure states are now prominent red text and polling errors are logged and shown instead of silently retrying.
+- Some tracks in 抖音收藏的音乐 could not play: those are Douyin-side originals/clips not in the Soda Music catalogue. media_type is now preserved and used when fetching the stream, and on failure Soda Music searches a same-name version in its own catalogue first, with a clear no-corresponding-version message when there is none.
+- Tracks from a platform playlist kept jumping to another platform's source (Soda Music playlists playing via QQ Music): the original platform is now always tried first and exhausted (retry, same-name fallback inside that platform) before any other source is considered; only when the original platform truly has no playable version does it fall back, with a toast naming the source used.
+
+### Improved
+
+- Landscape Cover Flow no longer shows the mini player bar at the bottom (it covered the covers); portrait and other pages keep it.
+- The mini-player idle auto-collapse setting and behaviour are removed; the bar stays in its full form.
+
+---
+
+### 新增
+
+- 播放页菜单新增「播放页模式」子菜单（四种模式全列、当前打勾），与设置→外观共用同一设置，切换即时生效。
+
+### 修复
+
+- 反馈 Bug 与支付宝红包口令提交后邮箱收不到：请求补 Referer、关验证码、改走 ajax 端点，且只有响应 JSON 成功才算提交成功，失败显示服务端原因，不再假成功。首次真提交仍需作者在邮箱点一次激活。
+- 抖音扫码扫了没反应：抖音通道状态轮询被风控（4031），改先走轮询正常的番茄通道，被拦自动换通道重新出码；风控/失败提示改醒目红字，轮询出错记日志并显示，不再静默重试。
+- 抖音收藏的音乐有些无法播放：那是抖音侧原声/剪辑、汽水音乐曲库没有。现保留 media_type 并按真实类型取链，失败先在汽水音乐内搜同名版本兜底，实在没有明确提示无对应版本。
+- 平台歌单的歌老跳到别的平台音源（汽水音乐歌单跳 QQ音乐）：现一律原平台优先并坚持到底（重试、原平台内同名兜底），原平台实在没有能播的版本才兜底其他源，并弹窗说明用了哪个音源。
+
+### 改进
+
+- 横屏封面流底部不再显示播放条（太挡封面）；竖屏和其他页面保留。
+- 删除播放条闲置自动收起设置与功能，播放条恢复常显全形。
+
 ## iOS 0.1.7-Beta17 - 2026-12-25
 
 ### Added

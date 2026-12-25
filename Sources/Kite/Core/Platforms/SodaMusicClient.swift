@@ -21,6 +21,13 @@ enum SodaMusicClient {
         case badResponse
         case emptyResponse
         case noPlayableURL
+        /// Beta18: the entity is a Douyin-side original/clip that
+        /// Luna's catalog does not carry, and a same-name search
+        /// inside 汽水音乐 found no corresponding version either.
+        /// Distinct from `noPlayableURL` (signing/login trouble)
+        /// so the player can say so plainly instead of implying
+        /// re-login would fix it.
+        case noCorrespondingVersion
         case playlistSyncUnavailable
         case roamingUnavailable
 
@@ -34,6 +41,9 @@ enum SodaMusicClient {
             case .noPlayableURL:
                 return String(localized:
                     "汽水音乐未能提供播放地址：接口未返回数据（需要签名或登录态失效），请重新扫码登录后重试")
+            case .noCorrespondingVersion:
+                return String(localized:
+                    "汽水音乐里没有这首歌的对应版本（可能是抖音原声/剪辑，未收录进汽水音乐曲库）")
             case .roamingUnavailable:
                 return String(localized:
                     "汽水漫游暂不可用：接口未返回推荐歌曲，可能需要先登录汽水音乐账号后重试")
@@ -111,9 +121,148 @@ enum SodaMusicClient {
 
     // MARK: - Playback
 
+    /// Beta18 原平台优先：汽水歌单的歌先在汽水音乐内把路走完——
+    /// 按实体真实 `media_type` 取链（抖音收藏里的原声/剪辑实体
+    /// 不是 Luna `track`，以前 trackRef 把 media_type 丢了、取链
+    /// 又写死 track，这类歌必然失败），失败再按歌名+歌手在汽水
+    /// 音乐内搜同名版本兜底（时长接近优先）。只有汽水音乐内
+    /// 确实没有对应版本才抛 `noCorrespondingVersion`，由播放器
+    /// 决定要不要兜底其他平台音源；绝不直接跳 QQ音乐等其他源。
+    static func playbackURL(ref: PlatformTrackRef) async throws -> URL {
+        do {
+            return try await playbackURLOnce(ref: ref)
+        } catch {
+            let fallback = await sameNameFallbackRefs(for: ref)
+            switch fallback {
+            case .candidates(let candidates):
+                for candidate in candidates {
+                    await logFailure(
+                        "汽水原实体取链失败（media_type="
+                        + "\(ref.extra?["mediaType"] ?? "track")），"
+                        + "改用汽水音乐同名版本 track="
+                        + candidate.trackID)
+                    if let url = try? await playbackURLOnce(
+                        ref: candidate) {
+                        return url
+                    }
+                }
+                // A same-name version exists in the catalog but
+                // would not resolve either — that is signing /
+                // login trouble, not a missing version.
+                throw error
+            case .noMatch:
+                await logFailure(
+                    "汽水音乐无对应版本：《\(ref.title)》"
+                    + "（media_type="
+                    + "\(ref.extra?["mediaType"] ?? "track")）"
+                    + "同名搜索无匹配")
+                throw ClientError.noCorrespondingVersion
+            case .searchFailed:
+                throw error
+            }
+        }
+    }
+
+    private enum SameNameFallback {
+        case candidates([PlatformTrackRef])
+        case noMatch
+        case searchFailed
+    }
+
+    /// Same title+artist versions inside 汽水音乐, best first
+    /// (exact title, artist overlap, closest duration). The
+    /// original entity itself is excluded; non-`track` entities
+    /// are excluded too — the point is finding the Luna catalog
+    /// version of a Douyin-side original/clip. Duration is a
+    /// preference, not a gate: a 30-second clip's full version
+    /// is minutes long, so the matcher's ±15s rejection must
+    /// not apply here.
+    private static func sameNameFallbackRefs(
+        for ref: PlatformTrackRef
+    ) async -> SameNameFallback {
+        let keyword = ref.artist.isEmpty
+            ? ref.title : "\(ref.title) \(ref.artist)"
+        guard let result = try? await searchSongs(keyword: keyword)
+        else { return .searchFailed }
+        let ranked = rankedSameNameRefs(
+            result.tracks, wantedTitle: ref.title,
+            wantedArtist: ref.artist,
+            wantedDurationMS: ref.durationMS ?? 0,
+            excludingTrackID: ref.trackID)
+        return ranked.isEmpty ? .noMatch : .candidates(ranked)
+    }
+
+    /// Pure ranking for the same-name fallback (testable):
+    /// title must match (exact after normalization, or one
+    /// containing the other); when both sides name an artist
+    /// they must overlap; closer duration ranks higher.
+    static func rankedSameNameRefs(
+        _ refs: [PlatformTrackRef], wantedTitle: String,
+        wantedArtist: String, wantedDurationMS: Int,
+        excludingTrackID: String
+    ) -> [PlatformTrackRef] {
+        let wantedTitleKey = PlaybackSourceMatcher.normalized(wantedTitle)
+        guard !wantedTitleKey.isEmpty else { return [] }
+        let wantedArtistKey =
+            PlaybackSourceMatcher.normalized(wantedArtist)
+        var scored: [(ref: PlatformTrackRef, score: Int)] = []
+        for candidate in refs {
+            guard candidate.platformID == platformID,
+                  candidate.trackID != excludingTrackID,
+                  (candidate.extra?["mediaType"] ?? "track") == "track"
+            else { continue }
+            let titleKey =
+                PlaybackSourceMatcher.normalized(candidate.title)
+            guard !titleKey.isEmpty else { continue }
+            var score: Int
+            if titleKey == wantedTitleKey {
+                score = 100
+            } else if titleKey.contains(wantedTitleKey)
+                        || wantedTitleKey.contains(titleKey) {
+                score = 70
+            } else {
+                continue
+            }
+            let artistKey =
+                PlaybackSourceMatcher.normalized(candidate.artist)
+            if !wantedArtistKey.isEmpty, !artistKey.isEmpty {
+                if artistKey == wantedArtistKey {
+                    score += 40
+                } else if artistKey.contains(wantedArtistKey)
+                            || wantedArtistKey.contains(artistKey) {
+                    score += 25
+                } else {
+                    let wantedParts = wantedArtist
+                        .split(whereSeparator: { "/、,&".contains($0) })
+                        .map { PlaybackSourceMatcher.normalized(String($0)) }
+                        .filter { !$0.isEmpty }
+                    guard wantedParts.contains(
+                        where: { artistKey.contains($0) })
+                    else { continue }
+                    score += 15
+                }
+            }
+            if wantedDurationMS > 0,
+               let duration = candidate.durationMS, duration > 0 {
+                // Closer is better, capped so duration never
+                // outweighs a title/artist difference.
+                let diffSeconds =
+                    abs(wantedDurationMS - duration) / 1000
+                score += max(0, 20 - diffSeconds / 10)
+            }
+            scored.append((candidate, score))
+        }
+        return scored
+            .sorted { $0.score > $1.score }
+            .prefix(2)
+            .map(\.ref)
+    }
+
     /// Two-stage Luna playback: `track_v2` returns a player-info URL,
     /// whose payload carries the actual audio stream URL.
-    static func playbackURL(ref: PlatformTrackRef) async throws -> URL {
+    private static func playbackURLOnce(
+        ref: PlatformTrackRef
+    ) async throws -> URL {
         // Compared against folia / qishui-music-api interface
         // shapes (reimplemented, no code copied) and probed live
         // 2026-12-24: pc/track_v2 answers native requests with an
@@ -124,7 +273,13 @@ enum SodaMusicClient {
         // So h5 goes first, pc last; native first, web JS as
         // degradation. Every stage logs why it failed.
         var reasons: [String] = []
-        if let car = await carPlaybackURL(trackID: ref.trackID) {
+        // Beta18: the entity's real media_type (kept in
+        // `extra["mediaType"]` by trackRef), never hardcoded —
+        // Douyin-side originals/clips in 抖音收藏 are not Luna
+        // `track` entities and resolve only under their own type.
+        let mediaType = ref.extra?["mediaType"] ?? "track"
+        if let car = await carPlaybackURL(trackID: ref.trackID,
+                                          mediaType: mediaType) {
             return car
         }
         reasons.append("车机通道无播放信息")
@@ -132,11 +287,18 @@ enum SodaMusicClient {
                      "pc/track_v2", "track_v2"] {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
-            components.queryItems = baseQueryItems() + [
+            var items = baseQueryItems() + [
                 .init(name: "track_id", value: ref.trackID),
-                .init(name: "media_type", value: "track"),
+                .init(name: "media_type", value: mediaType),
                 .init(name: "queue_type", value: ""),
             ]
+            if mediaType != "track" {
+                // Non-track entities are keyed by media_id in
+                // Luna's media envelopes; send both spellings.
+                items.append(.init(name: "media_id",
+                                   value: ref.trackID))
+            }
+            components.queryItems = items
             guard let url = components.url else { continue }
             let data: Data
             do {
@@ -518,6 +680,12 @@ enum SodaMusicClient {
         var content: String?
         var expireSeconds: Int?
         var session: PassportQRSession
+
+        /// Which candidate channel issued this code, so the
+        /// login page can exclude exactly that channel and
+        /// re-issue on the next one when polling is
+        /// risk-blocked (4031) instead of polling it forever.
+        var candidateKey: String { "\(session.host)|\(session.aid)" }
     }
 
     enum PassportQRStatus {
@@ -529,8 +697,11 @@ enum SodaMusicClient {
         case expired
         case refused
         case verificationRequired
-        /// error_code 4031: risk gate refused the poll.
-        case riskBlocked
+        /// error_code 4031: risk gate refused the poll. The
+        /// server description rides along so the UI can show
+        /// why instead of a silent「扫了没反应」. Polling this
+        /// channel further is pointless — switch candidate.
+        case riskBlocked(String?)
     }
 
     private struct PassportCandidate {
@@ -551,14 +722,20 @@ enum SodaMusicClient {
     // them 6383 also 4031s). Same account system, so the
     // sessionid is the one Luna account endpoints accept;
     // 386088 candidates stay as later fallbacks.
+    //
+    // Beta18 (真机反馈): aid 6383 出码正常，但轮询
+    // check_qrconnect 被风控 4031，扫了没反应；番茄 aid 2503
+    // 轮询正常。所以 2503 排第一，6383 降为自动换通道候选
+    // （轮询首次 4031 时登录页排除该通道重新出码，见
+    // `passportQRCode(excluding:)`）。
     private static let passportCandidates: [PassportCandidate] = [
-        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
-              aid: "6383", appName: "douyin_web",
-              service: "https://www.douyin.com"),
         .init(host: "www.fanqienovel.com",
               pathPrefix: "/passport/web/",
               aid: "2503", appName: "fanqie_web",
               service: "https://fanqienovel.com"),
+        .init(host: "login.douyin.com", pathPrefix: "/passport/web/",
+              aid: "6383", appName: "douyin_web",
+              service: "https://www.douyin.com"),
         .init(host: "www.qishui.com", pathPrefix: "/passport/web/",
               aid: "386088", appName: "luna_pc",
               service: "https://www.qishui.com"),
@@ -710,9 +887,17 @@ enum SodaMusicClient {
 
     /// Fetches a passport QR code, trying each candidate host
     /// until one returns a token plus a renderable QR.
-    static func passportQRCode() async throws -> PassportQRCode {
+    /// `excluding` holds candidate keys (`host|aid`, see
+    /// `PassportQRCode.candidateKey`) whose polling was
+    /// risk-blocked (4031) — Beta18 auto-switch: the login
+    /// page re-issues excluding the blocked channel instead
+    /// of leaving the user scanning a dead code.
+    static func passportQRCode(
+        excluding: Set<String> = []
+    ) async throws -> PassportQRCode {
         var reasons: [String] = []
-        for candidate in passportCandidates {
+        for candidate in passportCandidates
+        where !excluding.contains("\(candidate.host)|\(candidate.aid)") {
             let session = PassportQRSession(
                 host: candidate.host, pathPrefix: candidate.pathPrefix,
                 aid: candidate.aid, appName: candidate.appName,
@@ -809,7 +994,16 @@ enum SodaMusicClient {
             return .verificationRequired
         }
         if payload.errorCode == 4031 {
-            return .riskBlocked
+            // Beta18: stop here — further polls of this
+            // channel stay 4031 (aid 6383 真机实测), so the
+            // login page switches candidate and re-issues
+            // instead of silently polling a dead code.
+            await logFailure(
+                "汽水passport扫码被风控4031 host=\(session.host) "
+                + "aid=\(session.aid) 说明="
+                + "\(payload.description ?? "无")，停止轮询该通道")
+            session.urlSession.finishTasksAndInvalidate()
+            return .riskBlocked(payload.description)
         }
         switch payload.status {
         case "scanned":
@@ -968,6 +1162,7 @@ enum SodaMusicClient {
         var status: String?
         var errorCode: Int?
         var redirectURL: String?
+        var description: String?
     }
 
     static func parsePassportQRStatus(
@@ -976,7 +1171,8 @@ enum SodaMusicClient {
         guard let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any] else {
             return PassportQRStatusPayload(
-                status: nil, errorCode: nil, redirectURL: nil)
+                status: nil, errorCode: nil, redirectURL: nil,
+                description: nil)
         }
         let inner = (root["data"] as? [String: Any]) ?? root
         return PassportQRStatusPayload(
@@ -985,7 +1181,9 @@ enum SodaMusicClient {
                         ?? (root["error_code"] as? NSNumber))?.intValue,
             redirectURL: ["redirect_url", "redirectUrl", "next_url"]
                 .compactMap { inner[$0] as? String }
-                .first { !$0.isEmpty })
+                .first { !$0.isEmpty },
+            description: (inner["description"] as? String)
+                ?? (root["description"] as? String))
     }
 
     /// Session cookie header from a harvested jar: allowlisted
@@ -1012,7 +1210,8 @@ enum SodaMusicClient {
             .joined(separator: "; ")
     }
 
-    static func carPlaybackURL(trackID: String) async -> URL? {
+    static func carPlaybackURL(trackID: String,
+                               mediaType: String = "track") async -> URL? {
         var tokenComponents = URLComponents(
             string: "https://open.qishui.com/api/luna/v1/platform/"
                 + "client/token/get/")!
@@ -1042,7 +1241,7 @@ enum SodaMusicClient {
             common["user_id"] = userID
         }
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "media_list": [["id": trackID, "type": "track"]],
+            "media_list": [["id": trackID, "type": mediaType]],
             "card_context": [String: Any](),
             "common_params": common,
         ])
@@ -1374,7 +1573,12 @@ enum SodaMusicClient {
                             as? [String: Any])
                             .flatMap { string($0, ["name"]) },
                         durationMS: intValue(base, ["duration_ms"]),
-                        coverURL: cover?.absoluteString))
+                        coverURL: cover?.absoluteString,
+                        extra: (mediaTypeValue(
+                                    entity, ["media_type", "mediaType"])
+                            ?? mediaTypeValue(
+                                    base, ["media_type", "mediaType"]))
+                            .map { ["mediaType": $0] }))
                 }
                 return
             }
@@ -1644,13 +1848,18 @@ enum SodaMusicClient {
             ]
             let data = try await fetch(components.url!)
             let page = try parsePlaylistDetail(data, playlistID: id)
+            // Dedupe on id + media_type: a Luna track and a
+            // Douyin original can share an id (see collectTracks).
+            func dedupeKey(_ ref: PlatformTrackRef) -> String {
+                ref.trackID + "|" + (ref.extra?["mediaType"] ?? "track")
+            }
             if var current = merged {
                 current.tracks += page.tracks.filter {
-                    seen.insert($0.trackID).inserted
+                    seen.insert(dedupeKey($0)).inserted
                 }
                 merged = current
             } else {
-                page.tracks.forEach { seen.insert($0.trackID) }
+                page.tracks.forEach { seen.insert(dedupeKey($0)) }
                 merged = page
             }
             guard let next = nextCursor(data), next != cursor
@@ -2322,7 +2531,12 @@ enum SodaMusicClient {
     ) {
         if let dict = node as? [String: Any] {
             if let ref = trackRef(from: dict) {
-                if seen.insert(ref.trackID).inserted { tracks.append(ref) }
+                // Same id under two media_types is two entities
+                // (Luna track vs Douyin original) — dedupe on
+                // both, or one silently swallows the other.
+                let key = ref.trackID + "|"
+                    + (ref.extra?["mediaType"] ?? "track")
+                if seen.insert(key).inserted { tracks.append(ref) }
                 return
             }
             for value in dict.values {
@@ -2336,19 +2550,33 @@ enum SodaMusicClient {
     }
 
     private static func trackRef(
-        from dict: [String: Any]
+        from dict: [String: Any],
+        inheritedMediaType: String? = nil
     ) -> PlatformTrackRef? {
-        // Unwrap entity/track envelopes one level.
-        if let inner = dict["track"] as? [String: Any],
-           let ref = trackRef(from: inner) {
-            return ref
-        }
-        if let entity = dict["entity"] as? [String: Any],
-           let ref = trackRef(from: entity) {
-            return ref
+        // Beta18: keep the entity's real media_type. 抖音收藏
+        // mixes Luna `track` entities with Douyin-side
+        // originals/clips whose envelope carries a different
+        // media_type (often as a sibling of the nested
+        // track/entity dict); dropping it made playback ask
+        // Luna for a `track` that does not exist. `type` only
+        // counts next to a media_id — alone it means too many
+        // other things in Luna payloads.
+        let mediaType = mediaTypeValue(dict, ["media_type", "mediaType"])
+            ?? (dict["media_id"] != nil
+                ? mediaTypeValue(dict, ["type"]) : nil)
+            ?? inheritedMediaType
+        // Unwrap entity/track envelopes one level, carrying
+        // the envelope's media_type down with it.
+        for key in ["track", "entity", "media"] {
+            if let inner = dict[key] as? [String: Any],
+               let ref = trackRef(from: inner,
+                                  inheritedMediaType: mediaType) {
+                return ref
+            }
         }
         guard let name = string(dict, ["name", "title"]), !name.isEmpty,
-              let id = idString(dict, ["id", "track_id", "trackId"]),
+              let id = idString(dict, ["id", "track_id", "trackId",
+                                       "media_id", "mediaId"]),
               !id.isEmpty else { return nil }
         let artists = artistNames(from: dict)
         guard !artists.isEmpty else { return nil }
@@ -2365,7 +2593,25 @@ enum SodaMusicClient {
             artist: artists.joined(separator: " / "),
             album: albumName,
             durationMS: duration.map { $0 < 10_000 ? $0 * 1000 : $0 },
-            coverURL: cover?.absoluteString)
+            coverURL: cover?.absoluteString,
+            extra: mediaType.map { ["mediaType": $0] })
+    }
+
+    /// media_type as Luna sent it — string (`track`, …) or a
+    /// numeric enum; either way the real value is kept and
+    /// sent back verbatim at取链 time.
+    private static func mediaTypeValue(
+        _ dict: [String: Any], _ keys: [String]
+    ) -> String? {
+        for key in keys {
+            if let value = dict[key] as? String, !value.isEmpty {
+                return value
+            }
+            if let value = dict[key] as? NSNumber {
+                return value.stringValue
+            }
+        }
+        return nil
     }
 
     private static func artistNames(from dict: [String: Any]) -> [String] {

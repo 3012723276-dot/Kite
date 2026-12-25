@@ -128,6 +128,32 @@ struct NowPlayingQualityMenu: View {
     }
 }
 
+/// Beta18: 播放页模式切换 in the more menu — same storage as
+/// Settings → 外观 → 播放页模式 (`settings.nowPlayingMode`), so
+/// switching here and there stay in sync. All modes listed, the
+/// current one checkmarked (same pattern as 音质 above).
+struct NowPlayingModeMenu: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        Menu {
+            ForEach(NowPlayingMode.allCases) { mode in
+                Button {
+                    settings.nowPlayingMode = mode
+                } label: {
+                    if mode == settings.nowPlayingMode {
+                        Label(mode.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(mode.displayName)
+                    }
+                }
+            }
+        } label: {
+            Label("播放页模式", systemImage: "rectangle.stack")
+        }
+    }
+}
+
 /// Beta8: 播放源切换 — between 歌曲评论 and 音质 in the more menu.
 /// The source in use sits on top with a checkmark; the rest follow
 /// the user's 播放源顺序. Each source is matched against the current
@@ -269,6 +295,7 @@ struct RegularNowPlayingMenu: View {
                     NowPlayingSourceMenu()
                     NowPlayingQualityMenu()
                     SleepTimerMenu(player: player)
+                    NowPlayingModeMenu()
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 15, weight: .semibold))

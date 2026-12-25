@@ -187,7 +187,6 @@ final class SettingsManager: ObservableObject {
         static let fluidNowPlayingBackground = "settings.fluidNowPlayingBackground"
         static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let showMembershipBadge = "settings.showMembershipBadge"
-        static let miniPlayerAutoCollapseDelay = "settings.miniPlayerAutoCollapseDelay"
         static let playbackSourceOrder = "settings.playbackSourceOrder"
         static let preferredPlaybackSource = "settings.preferredPlaybackSource"
         static let enableAudioCache = "settings.enableAudioCache"
@@ -485,29 +484,6 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Beta17: seconds of no interaction with the bottom mini
-    /// player before it collapses to the small inline bar on its
-    /// own (not only on scroll down). 0 = 关闭 (never collapse);
-    /// allowed values are 0/2/3/4/5, default 5. Set in
-    /// Settings → 外观， between 显示会员标识 and 点击封面打开专辑.
-    @Published var miniPlayerAutoCollapseDelay: Int {
-        didSet {
-            let normalized = Self.normalizedMiniPlayerAutoCollapseDelay(
-                miniPlayerAutoCollapseDelay)
-            guard normalized == miniPlayerAutoCollapseDelay else {
-                miniPlayerAutoCollapseDelay = normalized
-                return
-            }
-            UserDefaults.standard.set(
-                miniPlayerAutoCollapseDelay,
-                forKey: Keys.miniPlayerAutoCollapseDelay)
-        }
-    }
-
-    static func normalizedMiniPlayerAutoCollapseDelay(_ value: Int) -> Int {
-        [0, 2, 3, 4, 5].contains(value) ? value : 5
-    }
-
     /// Beta8: 播放源顺序 — playback prefers the first source that has
     /// the song, walking down this order on a miss. Reorderable in
     /// Settings → 播放 → 播放源顺序 (iOS).
@@ -549,8 +525,6 @@ final class SettingsManager: ObservableObject {
         coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
         showMembershipBadge = defaults.object(
             forKey: Keys.showMembershipBadge) as? Bool ?? false
-        miniPlayerAutoCollapseDelay = Self.normalizedMiniPlayerAutoCollapseDelay(
-            defaults.object(forKey: Keys.miniPlayerAutoCollapseDelay) as? Int ?? 5)
         playbackSourceOrder = PlaybackSourceID.normalizedOrder(
             defaults.stringArray(forKey: Keys.playbackSourceOrder) ?? [])
         preferredPlaybackSource = defaults.string(

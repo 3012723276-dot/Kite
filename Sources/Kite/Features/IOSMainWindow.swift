@@ -256,21 +256,11 @@ public struct IOSMainWindow: View {
     }
 
     /// Landscape Cover Flow chrome: the selected tab's stack with
-    /// no tab bar at all, and the mini player alone at the bottom
-    /// (material overlay form, same as the pre-iOS 26 interface).
+    /// no tab bar at all. Beta18: the mini player (playback-status
+    /// bar) is gone here too — it covered the covers/track titles
+    /// at the bottom. Portrait and other pages keep the bar.
     private var landscapeCoverFlowInterface: some View {
-        ZStack(alignment: .bottom) {
-            selectedTabStack
-
-            if player.hasCurrentTrack {
-                IOSMiniPlayerBar(presentation: .legacyOverlay)
-                    .nowPlayingTransitionSource(in: nowPlayingTransition)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(AppAnimation.standard, value: player.hasCurrentTrack)
+        selectedTabStack
     }
 
     @ViewBuilder
@@ -530,55 +520,17 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
-    @EnvironmentObject private var settings: SettingsManager
     let presentation: Presentation
 
-    /// Beta17: the system only minimises the tab bar (and moves this
-    /// accessory inline) on scroll — there is no API to trigger it —
-    /// so after the configured idle time with no tap on this bar we
-    /// collapse the bar's own layout to the same small inline form
-    /// (no prev/next, smaller artwork/text). Any tap on the bar
-    /// expands it again and restarts the idle timer.
-    @State private var idleCollapsed = false
-    @State private var interactionToken = 0
-
-    private var isInline: Bool { presentation.isInline || idleCollapsed }
+    /// Beta18: the Beta17 idle auto-collapse is gone — the bar
+    /// stays in its full form. The only small form left is the
+    /// system-owned inline accessory placement (iOS 26 tab bar
+    /// minimised on scroll), which the system drives itself.
+    private var isInline: Bool { presentation.isInline }
 
     var body: some View {
         playerBarSurface
             .simultaneousGesture(expandGesture)
-            .animation(AppAnimation.standard, value: idleCollapsed)
-            .task(id: idleTimerKey) { await collapseWhenIdle() }
-            .onChange(of: presentation.isInline) { systemInline in
-                // Scrolling back up re-expands the system bar; show
-                // the full bar and restart the idle countdown.
-                if !systemInline { registerInteraction() }
-            }
-            .onChange(of: player.currentTrack?.id) { _ in
-                registerInteraction()
-            }
-            .onChange(of: settings.miniPlayerAutoCollapseDelay) { _ in
-                // Changing the delay (incl. 关闭） expands first,
-                // then the new countdown runs from zero.
-                registerInteraction()
-            }
-    }
-
-    private var idleTimerKey: String {
-        "\(interactionToken)-\(settings.miniPlayerAutoCollapseDelay)-\(presentation.isInline)"
-    }
-
-    private func collapseWhenIdle() async {
-        let delay = settings.miniPlayerAutoCollapseDelay
-        guard delay > 0, !presentation.isInline, !idleCollapsed else { return }
-        try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-        guard !Task.isCancelled else { return }
-        idleCollapsed = true
-    }
-
-    private func registerInteraction() {
-        idleCollapsed = false
-        interactionToken += 1
     }
 
     @ViewBuilder
@@ -606,7 +558,7 @@ struct IOSMiniPlayerBar: View {
             .accessibilityHint("打开正在播放")
 
             if !isInline {
-                Button(action: { registerInteraction(); player.previous() }) {
+                Button(action: { player.previous() }) {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -619,7 +571,7 @@ struct IOSMiniPlayerBar: View {
                 .accessibilityLabel("上一首")
             }
 
-            Button(action: { registerInteraction(); player.togglePlayPause() }) {
+            Button(action: { player.togglePlayPause() }) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.primary)
@@ -630,7 +582,7 @@ struct IOSMiniPlayerBar: View {
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
             if !isInline {
-                Button(action: { registerInteraction(); player.next() }) {
+                Button(action: { player.next() }) {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -644,10 +596,6 @@ struct IOSMiniPlayerBar: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        // Idle-collapsed (but not system-inline): cap the width so
-        // the bar itself reads as the small bar, centred in the
-        // accessory/overlay instead of stretching full width.
-        .frame(maxWidth: idleCollapsed && !presentation.isInline ? 300 : .infinity)
     }
 
     private var trackSummary: some View {
@@ -713,13 +661,6 @@ struct IOSMiniPlayerBar: View {
     }
 
     private func showNowPlaying() {
-        // First tap on the idle-collapsed bar only expands it;
-        // tapping the expanded bar opens the player as before.
-        if idleCollapsed {
-            registerInteraction()
-            return
-        }
-        registerInteraction()
         if #available(iOS 18.0, *) {
             player.showNowPlaying = true
         } else {

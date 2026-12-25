@@ -1450,6 +1450,8 @@ private struct CompactTrackHeader: View {
 
                         SleepTimerMenu(player: player)
 
+                        NowPlayingModeMenu()
+
                         Divider()
                         #endif
 
@@ -2302,6 +2304,8 @@ private struct MinimalTrackInfoRow: View {
             NowPlayingQualityMenu()
 
             SleepTimerMenu(player: player)
+
+            NowPlayingModeMenu()
 
             Divider()
             #endif

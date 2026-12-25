@@ -87,15 +87,6 @@ struct Beta17Tests {
         #expect(note.contains("dirId"))
     }
 
-    @Test func miniPlayerAutoCollapseDelayNormalization() {
-        // 默认 5 秒；只认 0（关闭）/2/3/4/5，其余回落 5。
-        #expect(SettingsManager.normalizedMiniPlayerAutoCollapseDelay(5) == 5)
-        #expect(SettingsManager.normalizedMiniPlayerAutoCollapseDelay(2) == 2)
-        #expect(SettingsManager.normalizedMiniPlayerAutoCollapseDelay(0) == 0)
-        #expect(SettingsManager.normalizedMiniPlayerAutoCollapseDelay(1) == 5)
-        #expect(SettingsManager.normalizedMiniPlayerAutoCollapseDelay(30) == 5)
-    }
-
     @Test func listeningStatsBackupRoundTripAndMergeDedupes() throws {
         let a = ListeningStatsStore.Event(
             date: Date(timeIntervalSince1970: 100), trackID: 1,
