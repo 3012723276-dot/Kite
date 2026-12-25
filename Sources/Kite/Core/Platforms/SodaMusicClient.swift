@@ -259,43 +259,35 @@ enum SodaMusicClient {
             .map(\.ref)
     }
 
-    /// Two-stage Luna playback: `track_v2` returns a player-info URL,
-    /// whose payload carries the actual audio stream URL.
+    /// Beta26 full-track order: h5 with the web-login cookie
+    /// first (the only channel that can recognise the
+    /// account's VIP and hand back the full song — car mget
+    /// is risk-gated with no player_info and car search only
+    /// previews SVIP tracks, both verified on device
+    /// 2026-12-25), then h5 anonymous (free tracks resolve
+    /// full anonymously; also escapes a poisoned cookie),
+    /// then the car channel, preview only as last resort.
+    /// Every leg logs its outcome, success included, so the
+    /// next device log shows exactly which leg gave what.
     private static func playbackURLOnce(
         ref: PlatformTrackRef
     ) async throws -> URL {
-        // Compared against folia / qishui-music-api interface
-        // shapes (reimplemented, no code copied) and probed live
-        // 2026-12-24: pc/track_v2 answers native requests with an
-        // empty body (signature gating), while the h5 shapes
-        // answer unsigned with device_platform=web —
-        // h5/seo_track carries track_player.url_player_info
-        // (signed GetPlayInfo URL) whose payload has main_url.
-        // So h5 goes first, pc last; native first, web JS as
-        // degradation. Every stage logs why it failed.
         var reasons: [String] = []
-        // Beta18: the entity's real media_type (kept in
-        // `extra["mediaType"]` by trackRef), never hardcoded —
-        // Douyin-side originals/clips in 抖音收藏 are not Luna
-        // `track` entities and resolve only under their own type.
         let mediaType = ref.extra?["mediaType"] ?? "track"
-        // Beta24: car channel distinguishes full track from
-        // 1-minute preview. A preview is only a last resort —
-        // h5/pc below still gets its chance at the full song
-        // (web login state) before the preview is accepted.
         var previewFallback: URL?
-        if let car = await carPlaybackURL(
-            trackID: ref.trackID, mediaType: mediaType,
-            title: ref.title, artist: ref.artist,
-            expectedDurationMS: ref.durationMS ?? 0) {
+        // Non-track entities (Douyin originals/clips) were
+        // only ever resolved through the car channel; keep
+        // car first for them, h5 first for catalog tracks.
+        if mediaType != "track",
+           let car = await carPlaybackURL(
+               trackID: ref.trackID, mediaType: mediaType,
+               title: ref.title, artist: ref.artist,
+               expectedDurationMS: ref.durationMS ?? 0) {
             if !car.isPreview { return car.url }
             previewFallback = car.url
             reasons.append("车机通道只有试听片段")
-        } else {
-            reasons.append("车机通道无播放信息")
         }
-        for path in ["h5/track_v2", "h5/seo_track",
-                     "pc/track_v2", "track_v2"] {
+        for path in ["h5/track_v2", "h5/seo_track"] {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
             var items = baseQueryItems() + [
@@ -304,61 +296,45 @@ enum SodaMusicClient {
                 .init(name: "queue_type", value: ""),
             ]
             if mediaType != "track" {
-                // Non-track entities are keyed by media_id in
-                // Luna's media envelopes; send both spellings.
                 items.append(.init(name: "media_id",
                                    value: ref.trackID))
             }
             components.queryItems = items
             guard let url = components.url else { continue }
-            let data: Data
-            do {
-                data = try await fetchWithWebFallback(url)
-            } catch {
-                reasons.append("\(path): \(error.localizedDescription)")
-                continue
-            }
-            if let direct = parsePlayableURL(data) { return direct }
-            var playerInfo = parsePlayerInfoURL(data)
-            if playerInfo == nil {
-                // Beta19: a stale web-login cookie can poison
-                // an otherwise anonymous-playable track (200 +
-                // status_code error body). Retry once with no
-                // cookie at all before giving up on this path.
-                if let anon = try? await fetchAnonymous(url) {
-                    if let direct = parsePlayableURL(anon) {
-                        return direct
+            for anonymous in [false, true] {
+                let label = "\(path)\(anonymous ? "匿名" : "带网页登录")"
+                let attempt = await h5Attempt(
+                    url: url, anonymous: anonymous,
+                    expectedDurationMS: ref.durationMS ?? 0)
+                reasons.append("\(label): \(attempt.reason)")
+                if let resolved = attempt.url {
+                    if !attempt.isPreview {
+                        await logFailure(
+                            "汽水整曲取链成功（\(label)）："
+                            + attempt.reason)
+                        return resolved
                     }
-                    playerInfo = parsePlayerInfoURL(anon)
-                    if playerInfo != nil {
-                        reasons.append("\(path): 带登录 cookie 失败，匿名重试拿到播放信息")
+                    if previewFallback == nil {
+                        previewFallback = resolved
                     }
                 }
             }
-            guard let playerInfo else {
-                reasons.append("\(path): 无播放信息（\(data.count) 字节，status_code \(statusCode(data).map(String.init) ?? "无")）")
-                continue
-            }
-            do {
-                let infoData = try await fetchWithWebFallback(playerInfo)
-                if let url = parsePlayableURL(infoData) {
-                    let seconds = playInfoDurationSeconds(infoData)
-                    if let seconds, isPreviewDuration(
-                        seconds, expectedDurationMS: ref.durationMS ?? 0) {
-                        if previewFallback == nil {
-                            previewFallback = url
-                        }
-                        reasons.append(
-                            "\(path): 只有试听片段（\(Int(seconds))秒）")
-                    } else {
-                        return url
-                    }
-                } else {
-                    reasons.append("\(path): 播放信息无音频地址")
+        }
+        if mediaType == "track" {
+            if let car = await carPlaybackURL(
+                trackID: ref.trackID, mediaType: mediaType,
+                title: ref.title, artist: ref.artist,
+                expectedDurationMS: ref.durationMS ?? 0) {
+                if !car.isPreview {
+                    await logFailure("汽水整曲取链成功（车机通道）")
+                    return car.url
                 }
-            } catch {
-                reasons.append(
-                    "\(path) player-info: \(error.localizedDescription)")
+                if previewFallback == nil {
+                    previewFallback = car.url
+                }
+                reasons.append("车机通道只有试听片段")
+            } else {
+                reasons.append("车机通道无播放信息")
             }
         }
         if let previewFallback {
@@ -372,6 +348,52 @@ enum SodaMusicClient {
             "汽水播放解析失败（已登录=\(loggedIn)）："
                 + reasons.joined(separator: "；"))
         throw ClientError.noPlayableURL
+    }
+
+    /// One h5 leg: fetch track_v2/seo_track, follow
+    /// track_player.url_player_info to GetPlayInfo, and
+    /// classify full vs preview by markers + duration.
+    private static func h5Attempt(
+        url: URL, anonymous: Bool, expectedDurationMS: Int
+    ) async -> (url: URL?, isPreview: Bool, reason: String) {
+        let data: Data
+        do {
+            data = anonymous
+                ? try await fetchAnonymous(url)
+                : try await fetchWithWebFallback(url)
+        } catch {
+            return (nil, false, error.localizedDescription)
+        }
+        let marker = h5PreviewMarker(data)
+        guard let playerInfo = parsePlayerInfoURL(data) else {
+            if let direct = parsePlayableURL(data) {
+                return (direct, marker,
+                        marker ? "直出试听地址" : "直出整曲地址")
+            }
+            return (nil, false,
+                    "无播放信息（\(data.count) 字节，status_code "
+                    + "\(statusCode(data).map(String.init) ?? "无")）")
+        }
+        do {
+            let infoData = anonymous
+                ? try await fetchAnonymous(playerInfo)
+                : try await fetchWithWebFallback(playerInfo)
+            guard let resolved = parsePlayableURL(infoData) else {
+                return (nil, false, "播放信息无音频地址")
+            }
+            let seconds = playInfoDurationSeconds(infoData)
+            let preview = marker || (seconds.map {
+                isPreviewDuration($0,
+                                  expectedDurationMS: expectedDurationMS)
+            } ?? false)
+            let detail = seconds.map { "\(Int($0))秒" } ?? "时长未知"
+            return (resolved, preview,
+                    preview ? "只有试听片段（\(detail)）"
+                            : "整曲（\(detail)）")
+        } catch {
+            return (nil, false,
+                    "player-info: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Car (Luna open platform) channel
@@ -2936,8 +2958,14 @@ enum SodaMusicClient {
                 + "AppleWebKit/537.36 (KHTML, like Gecko) "
                 + "Chrome/120.0 Safari/537.36",
             forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(
-            for: request)
+        // Beta26: truly cookie-free — the shared session's
+        // cookie storage would re-attach the web-login
+        // session this retry exists to escape.
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let (data, response) = try await URLSession(
+            configuration: config).data(for: request)
         if let http = response as? HTTPURLResponse,
            !(200..<300).contains(http.statusCode) {
             throw ClientError.badResponse
@@ -3323,7 +3351,21 @@ enum SodaMusicClient {
             album: albumName,
             durationMS: duration.map { $0 < 10_000 ? $0 * 1000 : $0 },
             coverURL: cover?.absoluteString,
-            extra: mediaType.map { ["mediaType": $0] })
+            extra: {
+                var extra: [String: String] = [:]
+                if let mediaType { extra["mediaType"] = mediaType }
+                // Beta26: long-press 查看专辑/查看歌手 need ids,
+                // not just names.
+                if let albumID = album.flatMap({
+                    idString($0, ["id", "album_id"])
+                }) { extra["albumID"] = albumID }
+                let artistIDs = (dict["artists"] as? [[String: Any]] ?? [])
+                    .compactMap { idString($0, ["id", "artist_id"]) }
+                if !artistIDs.isEmpty {
+                    extra["artistIDs"] = artistIDs.joined(separator: ",")
+                }
+                return extra.isEmpty ? nil : extra
+            }())
     }
 
     /// media_type as Luna sent it — string (`track`, …) or a
@@ -3402,10 +3444,60 @@ enum SodaMusicClient {
     static func parsePlayerInfoURL(_ data: Data) -> URL? {
         guard let object = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
+        // Beta26: seo_track payloads embed other songs
+        // (album/artist/chart shelves); a whole-payload DFS
+        // can return another track's player info. Prefer
+        // track_player.url_player_info, fall back to DFS.
+        if let dict = object as? [String: Any] {
+            for container in [dict, dict["data"] as? [String: Any] ?? [:]] {
+                if let player = container["track_player"] as? [String: Any],
+                   let raw = player["url_player_info"] as? String,
+                   let url = URL(string: raw) {
+                    return url
+                }
+            }
+        }
         return findString(in: object, keys: [
             "url_player_info", "URLPlayerInfo", "player_info_url",
             "urlPlayerInfo",
         ]).flatMap { URL(string: $0) }
+    }
+
+    /// Beta26 h5 preview markers (probed live 2026-12-25):
+    /// VIP tracks answered anonymously carry
+    /// label_info.only_vip_playable=true and track_player
+    /// pointing at the preview entity (media_id ==
+    /// preview.vid, video_model_type=2), while free tracks
+    /// point at the track itself (type=1). Duration alone
+    /// misses previews of short tracks, so check markers.
+    static func h5PreviewMarker(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+        else { return false }
+        var marker = false
+        func walk(_ node: Any, depth: Int) {
+            guard depth < 12, !marker else { return }
+            if let dict = node as? [String: Any] {
+                if let player = dict["track_player"] as? [String: Any] {
+                    if (player["video_model_type"] as? NSNumber)?
+                        .intValue == 2 {
+                        marker = true
+                        return
+                    }
+                    if let mediaID = idString(player, ["media_id"]),
+                       let preview = dict["preview"] as? [String: Any],
+                       let vid = idString(preview, ["vid", "id"]),
+                       mediaID == vid {
+                        marker = true
+                        return
+                    }
+                }
+                for value in dict.values { walk(value, depth: depth + 1) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value, depth: depth + 1) }
+            }
+        }
+        walk(object, depth: 0)
+        return marker
     }
 
     /// Finds a playable audio URL. Beta17 真修： the GetPlayInfo
@@ -3434,8 +3526,16 @@ enum SodaMusicClient {
         walkStrings(in: object) { value in
             guard found == nil, value.hasPrefix("https://") else { return }
             let lower = value.lowercased()
-            if lower.contains(".m4a") || lower.contains(".mp3")
-                || lower.contains("audio") {
+            // Beta26: url_player_info is a GetPlayInfo JSON
+            // endpoint whose query carries stream_type=eaudio;
+            // the old bare "audio" rule returned that API URL
+            // as if it were the stream, so h5 never actually
+            // followed it and the web-login cookie never got
+            // a chance at the full track. Only real audio
+            // file extensions count, never GetPlayInfo.
+            if (lower.contains(".m4a") || lower.contains(".mp3"))
+                && !lower.contains("action=getplayinfo")
+                && !lower.contains("vod-luna.douyin.com") {
                 found = URL(string: value)
             }
         }

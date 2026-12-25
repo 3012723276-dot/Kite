@@ -38,8 +38,14 @@ struct PlatformTrackRow: View {
     /// In a platform's own 我喜欢 list every row is already liked
     /// there, so the heart renders filled red like NetEase's page.
     var likedHeart = false
+    /// Beta26: search rows pass their group play action so
+    /// the long-press 播放 keeps the whole group queued;
+    /// other lists fall back to playing just this track.
+    var onPlay: (() -> Void)? = nil
 
     @ObservedObject private var favorites = CrossPlatformFavoritesStore.shared
+    @EnvironmentObject private var player: PlayerService
+    @Environment(\.openDestination) private var openDestination
     @State private var showAddToLocalPlaylist = false
 
     /// Beta24: playlist/favorite rows mirror NetEase's
@@ -94,15 +100,159 @@ struct PlatformTrackRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         #if os(iOS)
-        .contextMenu {
-            Button("添加到本地歌单…") {
-                showAddToLocalPlaylist = true
-            }
-        }
+        .contextMenu { contextMenuItems }
         .sheet(isPresented: $showAddToLocalPlaylist) {
             AddToLocalPlaylistSheet(track: Track(platformRef: ref))
         }
         #endif
+    }
+
+    /// Beta26: same long-press menu as NetEase search
+    /// （播放/下载/下一首播放/添加到「我喜欢」/收藏到歌单…/
+    /// 添加到本地歌单…/查看专辑/查看歌手/复制链接） for
+    /// QQ音乐/汽水音乐/插件平台/聚合 rows. 我喜欢 is the
+    /// cross-platform favorites heart already on the row;
+    /// 收藏到歌单… and 添加到本地歌单… both open the local
+    /// playlist sheet (QQ/汽水 have no verified write API
+    /// for their own playlists yet — never fake a sync).
+    @ViewBuilder
+    private var contextMenuItems: some View {
+        Button("播放") {
+            if let onPlay { onPlay() } else {
+                player.play(tracks: [Track(platformRef: ref)],
+                            source: .none,
+                            startAt: Track(platformRef: ref),
+                            preserveTrackSources: true)
+            }
+        }
+        Button("下载") { download() }
+        Button("下一首播放") {
+            player.addToPlayNext(Track(platformRef: ref))
+        }
+        Divider()
+        Button(favorites.contains(ref)
+               ? String(localized: "从「我喜欢」中移除")
+               : String(localized: "添加到「我喜欢」")) {
+            favorites.toggle(ref)
+        }
+        Button("收藏到歌单…") { showAddToLocalPlaylist = true }
+        Button("添加到本地歌单…") { showAddToLocalPlaylist = true }
+        Divider()
+        if let albumRef {
+            Button("查看专辑") {
+                openDestination(.platformPlaylist(albumRef))
+            }
+        }
+        ForEach(artistRefs) { artist in
+            Button("查看歌手：\(artist.name)") {
+                openDestination(.platformArtist(artist))
+            }
+        }
+        if let shareURL {
+            Divider()
+            Button("复制链接") {
+                Platform.copyToPasteboard(string: shareURL)
+                ToastCenter.shared.show(
+                    String(localized: "链接已复制"))
+            }
+        }
+    }
+
+    private var albumRef: PlatformPlaylistRef? {
+        if let albumID = ref.extra?["albumID"], !albumID.isEmpty {
+            return PlatformPlaylistRef(
+                platformID: ref.platformID,
+                playlistID: "album:\(albumID)",
+                title: ref.album ?? "",
+                coverURL: ref.coverURL)
+        }
+        // 汽水 album page resolves by album name search.
+        if ref.platformID == SodaMusicClient.platformID,
+           let album = ref.album, !album.isEmpty {
+            return PlatformPlaylistRef(
+                platformID: ref.platformID,
+                playlistID: "album:\(album)", title: album,
+                coverURL: ref.coverURL)
+        }
+        return nil
+    }
+
+    private var artistRefs: [PlatformArtistRef] {
+        let names = ref.artist
+            .split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let ids = (ref.extra?["artistIDs"] ?? "")
+            .split(separator: ",").map(String.init)
+        return names.prefix(3).enumerated().map { index, name in
+            PlatformArtistRef(
+                platformID: ref.platformID,
+                artistID: index < ids.count ? ids[index] : name,
+                name: name, avatarURL: nil, trackCount: nil,
+                albumCount: nil)
+        }
+    }
+
+    private var shareURL: String? {
+        if let url = ref.extra?["shareURL"], !url.isEmpty {
+            return url
+        }
+        if ref.platformID == QQMusicClient.platformID {
+            return "https://y.qq.com/n/ryqq_v2/songDetail/"
+                + ref.trackID
+        }
+        return nil
+    }
+
+    /// Beta26 platform download: resolve the stream the
+    /// same way playback does, save it into local music.
+    private func download() {
+        let ref = ref
+        Task {
+            do {
+                let url: URL
+                if ref.platformID == QQMusicClient.platformID {
+                    url = try await QQMusicClient.playbackURL(
+                        ref: ref,
+                        quality: SettingsManager.shared
+                            .audioQuality.rawValue)
+                } else if ref.platformID
+                            == SodaMusicClient.platformID {
+                    url = try await SodaMusicClient
+                        .playbackURL(ref: ref)
+                } else if let plugin = PluginManager.shared
+                            .plugin(id: ref.platformID),
+                          plugin.isEnabled,
+                          let resolved = await PluginRuntime.shared
+                            .resolveAudioSource(
+                                plugin: plugin,
+                                track: Track(platformRef: ref),
+                                quality: SettingsManager.shared
+                                    .audioQuality) {
+                    url = resolved.url
+                } else {
+                    throw QQMusicClient.ClientError.badResponse
+                }
+                let (temp, _) = try await URLSession.shared
+                    .download(from: url)
+                let ext = url.pathExtension.isEmpty
+                    ? "m4a" : url.pathExtension
+                let named = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(
+                        "\(ref.title) - \(ref.artist).\(ext)")
+                try? FileManager.default.removeItem(at: named)
+                try FileManager.default.moveItem(at: temp,
+                                                 to: named)
+                _ = try await LocalMusicStore.shared
+                    .importFiles([named])
+                ToastCenter.shared.show(
+                    String(localized: "已下载到本地音乐"))
+            } catch {
+                ToastCenter.shared.show(
+                    String(localized: "下载失败：")
+                    + error.localizedDescription)
+            }
+        }
     }
 
     static func durationText(_ durationMS: Int) -> String {
@@ -297,7 +447,9 @@ struct AggregateSearchView: View {
                     Button {
                         play(ref, in: group)
                     } label: {
-                        PlatformTrackRow(ref: ref)
+                        PlatformTrackRow(ref: ref) {
+                            play(ref, in: group)
+                        }
                     }
                     .buttonStyle(.plain)
                     Divider().opacity(0.25).padding(.leading, 60)
@@ -356,7 +508,9 @@ struct AggregateSearchView: View {
         LazyVStack(spacing: 0) {
             ForEach(refs) { ref in
                 Button { play(ref, in: group) } label: {
-                    PlatformTrackRow(ref: ref)
+                    PlatformTrackRow(ref: ref) {
+                        play(ref, in: group)
+                    }
                 }
                 .buttonStyle(.plain)
                 Divider().opacity(0.25).padding(.leading, 60)

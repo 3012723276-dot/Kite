@@ -262,9 +262,19 @@ enum AggregatePlatformService {
         if artist.platformID == QQMusicClient.platformID {
             result = try await QQMusicClient.searchSongs(
                 keyword: artist.name, pageSize: 50)
-        } else {
+        } else if artist.platformID == SodaMusicClient.platformID {
             result = try await SodaMusicClient.searchSongs(
                 keyword: artist.name)
+        } else {
+            // Beta26: plugin artist page searches that plugin,
+            // never falls through to 汽水音乐.
+            let groups = await search(
+                keyword: artist.name, includeQQ: false,
+                includePlugins: true)
+            result = PlatformSearchResult(
+                tracks: groups.first {
+                    $0.platformID == artist.platformID
+                }?.tracks ?? [])
         }
         let mine = result.tracks.filter {
             $0.artist.localizedCaseInsensitiveContains(artist.name)

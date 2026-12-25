@@ -7,6 +7,36 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta26 - 2026-12-25
+
+### Fixed
+
+- Soda Music full track: the h5 leg mistook the GetPlayInfo API URL itself (its query carries stream_type=eaudio) for an audio stream and returned it as success, so the web-login cookie never actually got to ask for the full song and only the car-channel 60-second preview played. The playable-URL parser no longer accepts GetPlayInfo endpoints, h5 with the web login now goes first (anonymous h5, then car channel after), preview markers (only_vip_playable / preview entity / video_model_type=2) classify previews alongside duration, every leg logs its outcome, and the anonymous retry is truly cookie-free.
+- Plugin artist pages searched Soda Music by fallthrough; they now search their own plugin.
+
+### Added
+
+- Long-press menu on QQ Music / Soda Music / plugin / aggregate search songs now matches NetEase search: Play, Download (into local music), Play Next, Add to Liked, Collect to Playlist, Add to Local Playlist, View Album, View Artist, Copy Link where the platform has a share URL.
+
+### Improved
+
+- Support page and README WeChat / USDT (TRON) QR codes replaced with the new white-background versions (same accounts).
+
+---
+
+### 修复
+
+- 汽水音乐整曲：h5 那条路把 GetPlayInfo 接口地址本身（查询里带 stream_type=eaudio）误认成音频流当成功返回，网页登录 cookie 从没真正去要过整曲，最后只能播车机通道的 60 秒试听。现在播放地址解析不再接受 GetPlayInfo 接口，带网页登录的 h5 优先（然后匿名 h5、车机通道垫底），试听判定加上 only_vip_playable/试听实体/video_model_type=2 标记，每条路都记日志，匿名重试真免 cookie。
+- 插件平台歌手页此前误走汽水音乐搜索，现在搜自己的插件。
+
+### 新增
+
+- QQ音乐/汽水音乐/插件平台/聚合搜索歌曲长按菜单与网易云搜索一致：播放、下载（到本地音乐）、下一首播放、添加到「我喜欢」、收藏到歌单…、添加到本地歌单…、查看专辑、查看歌手、有分享链接的平台可复制链接。
+
+### 改进
+
+- 支持页与 README 的微信/USDT (TRON) 收款码换成新的白底版（同一账号）。
+
 ## iOS 0.1.7-Beta25 - 2026-12-25
 
 ### Fixed

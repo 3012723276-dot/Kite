@@ -245,4 +245,15 @@ struct Beta16WeChatLoginTests {
         #expect(SodaMusicClient.parsePlayerInfoURL(Data(json.utf8))?
                 .host == "vod-luna.douyin.com")
     }
+
+    @Test func sodaH5GetPlayInfoIsNotAStream() {
+        // Beta26: h5 track_player.url_player_info carries
+        // stream_type=eaudio; parsePlayableURL must not
+        // return that JSON endpoint as the audio stream.
+        let json = #"{"track_player":{"url_player_info":"https://vod-luna.douyin.com/?Action=GetPlayInfo&stream_type=eaudio&x=1","video_model_type":2},"preview":{"vid":"42"},"track_player_media_id":"42"}"#
+        #expect(SodaMusicClient.parsePlayableURL(Data(json.utf8)) == nil)
+        #expect(SodaMusicClient.h5PreviewMarker(Data(json.utf8)))
+        let full = #"{"track_player":{"url_player_info":"https://vod-luna.douyin.com/?Action=GetPlayInfo&x=1","video_model_type":1,"media_id":"7"},"preview":{"vid":"42"}}"#
+        #expect(!SodaMusicClient.h5PreviewMarker(Data(full.utf8)))
+    }
 }

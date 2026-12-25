@@ -2156,6 +2156,16 @@ enum QQMusicClient {
             .flatMap({ string($0, ["id", "singerid"]) }) {
             extra["singerID"] = singerID
         }
+        // Beta26: long-press 查看专辑/查看歌手/复制链接.
+        if let albumMid { extra["albumID"] = albumMid }
+        let singerMids = array(song["singer"]).compactMap {
+            string($0, ["mid", "singermid", "singerMID"])
+        }
+        if !singerMids.isEmpty {
+            extra["artistIDs"] = singerMids.joined(separator: ",")
+        }
+        extra["shareURL"] =
+            "https://y.qq.com/n/ryqq_v2/songDetail/\(mid)"
         return PlatformTrackRef(
             platformID: platformID,
             trackID: mid,
