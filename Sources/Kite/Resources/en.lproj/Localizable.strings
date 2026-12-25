@@ -1033,3 +1033,11 @@
 "退出网易云音乐账号" = "Sign out of NetEase Music";
 
 "退出网易云音乐账号？" = "Sign out of NetEase Music?";
+
+"已登录（旧车机登录，请用汽水扫码重新登录）" = "Signed in (old car login — scan again with Soda QR)";
+
+"汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC 客户端登录，播放和歌单同步都靠它）。" = "Soda scan: use two devices and scan with the Soda Music app on the other device (PC client sign-in; playback and playlist sync rely on it).";
+
+"扫码已确认但没拿到登录态，请刷新二维码重试" = "Scan confirmed but no session was issued; refresh the QR code and retry";
+
+"汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试" = "Soda requires extra security verification; finish it in the Soda Music app, then retry";

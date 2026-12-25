@@ -95,4 +95,38 @@ struct SodaPassportTests {
         #expect(diag.contains("media_state.can_play=0"))
         #expect(diag.contains("commerce_info.is_vip_track=1"))
     }
+
+    @Test func pcClientShapes() {
+        // Beta27: PC device register + passport QR shapes
+        // (verified live anonymously 2026-12-25).
+        let device = SodaMusicClient.parsePCDevice(Data(
+            #"{"device_id_str":"1404501175877371","install_id_str":"1404501175111435"}"#.utf8))
+        #expect(device?.id == "1404501175877371")
+        #expect(device?.install == "1404501175111435")
+        #expect(SodaMusicClient.parsePCDevice(
+            Data(#"{"device_id_str":"abc"}"#.utf8)) == nil)
+        let qr = SodaMusicClient.parsePCQRCode(Data(
+            #"{"data":{"error_code":0,"token":"tok123","qrcode_index_url":"https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=scan456"}}"#.utf8))
+        #expect(qr?.token == "tok123")
+        #expect(qr?.scanURL.absoluteString.contains(
+            "/light/invoke/scan_login") == true)
+        #expect(qr?.scanURL.absoluteString.contains(
+            "token=scan456") == true)
+        #expect(SodaMusicClient.pcScanURL(
+            qrcodeIndexURL: "https://evil.example/?token=x")
+            == nil)
+        let status = SodaMusicClient.parsePCQRStatus(Data(
+            #"{"data":{"error_code":0,"status":"new"}}"#.utf8))
+        #expect(status.status == "new")
+        #expect(status.errorCode == 0)
+        let items = SodaMusicClient.pcPassportQueryItems(
+            device: SodaMusicClient.PCDevice(
+                id: "111", install: "222"))
+        #expect(items.contains {
+            $0.name == "device_platform" && $0.value == "PC"
+        })
+        #expect(items.contains {
+            $0.name == "version_code" && $0.value == "3.7.0"
+        })
+    }
 }

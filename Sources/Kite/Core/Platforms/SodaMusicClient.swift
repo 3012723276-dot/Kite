@@ -287,6 +287,25 @@ enum SodaMusicClient {
             previewFallback = car.url
             reasons.append("车机通道只有试听片段")
         }
+        // Beta27: PC client identity first for catalog
+        // tracks — the PC session from the new scan login is
+        // what the official client plays with; h5/car follow.
+        if mediaType == "track" {
+            let pc = await pcAttempt(ref: ref,
+                                     mediaType: mediaType)
+            reasons.append(pc.reason)
+            if let resolved = pc.url {
+                if !pc.isPreview {
+                    await logFailure(
+                        "汽水整曲取链成功（PC客户端）："
+                        + pc.reason)
+                    return resolved
+                }
+                if previewFallback == nil {
+                    previewFallback = resolved
+                }
+            }
+        }
         for path in ["h5/track_v2", "h5/seo_track"] {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
@@ -394,6 +413,488 @@ enum SodaMusicClient {
             return (nil, false,
                     "player-info: \(error.localizedDescription)")
         }
+    }
+
+    // MARK: - PC client channel (Beta27)
+    //
+    // Replaces the car QR in the login page (user request
+    // 2026-12-25: 把车机的码换成汽水客户端). Shapes checked
+    // against the official SodaMusic 3.7.0 PC login component
+    // as documented by the MIT xTreeRoot/mygo-music-soda
+    // plugin (protocol facts only, reimplemented) and
+    // verified live anonymously 2026-12-25 from this machine:
+    // desktop device_register returns device/install ids,
+    // passport get_qrcode with PC params returns error_code 0
+    // + token + qrcode_index_url on bff-pc.qishui.com, and
+    // check_qrconnect answers status=new. The QR shown is
+    // the PC scan_login deep link (scanned with the Soda
+    // Music app, not Douyin), rendered locally. Confirmation
+    // sets a real PC session (sessionid) — the identity the
+    // car ticket never was: car mget stayed risk-gated
+    // (risk_result=2, no player_info) and every channel only
+    // previewed for this free_vip account (Beta25/26 logs).
+
+    static let pcClientVersion = "3.7.0"
+
+    struct PCDevice: Equatable {
+        var id: String
+        var install: String
+    }
+
+    /// Registered PC device identity, persisted across
+    /// logins (the official client reuses one install).
+    static var storedPCDevice: PCDevice? {
+        let defaults = UserDefaults.standard
+        guard let id = defaults.string(forKey: "qishuiPCDeviceID"),
+              let install = defaults.string(
+                  forKey: "qishuiPCInstallID"),
+              !id.isEmpty, !install.isEmpty,
+              id.allSatisfy(\.isNumber),
+              install.allSatisfy(\.isNumber)
+        else { return nil }
+        return PCDevice(id: id, install: install)
+    }
+
+    static func parsePCDevice(_ data: Data) -> PCDevice? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        func text(_ key: String) -> String? {
+            if let value = root[key] as? String, !value.isEmpty {
+                return value
+            }
+            return (root[key] as? NSNumber)?.stringValue
+        }
+        guard let id = text("device_id_str") ?? text("device_id"),
+              let install = text("install_id_str")
+                  ?? text("install_id"),
+              id.allSatisfy(\.isNumber),
+              install.allSatisfy(\.isNumber)
+        else { return nil }
+        return PCDevice(id: id, install: install)
+    }
+
+    static func pcDevice() async throws -> PCDevice {
+        if let stored = storedPCDevice { return stored }
+        var components = URLComponents(
+            string: "https://api.qishui.com/service/2/desktop/"
+                + "device_register/")!
+        components.queryItems = [
+            .init(name: "aid", value: "386088"),
+            .init(name: "channel", value: "official"),
+            .init(name: "os", value: "Windows"),
+            .init(name: "os_version", value: "Windows 10: 10.0"),
+            .init(name: "device_platform", value: "PC"),
+            .init(name: "app_version", value: pcClientVersion),
+        ]
+        let header: [String: Any] = [
+            "aid": 386088, "channel": "official", "os": "Windows",
+            "os_version": "Windows 10: 10.0",
+            "device_platform": "PC",
+            "app_version": pcClientVersion,
+            "device_id": "", "install_id": "",
+            "sdk_version": "1.0", "sdk_version_code": 1,
+            "mc": "00:00:00:00:00:00",
+            "package": "com.soda.music", "language": "zh-CN",
+            "device_model": "no detected",
+            "time_zone": "Asia/Shanghai",
+            "tz_name": "Asia/Shanghai", "tz_offset": 0,
+            "resolution": "no detected", "app_region": "cn",
+            "app_language": "zh-CN", "display_name": "汽水音乐",
+            "pc_uuid": UUID().uuidString.lowercased(),
+            "pc_serial": "",
+        ]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("LunaPC/\(pcClientVersion)(official)",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: [
+                "header": header,
+                "gen_time": Int64(
+                    Date().timeIntervalSince1970 * 1000),
+                "magic_tag": "ss_app_log",
+            ])
+        let (data, response) = try await pcLoginSession.data(
+            for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let device = parsePCDevice(data)
+        else { throw ClientError.badResponse }
+        UserDefaults.standard.set(
+            device.id, forKey: "qishuiPCDeviceID")
+        UserDefaults.standard.set(
+            device.install, forKey: "qishuiPCInstallID")
+        await logFailure("汽水PC设备已注册（device_id长度"
+            + "\(device.id.count)）")
+        return device
+    }
+
+    /// Dedicated cookie jar for the PC QR flow: get_qrcode
+    /// sets passport_csrf_token, confirmation sets the
+    /// session — both must ride the same session, and none
+    /// of it may leak into the shared web-login storage.
+    private static let pcCookieStorage = HTTPCookieStorage()
+    private static let pcLoginSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = pcCookieStorage
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        return URLSession(configuration: config)
+    }()
+
+    static func pcPassportQueryItems(
+        device: PCDevice
+    ) -> [URLQueryItem] {
+        [
+            .init(name: "aid", value: "386088"),
+            .init(name: "passport_jssdk_version", value: "2.4.13"),
+            .init(name: "passport_jssdk_type", value: "normal"),
+            .init(name: "is_from_ttaccountsdk", value: "1"),
+            .init(name: "account_sdk_source", value: "web"),
+            .init(name: "language", value: "zh"),
+            .init(name: "device_platform", value: "PC"),
+            .init(name: "version_code", value: pcClientVersion),
+            .init(name: "is_new_login", value: "1"),
+            .init(name: "is_from_iesaccountsaas", value: "1"),
+            .init(name: "device_id", value: device.id),
+            .init(name: "did", value: device.id),
+            .init(name: "install_id", value: device.install),
+            .init(name: "iid", value: device.install),
+        ]
+    }
+
+    struct PCQRCode {
+        var token: String
+        var scanURL: URL
+    }
+
+    /// qrcode_index_url -> the PC client's scan_login deep
+    /// link the Soda Music app recognises. The generic SDK
+    /// URL in the response leads into a different flow.
+    static func pcScanURL(qrcodeIndexURL: String) -> URL? {
+        guard let index = URLComponents(string: qrcodeIndexURL),
+              index.host == "bff-pc.qishui.com",
+              let token = index.queryItems?
+                  .first(where: { $0.name == "token" })?.value,
+              !token.isEmpty
+        else { return nil }
+        var scan = URLComponents(
+            string: "https://bff-pc.qishui.com/light/invoke/"
+                + "scan_login")!
+        scan.queryItems = [
+            .init(name: "token", value: token),
+            .init(name: "os", value: "Windows"),
+            .init(name: "computer_name", value: "Pinely"),
+        ]
+        return scan.url
+    }
+
+    static func parsePCQRCode(_ data: Data) -> PCQRCode? {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any],
+              (inner["error_code"] as? NSNumber)?.intValue == 0,
+              let token = inner["token"] as? String,
+              !token.isEmpty,
+              let index = inner["qrcode_index_url"] as? String,
+              let scanURL = pcScanURL(qrcodeIndexURL: index)
+        else { return nil }
+        return PCQRCode(token: token, scanURL: scanURL)
+    }
+
+    private static func pcCSRFToken() -> String {
+        let cookies = pcCookieStorage.cookies ?? []
+        return cookies.first {
+            $0.name == "passport_csrf_token"
+        }?.value ?? cookies.first {
+            $0.name == "passport_csrf_token_default"
+        }?.value ?? ""
+    }
+
+    private static func pcPassportRequest(
+        path: String, device: PCDevice,
+        extraQuery: [URLQueryItem] = [],
+        form: [URLQueryItem]? = nil
+    ) async throws -> Data {
+        var components = URLComponents(
+            string: "https://api.qishui.com\(path)")!
+        components.queryItems = pcPassportQueryItems(device: device)
+            + extraQuery
+        var request = URLRequest(url: components.url!)
+        request.timeoutInterval = 15
+        request.setValue(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                + "Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        request.setValue(pcCSRFToken(),
+                         forHTTPHeaderField:
+                             "x-tt-passport-csrf-token")
+        if let form {
+            request.httpMethod = "POST"
+            request.setValue(
+                "application/x-www-form-urlencoded",
+                forHTTPHeaderField: "Content-Type")
+            var body = URLComponents()
+            body.queryItems = form
+            request.httpBody = body.percentEncodedQuery?
+                .data(using: .utf8)
+        }
+        let (data, response) = try await pcLoginSession.data(
+            for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode)
+        else { throw ClientError.badResponse }
+        return data
+    }
+
+    static func pcQRCode() async throws -> PCQRCode {
+        let device = try await pcDevice()
+        // Fresh jar per QR so a previous account's session
+        // can never be harvested as this login's result.
+        for cookie in pcCookieStorage.cookies ?? [] {
+            pcCookieStorage.deleteCookie(cookie)
+        }
+        let data = try await pcPassportRequest(
+            path: "/passport/web/get_qrcode/", device: device,
+            extraQuery: [
+                .init(name: "next",
+                      value: "https://api.qishui.com"),
+                .init(name: "need_logo", value: "false"),
+                .init(name: "need_short_url", value: "false"),
+            ])
+        guard let parsed = parsePCQRCode(data) else {
+            let code = (try? JSONSerialization.jsonObject(
+                with: data) as? [String: Any])
+                .flatMap { $0["data"] as? [String: Any] }
+                .flatMap {
+                    ($0["error_code"] as? NSNumber)?.intValue
+                }
+            await logFailure("汽水PC二维码获取失败 error_code="
+                + "\(code.map(String.init) ?? "无")"
+                + "（\(data.count)字节）")
+            throw ClientError.badResponse
+        }
+        return parsed
+    }
+
+    enum PCQRStatus {
+        case waiting, scanned, confirmed(String), expired
+        case failed(String)
+    }
+
+    /// Pure status parse: (status, redirect_url, error_code).
+    static func parsePCQRStatus(
+        _ data: Data
+    ) -> (status: String, redirect: String?, errorCode: Int?) {
+        guard let root = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let inner = root["data"] as? [String: Any]
+        else { return ("", nil, nil) }
+        return (
+            (inner["status"] as? String) ?? "",
+            inner["redirect_url"] as? String,
+            (inner["error_code"] as? NSNumber)?.intValue)
+    }
+
+    private static func pcSessionHeader() -> String? {
+        let cookies = pcCookieStorage.cookies ?? []
+        let header = PlatformAccountStore.qishuiCookieHeader(
+            from: cookies.map {
+                (name: $0.name, value: $0.value,
+                 domain: $0.domain)
+            })
+        let fields = PlatformAccountStore.cookieFields(header)
+        guard fields["sessionid"] != nil
+                || fields["sessionid_ss"] != nil
+        else { return nil }
+        return header
+    }
+
+    static func pcQRStatus(token: String) async throws
+        -> PCQRStatus {
+        let device = try await pcDevice()
+        let data = try await pcPassportRequest(
+            path: "/passport/web/check_qrconnect/",
+            device: device,
+            form: [
+                .init(name: "next",
+                      value: "https://api.qishui.com"),
+                .init(name: "need_logo", value: "false"),
+                .init(name: "need_short_url", value: "false"),
+                .init(name: "is_new_login", value: "1"),
+                .init(name: "is_frontier", value: "true"),
+                .init(name: "token", value: token),
+            ])
+        let parsed = parsePCQRStatus(data)
+        switch parsed.status.lowercased() {
+        case "new", "1":
+            return .waiting
+        case "scanned", "2":
+            return .scanned
+        case "expired", "expire", "timeout", "refused":
+            return .expired
+        case "confirmed", "success", "3":
+            if let header = pcSessionHeader() {
+                return .confirmed(header)
+            }
+            // Some confirmations hand the session over via a
+            // redirect chain instead of Set-Cookie here.
+            if let redirect = parsed.redirect,
+               let url = URL(string: redirect),
+               url.scheme == "https" {
+                _ = try? await pcLoginSession.data(from: url)
+                if let header = pcSessionHeader() {
+                    return .confirmed(header)
+                }
+            }
+            await logFailure(
+                "汽水PC扫码已确认但没拿到 sessionid，cookie名="
+                + (pcCookieStorage.cookies ?? [])
+                    .map(\.name).sorted().joined(separator: ","))
+            return .failed(String(localized:
+                "扫码已确认但没拿到登录态，请刷新二维码重试"))
+        default:
+            if let code = parsed.errorCode, code != 0 {
+                await logFailure(
+                    "汽水PC扫码轮询 error_code=\(code)"
+                    + " status=\(parsed.status)")
+                if code == 2046 {
+                    return .failed(String(localized:
+                        "汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试"))
+                }
+                if code == 2 { return .expired }
+            }
+            return .waiting
+        }
+    }
+
+    /// PC client query identity for luna/pc endpoints.
+    static func pcClientQueryItems() -> [URLQueryItem] {
+        var items: [URLQueryItem] = [
+            .init(name: "aid", value: "386088"),
+            .init(name: "app_name", value: "luna_pc"),
+            .init(name: "region", value: "cn"),
+            .init(name: "geo_region", value: "cn"),
+            .init(name: "os_region", value: "cn"),
+            .init(name: "sim_region", value: ""),
+            .init(name: "cdid", value: ""),
+            .init(name: "version_name", value: pcClientVersion),
+            .init(name: "version_code", value: "30070000"),
+            .init(name: "channel", value: "official"),
+            .init(name: "build_mode", value: "master"),
+            .init(name: "network_carrier", value: ""),
+            .init(name: "ac", value: "wifi"),
+            .init(name: "tz_name", value: "Asia/Shanghai"),
+            .init(name: "resolution", value: ""),
+            .init(name: "device_platform", value: "windows"),
+            .init(name: "device_type", value: "Windows"),
+            .init(name: "os_version", value: "Windows 10"),
+        ]
+        if let device = storedPCDevice {
+            items += [
+                .init(name: "device_id", value: device.id),
+                .init(name: "iid", value: device.install),
+                .init(name: "fp", value: device.id),
+            ]
+        }
+        return items
+    }
+
+    /// One PC-identity playback leg. `/luna/track` with the
+    /// PC session is the contract the PC client itself uses
+    /// (mygo-music-soda verified it carries the membership
+    /// authorization); `/luna/pc/track_v2` with full PC
+    /// client params is the second shape. Both parse through
+    /// the same player-info/preview classification as h5.
+    private static func pcAttempt(
+        ref: PlatformTrackRef, mediaType: String
+    ) async -> (url: URL?, isPreview: Bool, reason: String) {
+        let shapes: [(String, String, [URLQueryItem])] = [
+            ("pc/track", "https://api.qishui.com/luna/track", [
+                .init(name: "aid", value: "386088"),
+                .init(name: "track_id", value: ref.trackID),
+                .init(name: "media_type", value: mediaType),
+                .init(name: "device_platform", value: "web"),
+            ]),
+            ("pc/track_v2",
+             "https://api.qishui.com/luna/pc/track_v2",
+             pcClientQueryItems() + [
+                .init(name: "track_id", value: ref.trackID),
+                .init(name: "media_type", value: mediaType),
+             ]),
+        ]
+        var reasons: [String] = []
+        var preview: URL?
+        for (label, base, query) in shapes {
+            var components = URLComponents(string: base)!
+            components.queryItems = query
+            guard let url = components.url else { continue }
+            var request = URLRequest(url: url)
+            request.setValue("LunaPC/\(pcClientVersion)"
+                             + "(452316191)",
+                             forHTTPHeaderField: "User-Agent")
+            let data: Data
+            do {
+                data = try await fetch(request)
+            } catch {
+                reasons.append(
+                    "\(label): \(error.localizedDescription)")
+                continue
+            }
+            let marker = h5PreviewMarker(data)
+            if let playerInfo = parsePlayerInfoURL(data) {
+                do {
+                    var infoRequest = URLRequest(url: playerInfo)
+                    infoRequest.setValue(
+                        "LunaPC/\(pcClientVersion)(452316191)",
+                        forHTTPHeaderField: "User-Agent")
+                    let infoData = try await fetch(infoRequest)
+                    if let resolved = parsePlayableURL(infoData) {
+                        let seconds = playInfoDurationSeconds(
+                            infoData)
+                        let isPreview = marker || (seconds.map {
+                            isPreviewDuration(
+                                $0,
+                                expectedDurationMS:
+                                    ref.durationMS ?? 0)
+                        } ?? false)
+                        let detail = seconds.map {
+                            "\(Int($0))秒"
+                        } ?? "时长未知"
+                        if !isPreview {
+                            return (resolved, false,
+                                    "\(label)整曲（\(detail)）")
+                        }
+                        if preview == nil { preview = resolved }
+                        reasons.append(
+                            "\(label)只有试听片段（\(detail)）")
+                        continue
+                    }
+                    reasons.append("\(label)播放信息无音频地址")
+                } catch {
+                    reasons.append(
+                        "\(label)player-info: "
+                        + error.localizedDescription)
+                }
+            } else if let direct = parsePlayableURL(data) {
+                if !marker {
+                    return (direct, false, "\(label)直出整曲地址")
+                }
+                if preview == nil { preview = direct }
+                reasons.append("\(label)直出试听地址")
+            } else {
+                reasons.append(
+                    "\(label)无播放信息（\(data.count)字节，"
+                    + "status_code "
+                    + "\(statusCode(data).map(String.init) ?? "无")）")
+            }
+        }
+        return (preview, preview != nil,
+                reasons.joined(separator: "；"))
     }
 
     // MARK: - Car (Luna open platform) channel

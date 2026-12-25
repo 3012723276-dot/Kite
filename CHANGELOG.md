@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta27 - 2026-12-25
+
+### Fixed
+
+- Soda Music sign-in QR is now the PC client code: the car OAuth QR (Douyin scan, ticket-guard credential) is replaced by the official SodaMusic PC login flow — desktop device registration, passport QR with PC client parameters, and the scan_login deep link scanned with the Soda Music app, yielding a real PC session. Playback tries the PC client identity first (/luna/track and /luna/pc/track_v2 with the PC session and client parameters) before the h5 and car legs, since the car channel stayed risk-gated with preview-only results for this account.
+
+---
+
+### 修复
+
+- 汽水音乐扫码换成 PC 客户端的码：删掉车机 OAuth 二维码（抖音扫码、票据凭证），换官方汽水音乐 PC 登录流程——桌面设备注册、带 PC 客户端参数的 passport 取码、汽水音乐 App 扫 scan_login 专用码，拿到真正的 PC 登录态。播放取链先走 PC 客户端身份（带 PC 登录态和客户端参数的 /luna/track 与 /luna/pc/track_v2），再走 h5 和车机垫底，因为车机通道对这个账号一直被风控挡着、只有试听。
+
 ## iOS 0.1.7-Beta26 - 2026-12-25
 
 ### Fixed

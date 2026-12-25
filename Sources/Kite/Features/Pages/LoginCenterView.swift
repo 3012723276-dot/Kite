@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(iOS)
+import CoreImage
 import WebKit
 #endif
 
@@ -75,11 +76,11 @@ struct LoginCenterView: View {
         }
         // Car-OAuth-only login (luna_* without sessionid) cannot
         // sync 我喜欢/歌单 — pc/me answers 1000016 — so say so
-        // instead of a plain 已登录.
+        // instead of a plain 已登录. Beta27 PC scan replaces it.
         let fields = PlatformAccountStore.cookieFields(
             PlatformAccountStore.storedQishuiCookie ?? "")
         if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
-            return "已登录（车机登录，重新扫码才能同步歌单）"
+            return "已登录（旧车机登录，请用汽水扫码重新登录）"
         }
         return "已登录"
     }
@@ -361,15 +362,15 @@ struct QQQRLoginView: View {
 // MARK: - 汽水音乐 sign-in (iOS)
 
 #if os(iOS)
-/// Soda sign-in (Beta21: 抖音扫码 passport mode deleted —
-/// it kept risk-blocking / scanning as the wrong app).
-/// 汽水扫码 is the car OAuth QR (ticket-guard credential,
-/// what playback needs); 网页登录 is the official web page
-/// (sessionid, what playlist sync needs). Both merge over
-/// the stored fields so one never wipes the other.
+/// Soda sign-in. Beta27: 汽水扫码 is the PC client QR
+/// (scan_login deep link, scanned with the Soda Music app,
+/// yields a real PC session) replacing the car OAuth QR —
+/// the car ticket never got full tracks (risk-gated mget,
+/// preview-only search). 网页登录 stays as the web page
+/// fallback. Both merge over the stored fields.
 struct QishuiLoginView: View {
     private enum Mode: String, CaseIterable, Identifiable {
-        case car = "汽水扫码"
+        case pc = "汽水扫码"
         case web = "网页登录"
 
         var id: String { rawValue }
@@ -380,7 +381,7 @@ struct QishuiLoginView: View {
     @State private var detectedLogin = false
     @State private var saveError: String?
     @State private var saving = false
-    @State private var mode: Mode = .car
+    @State private var mode: Mode = .pc
     @State private var qrImage: UIImage?
     @State private var qrToken: String?
     @State private var qrStatus = ""
@@ -440,7 +441,7 @@ struct QishuiLoginView: View {
                     ProgressView()
                         .frame(width: 220, height: 220)
                 }
-                Text("汽水扫码：请自备两台设备，用另一台设备的抖音 App 扫码（车机授权票据，汽水音乐播放靠它）；歌单同步请再用「网页登录」补一次。")
+                Text("汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC 客户端登录，播放和歌单同步都靠它）。")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)
@@ -490,10 +491,10 @@ struct QishuiLoginView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let token = qrToken else { continue }
-                let status: SodaMusicClient.CarQRStatus
+                let status: SodaMusicClient.PCQRStatus
                 do {
                     status = try await SodaMusicClient
-                        .carQRStatus(token: token)
+                        .pcQRStatus(token: token)
                     consecutivePollFailures = 0
                 } catch {
                     notePollFailure(error, channel: "汽水扫码")
@@ -504,17 +505,19 @@ struct QishuiLoginView: View {
                 case .scanned:
                     qrStatusIsError = false
                     qrStatus = String(localized: "已扫码，请在手机上确认")
-                case .expired, .refused:
+                case .expired:
                     qrStatusIsError = false
                     qrStatus = String(localized: "二维码已失效，正在刷新…")
                     Task { await loadQR() }
                     return
-                case .confirmed(let code):
+                case .failed(let message):
+                    qrStatusIsError = true
+                    qrStatus = message
+                    return
+                case .confirmed(let header):
                     finished = true
                     qrStatus = String(localized: "已确认，正在保存登录态…")
                     do {
-                        let header = try await SodaMusicClient
-                            .carExchange(authCode: code)
                         try saveMerged(header)
                         dismiss()
                     } catch {
@@ -592,8 +595,8 @@ struct QishuiLoginView: View {
         finished = false
         qrImage = nil
         do {
-            let qr = try await SodaMusicClient.carQRCode()
-            qrImage = UIImage(data: qr.imageData)
+            let qr = try await SodaMusicClient.pcQRCode()
+            qrImage = Self.qrImage(for: qr.scanURL)
             qrToken = qr.token
             return qrImage != nil
         } catch {
@@ -601,6 +604,22 @@ struct QishuiLoginView: View {
             qrStatus = String(localized: "二维码获取失败，点刷新重试或改用网页端登录")
             return false
         }
+    }
+
+    /// Renders the PC scan_login deep link locally — the
+    /// passport response image points at the generic SDK
+    /// flow, not the Soda app scan entry.
+    private static func qrImage(for url: URL) -> UIImage? {
+        let filter = CIFilter(name: "CIQRCodeGenerator")
+        filter?.setValue(Data(url.absoluteString.utf8),
+                         forKey: "inputMessage")
+        filter?.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter?.outputImage else { return nil }
+        let scaled = output.transformed(
+            by: CGAffineTransform(scaleX: 12, y: 12))
+        guard let cg = CIContext().createCGImage(
+            scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     private func checkCookies() {
