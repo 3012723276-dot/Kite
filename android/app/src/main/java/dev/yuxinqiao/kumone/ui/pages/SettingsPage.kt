@@ -1249,6 +1249,16 @@ private fun SupportAuthorPage(
     }
 
     var pendingSave by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun saveQrNow(assetName: String, fileName: String) {
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                saveSupportQrToGallery(context, assetName, fileName)
+            }
+            message(if (saved) t("已保存到相册") else t("保存失败，请长按图片分享后再保存"))
+        }
+    }
+
     val writePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -1258,15 +1268,6 @@ private fun SupportAuthorPage(
             saveQrNow(pending.first, pending.second)
         } else if (!granted) {
             message(t("保存失败，请长按图片分享后再保存"))
-        }
-    }
-
-    fun saveQrNow(assetName: String, fileName: String) {
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                saveSupportQrToGallery(context, assetName, fileName)
-            }
-            message(if (saved) t("已保存到相册") else t("保存失败，请长按图片分享后再保存"))
         }
     }
 

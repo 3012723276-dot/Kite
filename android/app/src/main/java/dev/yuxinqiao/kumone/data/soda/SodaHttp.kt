@@ -17,7 +17,7 @@ import java.util.UUID
  * - anonymous fetches send no cookie at all (escapes a poisoned session);
  * - PC-identity requests present the LunaPC user agent.
  */
-internal class SodaHttp(private val store: SodaSessionStore) {
+class SodaHttp(private val store: SodaSessionStore) {
 
     companion object {
         const val PC_CLIENT_VERSION = "3.7.0"

@@ -408,7 +408,7 @@ fun PinelyApp(settings: AppSettings) {
     }
 
     SideEffect {
-        engine.resolver = { track ->
+        engine.resolver = resolver@{ track ->
             // Local files and finished downloads play offline first.
             if (track.id.startsWith("content://") || track.id.startsWith("file://")) {
                 return@resolver track.id
