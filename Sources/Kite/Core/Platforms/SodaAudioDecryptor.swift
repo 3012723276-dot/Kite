@@ -52,15 +52,84 @@ enum SodaAudioDecryptor {
         guard headLength >= 0,
               bytes.count - headLength - 1 > 8 else { return nil }
         let tail = Array(bytes[1..<(bytes.count - headLength)])
+        // Beta33: PC player-info can carry the V2 spade
+        // layout (head app_v2/web_v2): adjacent byte pairs
+        // are swapped and the transform also subtracts the
+        // previous byte. Beta32 only knew V1, so device logs
+        // said PlayAuth解不出密钥 and playback fell through
+        // every slow fallback. Try V2 first when the head
+        // says so, then V1; extraction validates the hex
+        // key, so a wrong variant cannot slip through.
+        let head = playAuthHead(bytes: bytes,
+                                headLength: headLength)
+        var swapped = tail
+        for index in stride(from: 0, to: tail.count - 1,
+                            by: 2) {
+            swapped.swapAt(index, index + 1)
+        }
+        let variants: [[UInt8]] = head.hasSuffix("_v2")
+            ? [unscramble(swapped, v2: true, sign: -1),
+               unscramble(swapped, v2: true, sign: 1),
+               unscramble(tail, v2: false, sign: -1)]
+            : [unscramble(tail, v2: false, sign: -1),
+               unscramble(swapped, v2: true, sign: -1),
+               unscramble(swapped, v2: true, sign: 1),
+               unscramble(tail, v2: false, sign: 1)]
+        for plain in variants {
+            if let key = extractKey(plain) { return key }
+        }
+        return nil
+    }
+
+    /// Decoded spade head ("app_v2" / "web_v2" / ""), for
+    /// variant selection and log diagnostics.
+    static func playAuthHead(_ playAuth: String) -> String {
+        var text = playAuth.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        guard let raw = Data(base64Encoded: text),
+              raw.count > 8 else { return "?" }
+        let bytes = [UInt8](raw)
+        let headLength = Int(bytes[0] ^ bytes[1] ^ bytes[2]) - 48
+        guard headLength >= 0,
+              bytes.count - headLength - 1 > 8 else { return "?" }
+        return playAuthHead(bytes: bytes,
+                            headLength: headLength)
+    }
+
+    private static func playAuthHead(
+        bytes: [UInt8], headLength: Int
+    ) -> String {
+        guard headLength > 0,
+              bytes.count - headLength >= 2 else { return "" }
+        let at = bytes.count - headLength
+        let mask = bytes[at - 2] ^ bytes[at - 1]
+        let head = bytes[at...].map { $0 ^ mask }
+        return String(bytes: head, encoding: .ascii) ?? ""
+    }
+
+    private static func unscramble(
+        _ tail: [UInt8], v2: Bool, sign: Int
+    ) -> [UInt8] {
         var plain = [UInt8](repeating: 0, count: tail.count)
         for index in tail.indices {
             let prev2: UInt8 = index == 0 ? 0xfa
                 : index == 1 ? 0x55 : tail[index - 2]
-            let value = Int(tail[index] ^ prev2)
-                - 21 - index.nonzeroBitCount
+            var value = Int(tail[index] ^ prev2)
+                + sign * (21 + index.nonzeroBitCount)
+            if v2 {
+                let prev1: UInt8 = index == 0 ? 0x55
+                    : tail[index - 1]
+                value -= Int(prev1)
+            }
             plain[index] = UInt8(((value % 255) + 255) % 255)
         }
-        // First byte is the hex-key length in base36.
+        return plain
+    }
+
+    private static func extractKey(_ plain: [UInt8]) -> Data? {
         if let first = plain.first,
            let length = base36Value(first),
            length == 32 || length == 64,
@@ -71,7 +140,6 @@ enum SodaAudioDecryptor {
            key.count == length / 2 {
             return key
         }
-        // Fallback: a bare 32/64-char hex run in the plaintext.
         if let text = String(bytes: plain, encoding: .ascii) {
             let hexChars = Set("0123456789abcdefABCDEF")
             var run = ""

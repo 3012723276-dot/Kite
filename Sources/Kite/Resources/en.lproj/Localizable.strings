@@ -1078,3 +1078,5 @@
 "长按任意账号可以编辑资料（头像和昵称），只在本机生效，不会上传到平台；「我的」里的账号同步显示。" = "Long-press any account to edit its profile (avatar and nickname). It only takes effect on this device, is never uploaded to the platform, and shows in sync under Me.";
 
 "只在本机保存和显示，不会上传到平台；「我的」里的账号同步更新。" = "Saved and shown only on this device, never uploaded to the platform; the account under Me updates in sync.";
+
+"汽水音乐只有试听片段，按灰度歌曲处理" = "Soda Music only offers a preview; treating it as a gray track";

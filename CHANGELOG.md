@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta33 - 2026-12-26
+
+### Fixed
+- Soda Music full-track decryption now understands the V2 PlayAuth (spade) layout (head app_v2/web_v2: swapped byte pairs, previous-byte transform). Beta32 only knew V1, so device logs showed PlayAuth解不出密钥, every fallback leg answered the same 60-second preview, and the track only played after the gray-source chain found it elsewhere. The key is also validated before downloading the ciphertext.
+- Soda Music playback is faster and no longer shows the car channel for catalog tracks: PC login has no car ticket and car mget is risk-gated preview-only, so that leg is gone; the four serial h5 legs collapse to one, and a preview-only catalog track skips the (currently empty) same-name search and goes straight to the 查看音源 chain. Car stays for non-track entities and roaming.
+
+---
+
+### 修复
+- 汽水音乐整曲解密补上 V2 版 PlayAuth（spade）布局（head 为 app_v2/web_v2：相邻字节对交换、变换多减前一字节）。Beta32 只认 V1，真机日志报 PlayAuth解不出密钥，后面每条兜底路都只回同一个 60 秒试听，最后靠灰度音源链在别处找到才出声。密钥也改成下载密文之前先验证。
+- 汽水音乐播放提速，目录曲目不再显示车机：PC 登录没有车机票据、车机 mget 被风控且只有试听，这条路删掉；四条串行 h5 路并成一条；只有试听的目录曲目跳过当前返回空的同名搜索，直接进「查看音源」链。车机保留给非 track 实体和漫游。
+
 ## iOS 0.1.7-Beta32 - 2026-12-26
 
 ### Added

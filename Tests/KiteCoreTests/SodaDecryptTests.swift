@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import KiteCore
 
-@Suite("Beta32: Soda CENC full-track decryption")
+@Suite("Beta33: Soda CENC full-track decryption")
 struct SodaDecryptTests {
     /// Inverse of the spade_a scramble, to mint a PlayAuth
     /// for a known key: plaintext is base36 length ('w'=32)
@@ -31,6 +31,44 @@ struct SodaDecryptTests {
         #expect(key == Data(hexString: hex))
         #expect(SodaAudioDecryptor.key(
             fromPlayAuth: "not-base64!!") == nil)
+    }
+
+
+    /// Beta33: V2 spade (head web_v2): adjacent pairs
+    /// swapped, transform subtracts previous byte too.
+    private func playAuthV2(forKeyHex hex: String) -> String {
+        let plain = [UInt8]("w\(hex)".utf8)
+        var swapped = [UInt8](repeating: 0, count: plain.count)
+        for index in plain.indices {
+            let prev2: UInt8 = index == 0 ? 0xfa
+                : index == 1 ? 0x55 : swapped[index - 2]
+            let prev1: UInt8 = index == 0 ? 0x55
+                : swapped[index - 1]
+            let value = (Int(plain[index]) + 21
+                + index.nonzeroBitCount + Int(prev1)) % 255
+            swapped[index] = UInt8(value) ^ prev2
+        }
+        var tail = swapped
+        for index in stride(from: 0, to: tail.count - 1,
+                            by: 2) {
+            tail.swapAt(index, index + 1)
+        }
+        let head = [UInt8]("web_v2".utf8)
+        let mask = tail[tail.count - 2] ^ tail[tail.count - 1]
+        let encodedHead = head.map { $0 ^ mask }
+        let marker = tail[0] ^ tail[1] ^ UInt8(48 + head.count)
+        return Data([marker] + tail + encodedHead)
+            .base64EncodedString()
+    }
+
+    @Test("V2 PlayAuth decodes to the AES key")
+    func spadeV2() {
+        let hex = "681abcf2dd0840a08eeda68c2876d6d4"
+        let auth = playAuthV2(forKeyHex: hex)
+        #expect(SodaAudioDecryptor.playAuthHead(auth)
+                == "web_v2")
+        #expect(SodaAudioDecryptor.key(fromPlayAuth: auth)
+                == Data(hexString: hex))
     }
 
     @Test("PlayInfo entry keeps its PlayAuth; plain URL view hides ciphertext")

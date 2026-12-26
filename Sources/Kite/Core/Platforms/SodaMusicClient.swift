@@ -29,6 +29,11 @@ enum SodaMusicClient {
         /// so the player can say so plainly instead of implying
         /// re-login would fix it.
         case noCorrespondingVersion
+        /// Beta33: catalog track resolved preview-only.
+        /// Same-name search cannot fix entitlement and its
+        /// endpoint currently returns empty, so skip it and
+        /// go straight to the gray-source chain.
+        case previewOnly
         case playlistSyncUnavailable
         case roamingUnavailable
 
@@ -42,6 +47,9 @@ enum SodaMusicClient {
             case .noPlayableURL:
                 return String(localized:
                     "汽水音乐未能提供播放地址：接口未返回数据（需要签名或登录态失效），请重新扫码登录后重试")
+            case .previewOnly:
+                return String(localized:
+                    "汽水音乐只有试听片段，按灰度歌曲处理")
             case .noCorrespondingVersion:
                 return String(localized:
                     "汽水音乐里没有这首歌的对应版本（可能是抖音原声/剪辑，未收录进汽水音乐曲库）")
@@ -133,6 +141,9 @@ enum SodaMusicClient {
         do {
             return try await playbackURLOnce(ref: ref)
         } catch {
+            if case ClientError.previewOnly = error {
+                throw error
+            }
             let fallback = await sameNameFallbackRefs(for: ref)
             switch fallback {
             case .candidates(let candidates):
@@ -309,7 +320,15 @@ enum SodaMusicClient {
                 }
             }
         }
-        for path in ["h5/track_v2", "h5/seo_track"] {
+        // Beta33 speed: catalog tracks already tried PC.
+        // Running h5 track_v2/seo_track x login/anonymous
+        // serially (then car) took seconds and every leg
+        // answered the same 60s preview on device. One h5
+        // leg only: logged-in when a session exists, else
+        // anonymous. Non-track entities keep both paths.
+        let h5Paths = mediaType == "track"
+            ? ["h5/track_v2"] : ["h5/track_v2", "h5/seo_track"]
+        for path in h5Paths {
             var components = URLComponents(
                 string: "https://api.qishui.com/luna/\(path)")!
             var items = baseQueryItems() + [
@@ -323,7 +342,10 @@ enum SodaMusicClient {
             }
             components.queryItems = items
             guard let url = components.url else { continue }
-            for anonymous in [false, true] {
+            let anonymousModes = mediaType == "track"
+                ? [PlatformAccountStore.storedQishuiCookie == nil]
+                : [false, true]
+            for anonymous in anonymousModes {
                 let label = "\(path)\(anonymous ? "匿名" : "带网页登录")"
                 let attempt = await h5Attempt(
                     url: url, anonymous: anonymous,
@@ -343,23 +365,12 @@ enum SodaMusicClient {
                 }
             }
         }
-        if mediaType == "track" {
-            if let car = await carPlaybackURL(
-                trackID: ref.trackID, mediaType: mediaType,
-                title: ref.title, artist: ref.artist,
-                expectedDurationMS: ref.durationMS ?? 0) {
-                if !car.isPreview {
-                    await logFailure("汽水整曲取链成功（车机通道）")
-                    return car.url
-                }
-                if previewFallback == nil {
-                    previewFallback = car.url
-                }
-                reasons.append("车机通道只有试听片段")
-            } else {
-                reasons.append("车机通道无播放信息")
-            }
-        }
+        // Beta33: no car leg here. Catalog tracks use PC
+        // login, which has no car ticket (device log:
+        // 有票据=false); car mget is risk-gated and only
+        // previews, so it added seconds and confusing 车机
+        // logs. Non-track entities already tried car first
+        // above; roaming keeps its own car path.
         if previewFallback != nil {
             // Beta32 灰度不试听：only a preview exists for
             // this account — throw so same-name fallback and
@@ -369,7 +380,9 @@ enum SodaMusicClient {
             await logFailure(
                 "汽水只有试听片段，按灰度歌曲处理，不播试听："
                 + reasons.joined(separator: "；"))
-            throw ClientError.noPlayableURL
+            throw mediaType == "track"
+                ? ClientError.previewOnly
+                : ClientError.noPlayableURL
         }
         let loggedIn = PlatformAccountStore.storedQishuiCookie != nil
         await logFailure(
@@ -4274,6 +4287,17 @@ enum SodaMusicClient {
     ) async throws -> URL {
         guard let playAuth = stream.playAuth else {
             return stream.url
+        }
+        // Beta33: validate the key before downloading the
+        // whole ciphertext; a bad PlayAuth used to cost a
+        // full download on every fallback leg.
+        guard SodaAudioDecryptor.key(
+            fromPlayAuth: playAuth) != nil else {
+            await logFailure(
+                "汽水PlayAuth解不出密钥 head="
+                + SodaAudioDecryptor.playAuthHead(playAuth)
+                + " 长度\(playAuth.count)")
+            throw SodaAudioDecryptor.DecryptError.badPlayAuth
         }
         let digest = SHA256.hash(
             data: Data((stream.url.absoluteString + playAuth)
