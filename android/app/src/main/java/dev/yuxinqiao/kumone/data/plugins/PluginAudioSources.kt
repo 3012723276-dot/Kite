@@ -1,6 +1,7 @@
 package dev.yuxinqiao.kumone.data.plugins
 
 import dev.yuxinqiao.kumone.data.AudioSourceItem
+import dev.yuxinqiao.kumone.data.AudioSources
 
 /**
  * 设置 → 查看音源 linkage for plugin sources, mirroring iOS Beta32:
@@ -31,17 +32,20 @@ import dev.yuxinqiao.kumone.data.AudioSourceItem
  * `saveAudioSources()` (same signatures as [AudioSourceStore]; adding
  * `: AudioSourceStore` to LocalStore also works).
  *
- * Caveat: `LocalStore.audioSources()` merges `AudioSources.defaults`
- * back into the saved list, and the defaults still contain the six
- * bundled `plugin:` rows. Until the coordinator removes those rows from
- * the defaults (this layer is now their source of truth), deleting a
- * bundled plugin would resurrect its row on next read — the scheduler
- * still skips it because the plugin itself is gone, but the row would
- * show in settings. Imported-plugin rows are unaffected.
+ * Default order mirrors iOS `SettingsManager.defaultAudioSourceOrder`:
+ * QQ音乐 / 汽水音乐 / pyncmd (locked on), then the plugin sources
+ * (bundled 全豆要/星澜/星海/念心/墨澜/长青 in seed order, then
+ * user-imported in install order), and 酷狗/酷我 last — so a newly
+ * appearing plugin row slots in before `builtin:kugouKuwo`, never
+ * after it. Rows the user already sorted are never moved.
  */
 object PluginAudioSources {
 
     const val TOKEN_PREFIX = "plugin:"
+
+    /** The combined 酷狗/酷我 row; iOS keeps it last in the default
+     *  order, with plugin sources ahead of it. */
+    const val KUGOU_KUWO_TOKEN = AudioSources.KUGOU_KUWO_ID
 
     fun token(pluginID: String): String = TOKEN_PREFIX + pluginID
 
@@ -64,8 +68,11 @@ object PluginAudioSources {
      * Reconciles the saved 查看音源 list with the installed plugins:
      * existing rows keep their order, switch state and note (a renamed
      * plugin updates its row name); rows for deleted plugins drop out;
-     * newly installed plugins append at the end in install order.
-     * Builtin rows pass through untouched.
+     * newly installed plugins slot in before 酷狗/酷我 in install
+     * order (iOS `normalizedAudioSourceOrder`: missing sources land
+     * before `builtin:kugouKuwo`, which stays last by default).
+     * Builtin rows pass through untouched, so a saved user order —
+     * including pyncmd dragged to the top — is never reset.
      */
     fun reconcile(
         current: List<AudioSourceItem>,
@@ -84,10 +91,17 @@ object PluginAudioSources {
             }
         }
         val known = kept.map { it.id }.toSet()
-        val appended = audioPlugins
+        val added = audioPlugins
             .filter { token(it.id) !in known }
             .map { rowFor(it) }
-        return kept + appended
+        if (added.isEmpty()) return kept
+        val kugouIndex = kept.indexOfFirst { it.id == KUGOU_KUWO_TOKEN }
+        return if (kugouIndex >= 0) {
+            kept.subList(0, kugouIndex) + added +
+                kept.subList(kugouIndex, kept.size)
+        } else {
+            kept + added
+        }
     }
 
     /** Reads, reconciles and saves in one step; returns the saved list. */

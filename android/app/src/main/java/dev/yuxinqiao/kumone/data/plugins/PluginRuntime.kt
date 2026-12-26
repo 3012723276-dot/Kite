@@ -116,20 +116,47 @@ class PluginRuntime(
         quality: PluginQuality = PluginQuality.EXHIGH,
     ): PluginResolvedSource? {
         return try {
-            val urlString = callWithWatchdog(plugin) { session ->
+            val raw = callWithWatchdog(plugin) { session ->
                 if (plugin.origin == PluginOrigin.LX_CUSTOM_SOURCE) {
                     lxMusicURL(session, track, quality)
                 } else {
                     val payload = trackPayload(track).put("quality", quality.key)
                     val resultJson = callNative(session, "resolveAudioSource", payload)
-                    JSONObject(resultJson).optString("url")
+                    val obj = JSONObject(resultJson)
+                    RawPluginResult(
+                        url = obj.optString("url").ifBlank {
+                            obj.optJSONObject("data")?.optString("url").orEmpty()
+                        },
+                        meta = obj,
+                    )
                 }
+            }
+            val urlString = raw.url.trim()
+            if (urlString.isEmpty()) {
+                throw RuntimeException("插件未返回链接")
             }
             if (!urlString.startsWith("https://", ignoreCase = true)) {
                 throw RuntimeException("插件返回了非 HTTPS 链接")
             }
             if (PreviewDetector.isPreviewUrl(urlString)) {
                 throw RuntimeException("插件返回了试听链接")
+            }
+            // Trial fields the script passed through (freeTrialInfo,
+            // isPreview, …) or a declared stream duration far below the
+            // track's: a preview even when its URL looks clean. The
+            // scheduler's stream probe is the second line of defence
+            // for scripts that strip these fields entirely.
+            raw.meta?.let { meta ->
+                if (PreviewDetector.hasPreviewMarker(meta)) {
+                    throw RuntimeException("插件返回了试听标记")
+                }
+                val declaredMs = PreviewDetector.declaredDurationMs(meta)
+                if (PreviewDetector.isPreviewDuration(track.durationMs, declaredMs)) {
+                    throw RuntimeException("插件返回了试听时长")
+                }
+                if (PreviewDetector.isDurationMismatch(track.durationMs, declaredMs)) {
+                    throw RuntimeException("插件返回的时长与原曲不符")
+                }
             }
             PluginResolvedSource(
                 pluginID = plugin.id,
@@ -413,11 +440,17 @@ class PluginRuntime(
         session.lxSources = parseDeclarations(json)
     }
 
+    /** A plugin result before validation: the URL plus whatever
+     *  metadata object the script returned alongside it (trial flags,
+     *  declared duration), so [resolveAudioSource] can reject previews
+     *  whose URL carries no marker. */
+    private data class RawPluginResult(val url: String, val meta: JSONObject?)
+
     private suspend fun lxMusicURL(
         session: Session,
         track: Track,
         quality: PluginQuality,
-    ): String {
+    ): RawPluginResult {
         refreshDeclarations(session)
         val declared = session.lxSources
         // Prefer the track's own platform key (wy = NetEase, tx = QQ);
@@ -448,8 +481,13 @@ class PluginRuntime(
                     .put("musicInfo", lxMusicInfo(track, sourceKey)),
             )
         return when (val value = callLx(session, request)) {
-            is String -> value
-            is JSONObject -> value.optString("url")
+            is String -> RawPluginResult(value, null)
+            is JSONObject -> RawPluginResult(
+                url = value.optString("url").ifBlank {
+                    value.optJSONObject("data")?.optString("url").orEmpty()
+                },
+                meta = value,
+            )
             else -> throw RuntimeException("插件返回了无效结果")
         }
     }
@@ -544,31 +582,177 @@ class PluginRuntime(
 }
 
 /**
- * Recognises preview/trial stream URLs so grey-track resolution can skip
- * a source instead of playing 30 seconds (user rule). Two layers:
+ * Recognises previews so grey-track resolution skips a source instead of
+ * playing a trial fragment (user rule: a preview is never played, from
+ * any source). Layers, cheapest first:
  *
- * 1. URL markers that platforms and aggregator APIs put on trial links.
- * 2. An optional duration probe supplied by the coordinator (e.g. a
- *    ranged metadata read): a stream far shorter than the track is a
- *    preview whatever its URL looks like. See [AudioSourceScheduler].
+ * 1. URL markers in the path / query keys platforms and aggregator APIs
+ *    put on trial links. Signed-token query *values* are not scanned,
+ *    so a random token containing "trial" cannot false-positive.
+ * 2. Trial fields in the plugin result object ([hasPreviewMarker]) and
+ *    a declared stream duration ([declaredDurationMs]).
+ * 3. The scheduler's stream probe ([StreamProbe]): a probed duration
+ *    far shorter than the track is a preview whatever its URL and
+ *    metadata look like. See [AudioSourceScheduler].
  */
 object PreviewDetector {
 
-    private val markers = listOf(
-        "preview", "trial", "audition", "free_trial", "freetrial",
-        "30s.", "_30s", "tryout", "sample.",
+    private val pathMarkers = listOf(
+        "preview", "trial", "audition", "tryout", "shiting",
+        "try-listen", "trylisten", "free-trial", "freetrial", "free_trial",
+        "/sample", "sample_", "_sample", "-sample",
+        "_30s", "-30s", "/30s/", "30s.",
+        "_60s", "-60s", "/60s/", "60s.",
     )
 
+    private val queryMarkerKeys = setOf(
+        "ispreview", "preview", "istrial", "trial", "freetrial",
+        "isfreetrial", "trylisten", "audition", "isaudition",
+    )
+
+    private val truthyValues = setOf("1", "true", "yes", "y")
+
     fun isPreviewUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return markers.any { it in lower }
+        val uri = runCatching { java.net.URI(url.trim()) }.getOrNull()
+        val path = uri?.path?.lowercase()
+        if (path.isNullOrEmpty()) {
+            // Unparseable / opaque URL: fall back to the old whole-string
+            // scan rather than letting a marked preview through.
+            val lower = url.lowercase()
+            return pathMarkers.any { it in lower }
+        }
+        if (pathMarkers.any { it in path }) return true
+        val query = uri.rawQuery?.lowercase() ?: return false
+        for (pair in query.split('&')) {
+            val key = pair.substringBefore('=')
+                .filter { it.isLetterOrDigit() }
+            val value = pair.substringAfter('=', "")
+            if (key in queryMarkerKeys && value in truthyValues) return true
+            if ((key == "type" || key == "playtype" || key == "listentype") &&
+                value in setOf("preview", "trial", "audition", "try")
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
-    /** True when a probed stream duration is implausibly short for the
-     *  track. Unknown durations (0) never reject. */
+    private val markerFieldKeys = setOf(
+        "ispreview", "previewonly", "preview",
+        "istrial", "trialonly", "trial",
+        "isfreetrial", "freetrial", "freetrialinfo",
+        "isaudition", "auditiononly", "audition",
+        "istrylisten", "trylisten",
+    )
+
+    /**
+     * True when a plugin result object (or a nested `data`/`result`
+     * object, two levels deep) carries a truthy trial flag, e.g.
+     * NetEase `freeTrialInfo: {start, end}` passed through by a script.
+     * A string value only counts when it is an explicit boolean word,
+     * so `{url: <full>, preview: <preview url>}` is not rejected.
+     */
+    fun hasPreviewMarker(obj: JSONObject, depth: Int = 0): Boolean {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val normalized = key.lowercase().filter { it.isLetterOrDigit() }
+            val value = obj.opt(key)
+            if (normalized in markerFieldKeys && isTruthyMarker(value)) return true
+            if ((normalized == "type" || normalized == "playtype" ||
+                    normalized == "listentype") &&
+                value is String &&
+                value.lowercase() in setOf("preview", "trial", "audition", "try")
+            ) {
+                return true
+            }
+            if (depth < 2) {
+                when (value) {
+                    is JSONObject -> if (hasPreviewMarker(value, depth + 1)) return true
+                    is org.json.JSONArray -> {
+                        for (i in 0 until value.length()) {
+                            val item = value.optJSONObject(i) ?: continue
+                            if (hasPreviewMarker(item, depth + 1)) return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun isTruthyMarker(value: Any?): Boolean = when (value) {
+        null, JSONObject.NULL -> false
+        is Boolean -> value
+        is Number -> value.toDouble() != 0.0
+        is String -> value.lowercase() in truthyValues
+        is JSONObject -> value.length() > 0
+        is org.json.JSONArray -> value.length() > 0
+        else -> false
+    }
+
+    /**
+     * Declared stream duration from a plugin result, normalised to ms:
+     * `durationMs`-style keys are milliseconds; bare `duration` /
+     * `interval` values under 10 000 are seconds (lx convention),
+     * larger values milliseconds. Null when nothing usable is declared.
+     * File-size-shaped keys (`length`, `size`) are deliberately ignored.
+     */
+    fun declaredDurationMs(obj: JSONObject, depth: Int = 0): Long? {
+        val keys = obj.keys()
+        var nested: JSONObject? = null
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val normalized = key.lowercase().filter { it.isLetterOrDigit() }
+            val value = obj.opt(key)
+            val number = when (value) {
+                is Number -> value.toDouble()
+                is String -> value.toDoubleOrNull()
+                else -> null
+            }
+            if (number != null && number > 0) {
+                when (normalized) {
+                    "durationms", "streamdurationms", "playdurationms" ->
+                        return number.toLong()
+                    "duration", "streamduration", "playduration", "interval" ->
+                        return if (number >= 10_000) {
+                            number.toLong()
+                        } else {
+                            (number * 1_000).toLong()
+                        }
+                }
+            }
+            if (value is JSONObject && nested == null &&
+                normalized in setOf("data", "result", "info")
+            ) {
+                nested = value
+            }
+        }
+        return if (depth < 2) nested?.let { declaredDurationMs(it, depth + 1) } else null
+    }
+
+    /**
+     * True when a stream duration is implausibly short for the track:
+     * more than 12 s missing *and* under 85% of the track. The old
+     * 60%-only rule let a 60 s preview of a 90-100 s track through
+     * (60 is not under 60% of 100); this catches it while tolerating
+     * version/intro differences of a same-name match. Unknown
+     * durations never reject here — the probe layer demotes those to
+     * last-resort instead.
+     */
     fun isPreviewDuration(trackDurationMs: Long, streamDurationMs: Long?): Boolean {
         if (streamDurationMs == null || streamDurationMs <= 0) return false
-        if (trackDurationMs < 60_000) return false
-        return streamDurationMs < trackDurationMs * 3 / 5
+        if (trackDurationMs <= 0) return false
+        if (trackDurationMs - streamDurationMs <= 12_000) return false
+        return streamDurationMs < trackDurationMs * 85 / 100
+    }
+
+    /** True when the stream is far *longer* than the track — a
+     *  wrong-song same-name match (medley, album rip), not this track. */
+    fun isDurationMismatch(trackDurationMs: Long, streamDurationMs: Long?): Boolean {
+        if (streamDurationMs == null || streamDurationMs <= 0) return false
+        if (trackDurationMs <= 0) return false
+        return streamDurationMs > trackDurationMs * 160 / 100 &&
+            streamDurationMs - trackDurationMs > 90_000
     }
 }

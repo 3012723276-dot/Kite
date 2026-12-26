@@ -20,10 +20,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -88,11 +92,18 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import dev.yuxinqiao.kumone.data.AppSettings
 import dev.yuxinqiao.kumone.data.LocalStore
+import dev.yuxinqiao.kumone.data.LikedLoadState
+import dev.yuxinqiao.kumone.data.LikedPlaylistResult
+import dev.yuxinqiao.kumone.data.LikedPlaylists
 import dev.yuxinqiao.kumone.data.MusicPlatform
+import dev.yuxinqiao.kumone.data.MyPlaylists
+import dev.yuxinqiao.kumone.data.MyPlaylistsLoadState
 import dev.yuxinqiao.kumone.data.NeteaseRepository
 import dev.yuxinqiao.kumone.data.PlatformClient
 import dev.yuxinqiao.kumone.data.PlatformClients
+import dev.yuxinqiao.kumone.data.PlatformPlaylistsResult
 import dev.yuxinqiao.kumone.data.Playlist
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import dev.yuxinqiao.kumone.ui.t
@@ -128,6 +139,7 @@ import dev.yuxinqiao.kumone.ui.PinelyIcon
 import dev.yuxinqiao.kumone.ui.RemoteCover
 import dev.yuxinqiao.kumone.ui.SourceBadge
 import dev.yuxinqiao.kumone.ui.formatDuration
+import dev.yuxinqiao.kumone.ui.formatPlayCount
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -274,7 +286,7 @@ private fun LibSegmented(
             val selected = index == selectedIndex
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) {
                     MaterialTheme.colorScheme.surface
@@ -332,13 +344,13 @@ private fun LibPillButton(
             PinelyIcon(
                 glyph = glyph,
                 color = if (enabled) content else content.copy(alpha = 0.4f),
-                size = 14.dp,
+                size = 13.dp,
             )
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text = text,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (enabled) content else content.copy(alpha = 0.4f),
             maxLines = 1,
@@ -369,13 +381,13 @@ private fun LibEmpty(title: String, subtitle: String? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 40.dp, vertical = 56.dp),
+            .padding(horizontal = 32.dp, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         PinelyIcon(
             glyph = PinelyGlyph.MusicNote,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            size = 46.dp,
+            size = 38.dp,
         )
         Spacer(Modifier.height(14.dp))
         Text(
@@ -454,13 +466,13 @@ private fun LibTrackRow(
                         else -> Modifier
                     },
                 )
-                .padding(horizontal = 20.dp, vertical = 9.dp),
+                .padding(horizontal = 16.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteCover(
                 url = track.coverUrl,
-                modifier = Modifier.size(52.dp),
-                cornerRadius = 10.dp,
+                modifier = Modifier.size(46.dp),
+                cornerRadius = 8.dp,
                 shadowElevation = 3.dp,
             )
             Spacer(Modifier.width(14.dp))
@@ -580,7 +592,7 @@ fun DownloadedPage(
             if (tab == 0 && downloaded.isNotEmpty()) {
                 Text(
                     text = if (selecting) t("完成") else t("选择"),
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -594,7 +606,7 @@ fun DownloadedPage(
         },
     ) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(10.dp))
                 LibSegmented(
                     options = listOf(
@@ -610,7 +622,7 @@ fun DownloadedPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "已选择 ${selectedKeys.size} 首",
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
@@ -645,7 +657,7 @@ fun DownloadedPage(
                                     } else {
                                         " · ${libFormatBytes(manager.totalBytes())}"
                                     },
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
@@ -663,7 +675,7 @@ fun DownloadedPage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "任务：${tasks.size}",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
@@ -767,7 +779,7 @@ fun DownloadedPage(
                                                 PinelyIcon(
                                                     glyph = PinelyGlyph.Check,
                                                     color = MaterialTheme.colorScheme.surface,
-                                                    size = 14.dp,
+                                                    size = 13.dp,
                                                 )
                                             }
                                         }
@@ -839,7 +851,7 @@ fun DownloadedPage(
                                         Text(
                                             text = "${libFormatBytes(record.receivedBytes)} / " +
                                                 libFormatBytes(record.expectedBytes),
-                                            fontSize = 11.sp,
+                                            fontSize = 10.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -1056,13 +1068,13 @@ fun LocalMusicPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp, vertical = 48.dp),
+                        .padding(horizontal = 24.dp, vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PinelyIcon(
                         glyph = PinelyGlyph.MusicNote,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        size = 46.dp,
+                        size = 38.dp,
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
@@ -1103,12 +1115,12 @@ fun LocalMusicPage(
 
         if (granted || importedTracks.isNotEmpty()) {
             item {
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "本地歌曲 ${allTracks.size} 首",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
@@ -1241,6 +1253,7 @@ fun LibraryPage(
                 onBack = { route = LibRoute.MAIN },
                 play = play,
                 message = message,
+                openPlatformPlaylist = openPlaylist,
             )
             return
         }
@@ -1304,15 +1317,11 @@ fun LibraryPage(
     val recentStore = remember { LibraryData.recent(context) }
     val recentEntries = rememberFlowValue(recentStore.entries)
 
-    var favoritesCount by remember { mutableIntStateOf(0) }
     var localMusicCount by remember { mutableStateOf<Int?>(null) }
     var createdPlaylists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var subscribedPlaylists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var playlistsLoading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(crossList) {
-        favoritesCount = libMergedFavorites(store, crossFavorites).size
-    }
     LaunchedEffect(Unit) {
         if (libHasLocalPermission(context)) {
             localMusicCount = runCatching {
@@ -1412,7 +1421,6 @@ fun LibraryPage(
             PageCard {
                 PageRow(
                     title = t("我喜欢的音乐"),
-                    value = "$favoritesCount 首",
                     glyph = PinelyGlyph.Heart,
                     glyphColor = PinelyColors.FavoriteRed,
                     titleColor = PinelyColors.FavoriteRed,
@@ -1523,7 +1531,7 @@ fun LibraryPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
+                        .padding(vertical = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
@@ -1786,7 +1794,7 @@ private fun LibCoverFlowCover(
         RemoteCover(
             url = item.coverUrl,
             modifier = Modifier.size(coverSize),
-            cornerRadius = 16.dp,
+            cornerRadius = 14.dp,
             shadowElevation = 10.dp,
         )
         Spacer(Modifier.height(2.dp))
@@ -1819,7 +1827,7 @@ private fun LibCoverFlowCover(
                     // tall and must clip, not squash, the flipped cover.
                     .requiredSize(coverSize)
                     .graphicsLayer { scaleY = -1f },
-                cornerRadius = 16.dp,
+                cornerRadius = 14.dp,
                 shadowElevation = 0.dp,
             )
         }
@@ -1835,7 +1843,7 @@ private fun LibCoverFlowCover(
         ) {
             Text(
                 text = item.title,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -1941,18 +1949,18 @@ private fun LibDailyPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { play(tracks, 0) }
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PinelyIcon(
                             glyph = PinelyGlyph.Play,
                             color = MaterialTheme.colorScheme.onSurface,
-                            size = 20.dp,
+                            size = 18.dp,
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = t("播放全部"),
-                            fontSize = 17.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -2014,12 +2022,12 @@ private fun LibCloudPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = sizeInfo.orEmpty(),
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
@@ -2031,12 +2039,12 @@ private fun LibCloudPage(
                             PinelyIcon(
                                 glyph = PinelyGlyph.Play,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 18.dp,
+                                size = 16.dp,
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = t("播放全部"),
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -2094,12 +2102,12 @@ private fun LibPlaylistRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteCover(
                 url = coverUrl,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(40.dp),
                 cornerRadius = 8.dp,
                 shadowElevation = 2.dp,
             )
@@ -2107,7 +2115,7 @@ private fun LibPlaylistRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = name.ifBlank { t("未命名歌单") },
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2136,7 +2144,7 @@ private fun LibPlaylistRow(
                     }
                     Text(
                         text = "$trackCount 首",
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -2144,15 +2152,33 @@ private fun LibPlaylistRow(
             PinelyIcon(
                 glyph = PinelyGlyph.ChevronRight,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 18.dp,
+                size = 16.dp,
             )
         }
         if (showDivider) PageDivider(startIndent = 76)
     }
 }
 
-/** 我喜欢的音乐： platform switcher over each platform's liked playlist,
- *  falling back to this device's favorites for that platform. */
+/**
+ * 我喜欢的音乐 (iOS LikedSongsView): platform switcher over each
+ * platform's own liked playlist pulled from the server, default tab =
+ * 常用音乐软件 (first signed-in platform when the common one is signed
+ * out). Header + rows mirror the iOS compact playlist header: cover,
+ * title + 首数/播放次数， 播放全部 capsule + download circle +
+ * heart/plus circle, then cover/title/VIP/歌手/红心/时长 rows.
+ * Device-local hearts merge in behind the platform list; they are
+ * never the whole page on their own.
+ */
+@Composable
+fun LikedSongsPage(
+    store: LocalStore,
+    onBack: () -> Unit,
+    play: (List<Track>, Int) -> Unit,
+    message: (String) -> Unit,
+) {
+    LibFavoritesPage(store = store, onBack = onBack, play = play, message = message)
+}
+
 @Composable
 private fun LibFavoritesPage(
     store: LocalStore,
@@ -2163,165 +2189,466 @@ private fun LibFavoritesPage(
     val context = LocalContext.current
     val cross = remember { LibraryData.favorites(context) }
     val crossList = rememberFlowValue(cross.favorites)
+    val clients = remember { LibraryData.clients(context) }
     val platforms = MusicPlatform.entries
     var platformIndex by remember {
-        mutableIntStateOf(platforms.indexOf(store.commonPlatform).coerceAtLeast(0))
+        val initial = LikedPlaylists.initialPlatform(
+            common = store.commonPlatform,
+            signedIn = LikedPlaylists.signedInPlatforms(context, clients),
+        )
+        mutableIntStateOf(platforms.indexOf(initial).coerceAtLeast(0))
     }
     val platform = platforms[platformIndex]
-    var platformTracks by remember { mutableStateOf<List<Track>?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var signedIn by remember { mutableStateOf<Boolean?>(null) }
+    // Per-platform results survive tab switches (iOS keeps platformRef);
+    // 重试 evicts the current platform's entry and refetches.
+    val cache = remember { mutableMapOf<MusicPlatform, LikedPlaylistResult>() }
+    var result by remember { mutableStateOf<LikedPlaylistResult?>(null) }
+    var loading by remember { mutableStateOf(true) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(platform, reloadKey) {
+        val cached = cache[platform]
+        if (cached != null) {
+            result = cached
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
-        platformTracks = null
-        val clients = LibraryData.clients(context)
-        val result = runCatching {
-            when (platform) {
-                MusicPlatform.NETEASE -> {
-                    val repository = NeteaseRepository(context)
-                    val uid = repository.account()?.userId
-                    signedIn = uid != null && uid > 0
-                    if (uid == null || uid <= 0) {
-                        null
-                    } else {
-                        val summaries = repository.userPlaylists(uid)
-                        val liked = summaries.firstOrNull {
-                            it.name.contains("我喜欢")
-                        } ?: summaries.firstOrNull { !it.subscribed }
-                        liked?.let { summary ->
-                            repository.playlistDetail(summary.id).tracks
-                                .map { it.toTrack() }
-                        }
-                    }
-                }
-                MusicPlatform.QQ -> {
-                    val qq = clients[MusicPlatform.QQ] as? QQPlatformClientImpl
-                    signedIn = qq?.isLoggedIn() == true
-                    val liked = if (signedIn == true) {
-                        qq?.userPlaylists()?.liked
-                    } else {
-                        null
-                    }
-                    liked?.let { qq?.playlistDetail(it.id)?.tracks }
-                }
-                MusicPlatform.SODA -> {
-                    val soda = clients[MusicPlatform.SODA] as? SodaPlatformClientImpl
-                    signedIn = soda?.isLoggedIn() == true
-                    if (signedIn == true && soda != null) {
-                        val liked = soda.likedPlaylist(soda.userPlaylists())
-                        liked?.let { soda.playlistDetail(it).second }
-                    } else {
-                        null
-                    }
-                }
-            }
-        }.getOrNull()
-        platformTracks = result
+        result = null
+        val loaded = LikedPlaylists.load(context, platform, clients)
+        cache[platform] = loaded
+        result = loaded
         loading = false
     }
 
     val localTracks = remember(crossList, platform, reloadKey) {
         libMergedFavorites(store, cross).filter { it.platform == platform }
     }
-    val shown = platformTracks?.takeIf { it.isNotEmpty() } ?: localTracks
-    val favoriteKeys = remember(crossList, reloadKey) {
-        libMergedFavorites(store, cross).map { it.key }.toSet()
+    val shown = remember(result, localTracks) {
+        LikedPlaylists.merge(result?.tracks.orEmpty(), localTracks)
+    }
+    val playlist = result?.playlist
+    val headerCount = maxOf(
+        shown.size.toLong(),
+        playlist?.trackCount ?: 0L,
+    )
+    val coverUrl = playlist?.coverUrl ?: shown.firstOrNull()?.coverUrl
+
+    fun retry() {
+        cache.remove(platform)
+        reloadKey += 1
+    }
+
+    fun removeShown(track: Track) {
+        result?.let { current ->
+            val updated = current.copy(
+                tracks = current.tracks.filterNot { it.key == track.key },
+            )
+            cache[platform] = updated
+            result = updated
+        }
+    }
+
+    fun onHeart(track: Track) {
+        val isPlatformTrack = result?.tracks?.any { it.key == track.key } == true
+        when {
+            // Local-only heart: removing it removes the row.
+            !isPlatformTrack -> {
+                cross.remove(track)
+                if (store.isFavorite(track)) store.toggleFavorite(track)
+                message(t("已取消收藏"))
+            }
+            // 网易云： unlike syncs to the platform (iOS likeTrack).
+            platform == MusicPlatform.NETEASE -> {
+                cross.remove(track)
+                if (store.isFavorite(track)) store.toggleFavorite(track)
+                removeShown(track)
+                message(t("已取消收藏"))
+                scope.launch {
+                    runCatching { LikedPlaylists.neteaseUnlike(context, track) }
+                        .onFailure { error ->
+                            message(
+                                userFacingMessage(
+                                    error,
+                                    t("网易云取消喜欢失败，刷新后可能恢复"),
+                                ),
+                            )
+                        }
+                }
+            }
+            // QQ/汽水 have no verified unlike write (iOS keeps the heart
+            // as cross-platform favorite state); never fake a sync.
+            else -> {
+                if (cross.contains(track) || store.isFavorite(track)) {
+                    cross.remove(track)
+                    if (store.isFavorite(track)) store.toggleFavorite(track)
+                    message(t("已取消收藏"))
+                } else {
+                    cross.add(track)
+                    message(t("已添加到我喜欢的音乐"))
+                }
+            }
+        }
     }
 
     PageScaffold(title = t("我喜欢的音乐"), onBack = onBack) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Spacer(Modifier.height(8.dp))
                 LibSegmented(
-                    options = platforms.map { it.displayName },
+                    options = platforms.map { t(it.displayName) },
                     selectedIndex = platformIndex,
                     modifier = Modifier.fillMaxWidth(),
-                ) { platformIndex = it }
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "${shown.size} 首",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    LibPillButton(
-                        text = t("播放全部"),
-                        glyph = PinelyGlyph.Play,
-                        filled = true,
-                        enabled = shown.isNotEmpty(),
-                    ) { play(shown, 0) }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-        when {
-            loading && shown.isEmpty() -> item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-            shown.isEmpty() -> item {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LibEmpty(
-                        title = if (signedIn == false) {
-                            "登录后查看你喜欢的音乐"
-                        } else {
-                            when (platform) {
-                                MusicPlatform.QQ -> "未找到QQ音乐「我喜欢」歌单"
-                                MusicPlatform.SODA -> "未找到汽水音乐「我喜欢」歌单"
-                                MusicPlatform.NETEASE -> "还没有喜欢的音乐"
-                            }
-                        },
-                    )
-                    LibPillButton(text = t("重试")) { reloadKey += 1 }
-                }
-            }
-            else -> item {
-                PageCard {
-                    shown.forEachIndexed { index, track ->
-                        val isFavorite = track.key in favoriteKeys
-                        LibTrackRow(
-                            track = track,
-                            showDivider = index != shown.lastIndex,
-                            onClick = { play(shown, index) },
-                            trailing = {
-                                LibIconButton(
-                                    glyph = PinelyGlyph.Heart,
-                                    color = if (isFavorite) {
-                                        PinelyColors.FavoriteRed
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                            .copy(alpha = 0.55f)
-                                    },
-                                    size = 20,
-                                ) {
-                                    if (isFavorite) {
-                                        cross.remove(track)
-                                        if (store.isFavorite(track)) {
-                                            store.toggleFavorite(track)
-                                        }
-                                        message(t("已取消收藏"))
-                                    } else {
-                                        cross.add(track)
-                                        message(t("已添加到我喜欢的音乐"))
-                                    }
-                                    reloadKey += 1
-                                }
-                            },
-                        )
+                ) { index ->
+                    if (index != platformIndex) {
+                        // Swap in the target tab's cached result (or a
+                        // loading state) immediately; never paint the
+                        // previous platform's tracks under the new tab.
+                        result = cache[platforms[index]]
+                        loading = result == null
+                        platformIndex = index
                     }
                 }
             }
+        }
+        if (shown.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (coverUrl != null) {
+                            RemoteCover(
+                                url = coverUrl,
+                                modifier = Modifier.size(104.dp),
+                                cornerRadius = 12.dp,
+                                shadowElevation = 8.dp,
+                            )
+                        } else {
+                            // No server cover: red tile + white heart,
+                            // the liked-list artwork shape.
+                            Box(
+                                modifier = Modifier
+                                    .size(104.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                PinelyColors.FavoriteRed,
+                                                Color(0xFFB3122E),
+                                            ),
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PinelyIcon(
+                                    glyph = PinelyGlyph.Heart,
+                                    color = Color.White,
+                                    size = 42.dp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = t("我喜欢的音乐"),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = buildString {
+                                    append(t("%lld 首", headerCount))
+                                    val playCount = playlist?.playCount ?: 0L
+                                    if (playCount > 0L) {
+                                        append(" · ")
+                                        append(
+                                            t(
+                                                "%@ 次播放",
+                                                formatPlayCount(playCount),
+                                            ),
+                                        )
+                                    } else if (platform != MusicPlatform.NETEASE) {
+                                        append(" · ")
+                                        append(t(platform.displayName))
+                                    }
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // 播放全部 black capsule (white in dark mode).
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.onSurface)
+                                .clickable { play(shown, 0) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PinelyIcon(
+                                glyph = PinelyGlyph.Play,
+                                color = MaterialTheme.colorScheme.surface,
+                                size = 13.dp,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = t("播放全部 (%lld)", shown.size),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.surface,
+                                maxLines = 1,
+                            )
+                        }
+                        LibCircleButton(glyph = PinelyGlyph.DownloadCircle) {
+                            LibraryData.downloads(context).enqueueAll(shown)
+                            message(t("已加入下载"))
+                        }
+                        if (platform == MusicPlatform.NETEASE) {
+                            // 心动模式 (iOS heart circle on the liked list).
+                            LibCircleButton(glyph = PinelyGlyph.HeartCircle) {
+                                val playlistId = playlist?.id
+                                if (playlistId == null) {
+                                    message(t("心动模式暂时不可用"))
+                                } else {
+                                    scope.launch {
+                                        val tracks = runCatching {
+                                            LikedPlaylists.heartbeat(
+                                                context,
+                                                playlistId,
+                                                shown.random(),
+                                            )
+                                        }.getOrDefault(emptyList())
+                                        if (tracks.isEmpty()) {
+                                            message(t("心动模式暂时不可用"))
+                                        } else {
+                                            play(tracks, 0)
+                                            message(t("已开启心动模式"))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // QQ/汽水： import into a local playlist (iOS +).
+                            LibCircleButton(glyph = PinelyGlyph.Plus) {
+                                val (imported, count) = LibraryData
+                                    .localPlaylists(context)
+                                    .importAsLocalPlaylist(
+                                        name = t("我喜欢的音乐"),
+                                        intro = "从${platform.displayName}同步导入",
+                                        tracks = shown,
+                                    )
+                                message(
+                                    "已导入到本地歌单「${imported.name}」" +
+                                        "（$count 首）",
+                                )
+                            }
+                        }
+                    }
+                    if (result?.state == LikedLoadState.FAILED) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = result?.errorMessage
+                                    ?: t("歌单加载失败"),
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LibPillButton(text = t("重试")) { retry() }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            itemsIndexed(shown, key = { _, track -> track.key }) { index, track ->
+                LibLikedTrackRow(
+                    track = track,
+                    onClick = { play(shown, index) },
+                    onHeart = { onHeart(track) },
+                )
+            }
+        } else {
+            item {
+                when {
+                    loading -> Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    else -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LibEmpty(
+                            title = when (result?.state) {
+                                LikedLoadState.SIGNED_OUT -> when (platform) {
+                                    MusicPlatform.NETEASE ->
+                                        t("登录后查看你喜欢的音乐")
+                                    MusicPlatform.QQ ->
+                                        t("登录后查看QQ音乐我喜欢的音乐")
+                                    MusicPlatform.SODA ->
+                                        t("登录后查看汽水音乐我喜欢的音乐")
+                                }
+                                LikedLoadState.NOT_FOUND -> when (platform) {
+                                    MusicPlatform.NETEASE ->
+                                        t("未找到网易云音乐「我喜欢」歌单")
+                                    MusicPlatform.QQ ->
+                                        t("未找到QQ音乐「我喜欢」歌单")
+                                    MusicPlatform.SODA ->
+                                        t("未找到汽水音乐「我喜欢」歌单")
+                                }
+                                LikedLoadState.FAILED -> t("歌单加载失败")
+                                else -> t("歌单里还没有歌曲")
+                            },
+                            subtitle = if (
+                                result?.state == LikedLoadState.FAILED
+                            ) {
+                                result?.errorMessage
+                            } else {
+                                null
+                            },
+                        )
+                        LibPillButton(text = t("重试")) { retry() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 38dp circle action beside 播放全部 (iOS compact header buttons). */
+@Composable
+private fun LibCircleButton(glyph: PinelyGlyph, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        PinelyIcon(
+            glyph = glyph,
+            color = MaterialTheme.colorScheme.onSurface,
+            size = 19.dp,
+        )
+    }
+}
+
+/**
+ * Liked-list row at iOS pitch: 44 cover, title + VIP标， 歌手，
+ * red heart, fixed-width duration. Every row here is already liked,
+ * so the heart is always red (iOS likedHeart).
+ */
+@Composable
+private fun LibLikedTrackRow(
+    track: Track,
+    onClick: () -> Unit,
+    onHeart: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteCover(
+            url = track.coverUrl,
+            modifier = Modifier.size(44.dp),
+            cornerRadius = 8.dp,
+            shadowElevation = 3.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = track.title.ifBlank { t("未知歌曲") },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (track.grey && !track.vip) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.vip) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "VIP",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.8f),
+                                shape = RoundedCornerShape(3.dp),
+                            )
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = track.artists.ifBlank {
+                    track.album.ifBlank { track.platform.displayName }
+                },
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onHeart),
+            contentAlignment = Alignment.Center,
+        ) {
+            PinelyIcon(
+                glyph = PinelyGlyph.Heart,
+                color = PinelyColors.FavoriteRed,
+                size = 17.dp,
+            )
+        }
+        if (track.durationMs > 0L) {
+            Text(
+                text = formatDuration(track.durationMs),
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.width(36.dp),
+            )
+        } else {
+            Spacer(Modifier.width(36.dp))
         }
     }
 }
@@ -2343,12 +2670,12 @@ private fun LibCrossFavoritesPage(
 
     PageScaffold(title = t("跨平台收藏"), onBack = onBack) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "${shown.size} 首",
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
@@ -2592,7 +2919,7 @@ fun ListeningReportPage(
         },
     ) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(10.dp))
                 LibSegmented(
                     options = periods.map { it.title },
@@ -2631,26 +2958,26 @@ fun ListeningReportPage(
                             PinelyIcon(
                                 glyph = PinelyGlyph.Wave,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 20.dp,
+                                size = 18.dp,
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "听歌报告 · ${period.title}",
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = "Pinely",
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.height(16.dp))
                         Text(
                             text = libReportDuration(total.totalSeconds),
-                            fontSize = 34.sp,
+                            fontSize = 29.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -2682,7 +3009,7 @@ fun ListeningReportPage(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RemoteCover(
                                     url = top.track.coverUrl,
-                                    modifier = Modifier.size(44.dp),
+                                    modifier = Modifier.size(40.dp),
                                     cornerRadius = 8.dp,
                                     shadowElevation = 2.dp,
                                 )
@@ -2690,12 +3017,12 @@ fun ListeningReportPage(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = t("最常听"),
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
                                         text = "${top.track.title} · ${top.track.artists}",
-                                        fontSize = 14.sp,
+                                        fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
@@ -2704,7 +3031,7 @@ fun ListeningReportPage(
                                 }
                                 Text(
                                     text = "${top.plays} 次",
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -2731,7 +3058,7 @@ fun ListeningReportPage(
                                         detailPlatform = platform.platform
                                     }
                                 }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PinelyIcon(
@@ -2741,13 +3068,13 @@ fun ListeningReportPage(
                                     MusicPlatform.SODA -> PinelyGlyph.Droplet
                                 },
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 22.dp,
+                                size = 20.dp,
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = platform.displayName,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -2757,7 +3084,7 @@ fun ListeningReportPage(
                                     } else {
                                         platform.source.label
                                     },
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -2766,13 +3093,13 @@ fun ListeningReportPage(
                                     text = libReportDuration(
                                         platform.report.totalSeconds,
                                     ),
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = "${platform.report.playCount} 次",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -2780,7 +3107,7 @@ fun ListeningReportPage(
                             PinelyIcon(
                                 glyph = PinelyGlyph.ChevronRight,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 18.dp,
+                                size = 16.dp,
                             )
                         }
                         if (index != platforms.lastIndex) {
@@ -3035,7 +3362,7 @@ private fun LibReportStat(value: String, label: String, modifier: Modifier = Mod
     Column(modifier = modifier) {
         Text(
             text = value,
-            fontSize = 17.sp,
+            fontSize = 15.5.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -3044,7 +3371,7 @@ private fun LibReportStat(value: String, label: String, modifier: Modifier = Mod
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -3061,19 +3388,19 @@ private fun LibRankedTrackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 9.dp),
+                .padding(horizontal = 16.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "${index + 1}",
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(28.dp),
             )
             RemoteCover(
                 url = track.coverUrl,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(40.dp),
                 cornerRadius = 8.dp,
                 shadowElevation = 2.dp,
             )
@@ -3081,7 +3408,7 @@ private fun LibRankedTrackRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title.ifBlank { t("未知歌曲") },
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -3089,7 +3416,7 @@ private fun LibRankedTrackRow(
                 )
                 Text(
                     text = track.artists,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -3097,7 +3424,7 @@ private fun LibRankedTrackRow(
             }
             Text(
                 text = "$plays 次",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -3117,19 +3444,19 @@ private fun LibRankedArtistRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "${index + 1}",
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(28.dp),
             )
             Text(
                 text = name,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -3137,7 +3464,7 @@ private fun LibRankedArtistRow(
             )
             Text(
                 text = "$plays 次 · ${libReportDuration(seconds)}",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -3159,20 +3486,20 @@ private fun LibReportDetailPage(
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
                         text = "${platform.displayName} · ${period.title}",
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = libReportDuration(report.totalSeconds),
-                        fontSize = 30.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "${report.playCount} 次播放 · ${report.distinctTracks} 首歌曲",
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val synced = platform.syncedReport
@@ -3182,28 +3509,28 @@ private fun LibReportDetailPage(
                         Text(
                             text = "平台同步 ${libReportDuration(synced.totalSeconds)}" +
                                 " · ${synced.playCount} 次",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "本机统计 ${libReportDuration(local.totalSeconds)}" +
                                 " · ${local.playCount} 次",
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = "合计为两者相加；本机播放若已同步到平台可能重复计算。" +
                                 "平台同步时长按播放次数 × 歌曲长度估算",
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else if (synced != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = t("时长按播放次数 × 歌曲长度估算"),
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -3481,13 +3808,13 @@ fun CommentsPage(
 
     PageScaffold(title = t("歌曲评论"), onBack = onBack) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.title.ifBlank { t("未知歌曲") },
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -3499,7 +3826,7 @@ fun CommentsPage(
                             } else {
                                 track.artists
                             },
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -3509,7 +3836,7 @@ fun CommentsPage(
                     LibSegmented(
                         options = listOf(t("热门"), t("最新")),
                         selectedIndex = if (sortMode == CommentSortMode.HOT) 0 else 1,
-                        modifier = Modifier.width(128.dp),
+                        modifier = Modifier.width(116.dp),
                     ) { index ->
                         sortMode = if (index == 0) {
                             CommentSortMode.HOT
@@ -3541,7 +3868,7 @@ fun CommentsPage(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = t("评论加载中…"),
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -3604,9 +3931,9 @@ private fun LibCommentRow(comment: SongComment) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        AvatarImage(url = comment.avatarUrl, size = 32.dp)
+        AvatarImage(url = comment.avatarUrl, size = 28.dp)
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3618,7 +3945,7 @@ private fun LibCommentRow(comment: SongComment) {
                             MusicPlatform.SODA -> t("汽水音乐用户")
                         }
                     },
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -3630,7 +3957,7 @@ private fun LibCommentRow(comment: SongComment) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = whenText,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -3644,7 +3971,7 @@ private fun LibCommentRow(comment: SongComment) {
                     Spacer(Modifier.width(3.dp))
                     Text(
                         text = "${comment.likedCount}",
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -3656,7 +3983,7 @@ private fun LibCommentRow(comment: SongComment) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "回复 ${replied.nickname}：${replied.content}",
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3668,7 +3995,7 @@ private fun LibCommentRow(comment: SongComment) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = comment.content,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(4.dp))
@@ -3676,7 +4003,7 @@ private fun LibCommentRow(comment: SongComment) {
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = comment.sourceDisplayName,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -3705,29 +4032,124 @@ private fun LibPlaylistCover(playlist: LocalAggregatePlaylist, size: Int = 52) {
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(size.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(8.dp)),
         )
     } else {
         RemoteCover(
             url = playlist.entries.firstOrNull()?.track?.coverUrl,
             modifier = Modifier.size(size.dp),
-            cornerRadius = 10.dp,
+            cornerRadius = 8.dp,
             shadowElevation = 3.dp,
         )
     }
 }
 
+/**
+ * 我的歌单 (iOS LocalPlaylistsView): 常用音乐软件's platform section
+ * first, then 本地歌单， then the other platforms. Platform playlists
+ * are read-only sync (view / play / 导入到本地歌单）; only local
+ * playlists are deletable or multi-selectable, and the platform
+ * sections hide while selecting, exactly like iOS.
+ *
+ * [openPlatformPlaylist] is the host's full playlist-detail opener
+ * (LibraryPage passes it). The 我的页 entry in PinelyApp does not
+ * inject one yet, so a null opener falls back to the in-page detail
+ * below instead of a dead row.
+ */
 @Composable
 fun LocalPlaylistsPage(
     store: LocalStore,
     onBack: () -> Unit,
     play: (List<Track>, Int) -> Unit,
     message: (String) -> Unit,
+    openPlatformPlaylist: ((Playlist) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playlistStore = remember { LibraryData.localPlaylists(context) }
     val playlists = rememberFlowValue(playlistStore.playlists)
+    val clients = remember { LibraryData.clients(context) }
+    val commonPlatform = store.commonPlatform
+    val orderedPlatforms = remember(commonPlatform) {
+        MyPlaylists.orderedPlatforms(commonPlatform)
+    }
+    // Null result = still syncing; signed-out platforms start settled
+    // so their 登录后同步 hint never flashes a spinner first.
+    var platformResults by remember {
+        val signedIn = MyPlaylists.signedInPlatforms(context, clients)
+        mutableStateOf<Map<MusicPlatform, PlatformPlaylistsResult?>>(
+            MusicPlatform.entries.associateWith { platform ->
+                if (platform in signedIn) {
+                    null
+                } else {
+                    PlatformPlaylistsResult(
+                        platform,
+                        state = MyPlaylistsLoadState.SIGNED_OUT,
+                    )
+                }
+            },
+        )
+    }
+    var importingId by remember { mutableStateOf<String?>(null) }
+    var openPlatform by remember { mutableStateOf<Playlist?>(null) }
+
+    fun loadPlatform(platform: MusicPlatform) {
+        platformResults = platformResults + (platform to null)
+        scope.launch {
+            val result = MyPlaylists.load(context, platform, clients)
+            platformResults = platformResults + (platform to result)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        MusicPlatform.entries
+            .filter { platformResults[it] == null }
+            .forEach { platform ->
+                launch {
+                    val result = MyPlaylists.load(context, platform, clients)
+                    platformResults = platformResults + (platform to result)
+                }
+            }
+    }
+
+    fun openSyncedPlaylist(playlist: Playlist) {
+        val opener = openPlatformPlaylist
+        if (opener != null) opener(playlist) else openPlatform = playlist
+    }
+
+    // iOS context-menu 导入到本地歌单： copy into a new local
+    // aggregate playlist; the platform playlist is never touched.
+    fun importSyncedPlaylist(playlist: Playlist) {
+        if (importingId != null) return
+        importingId = "${playlist.platform.name}:${playlist.id}"
+        scope.launch {
+            try {
+                val tracks = MyPlaylists.loadTracks(context, playlist, clients)
+                if (tracks.isEmpty()) {
+                    message(t("歌单里没有可导入的歌曲"))
+                } else {
+                    val (imported, added) = playlistStore.importAsLocalPlaylist(
+                        name = playlist.name.ifBlank { t("未命名歌单") },
+                        intro = "从${playlist.platform.displayName}同步导入",
+                        tracks = tracks,
+                    )
+                    message("已导入到本地歌单「${imported.name}」（$added 首）")
+                }
+            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(
+                    userFacingMessage(
+                        error,
+                        "${playlist.platform.displayName}歌单导入失败，请稍后重试",
+                    ),
+                )
+            } finally {
+                importingId = null
+            }
+        }
+    }
+
     var openId by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<LocalAggregatePlaylist?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -3739,7 +4161,8 @@ fun LocalPlaylistsPage(
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     BackHandler(enabled = openId != null) { openId = null }
-    BackHandler(enabled = isSelecting && openId == null) {
+    BackHandler(enabled = openPlatform != null) { openPlatform = null }
+    BackHandler(enabled = isSelecting && openId == null && openPlatform == null) {
         isSelecting = false
         selection = emptySet()
     }
@@ -3835,7 +4258,15 @@ fun LocalPlaylistsPage(
     }
 
     val openPlaylist = playlists.firstOrNull { it.id == openId }
-    if (openPlaylist != null) {
+    val detailPlatform = openPlatform
+    if (detailPlatform != null) {
+        LibSyncedPlaylistDetail(
+            playlist = detailPlatform,
+            clients = clients,
+            onBack = { openPlatform = null },
+            play = play,
+        )
+    } else if (openPlaylist != null) {
         LibLocalPlaylistDetail(
             store = store,
             playlist = openPlaylist,
@@ -3875,6 +4306,19 @@ fun LocalPlaylistsPage(
                 }
             },
         ) {
+            // iOS order: 常用音乐软件 section, 本地歌单, then the
+            // other platforms; platform sections hide while selecting.
+            if (!isSelecting) {
+                libPlatformPlaylistsSection(
+                    platform = orderedPlatforms.first(),
+                    result = platformResults[orderedPlatforms.first()],
+                    importingId = importingId,
+                    onOpen = ::openSyncedPlaylist,
+                    onImport = ::importSyncedPlaylist,
+                    onRetry = { loadPlatform(orderedPlatforms.first()) },
+                    onSodaShareImport = { showSodaImport = true },
+                )
+            }
             item { PageSectionHeader(t("本地歌单")) }
             // iOS hides 创建/导入 while selecting.
             if (!isSelecting) item {
@@ -3889,16 +4333,10 @@ fun LocalPlaylistsPage(
                         title = t("导入歌单"),
                         glyph = PinelyGlyph.DownloadCircle,
                         showChevron = false,
+                        showDivider = false,
                         onClick = {
                             importLauncher.launch(arrayOf("*/*"))
                         },
-                    )
-                    PageRow(
-                        title = t("粘贴汽水歌单分享链接导入"),
-                        glyph = PinelyGlyph.Swap,
-                        showChevron = false,
-                        showDivider = false,
-                        onClick = { showSodaImport = true },
                     )
                 }
             }
@@ -3948,12 +4386,12 @@ fun LocalPlaylistsPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "已选 ${selection.size} 个歌单",
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
@@ -3969,7 +4407,7 @@ fun LocalPlaylistsPage(
                                 } else {
                                     Color(0xFFFF3B30)
                                 },
-                                size = 18.dp,
+                                size = 16.dp,
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
@@ -3983,6 +4421,19 @@ fun LocalPlaylistsPage(
                             )
                         }
                     }
+                }
+            }
+            if (!isSelecting) {
+                orderedPlatforms.drop(1).forEach { platform ->
+                    libPlatformPlaylistsSection(
+                        platform = platform,
+                        result = platformResults[platform],
+                        importingId = importingId,
+                        onOpen = ::openSyncedPlaylist,
+                        onImport = ::importSyncedPlaylist,
+                        onRetry = { loadPlatform(platform) },
+                        onSodaShareImport = { showSodaImport = true },
+                    )
                 }
             }
         }
@@ -4052,6 +4503,384 @@ fun LocalPlaylistsPage(
     }
 }
 
+/**
+ * One platform's synced-playlist section (iOS neteaseSection /
+ * qqSection / sodaSection). Header is the platform name + badge;
+ * the card holds exactly one of: syncing row, 未登录 hint (iOS
+ * verbatim, per platform), human-readable error + 重试， 暂无同步
+ * hint, or the 创建/收藏 rows. 汽水 always ends with the share-link
+ * import row, signed in or not (iOS).
+ */
+private fun LazyListScope.libPlatformPlaylistsSection(
+    platform: MusicPlatform,
+    result: PlatformPlaylistsResult?,
+    importingId: String?,
+    onOpen: (Playlist) -> Unit,
+    onImport: (Playlist) -> Unit,
+    onRetry: () -> Unit,
+    onSodaShareImport: () -> Unit,
+) {
+    item(key = "my-playlists-${platform.name}") {
+        Row(
+            modifier = Modifier.padding(
+                start = 28.dp, end = 14.dp, top = 12.dp, bottom = 4.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = t(platform.displayName),
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+            SourceBadge(platform)
+        }
+        PageCard {
+            val sodaRowFollows = platform == MusicPlatform.SODA
+            when {
+                result == null -> LibSyncStateRow(
+                    text = t(
+                        when (platform) {
+                            MusicPlatform.NETEASE -> "正在同步网易云音乐歌单…"
+                            MusicPlatform.QQ -> "正在同步QQ音乐歌单…"
+                            MusicPlatform.SODA -> "正在同步汽水音乐歌单…"
+                        },
+                    ),
+                    loading = true,
+                    showDivider = sodaRowFollows,
+                )
+                result.state == MyPlaylistsLoadState.SIGNED_OUT ->
+                    LibSyncStateRow(
+                        text = t(
+                            when (platform) {
+                                MusicPlatform.NETEASE ->
+                                    "未登录，登录后同步你在网易云创建和收藏的歌单"
+                                MusicPlatform.QQ ->
+                                    "未登录，登录后同步你在QQ音乐创建和收藏的歌单"
+                                MusicPlatform.SODA ->
+                                    "未登录，登录后同步你在汽水音乐创建和收藏的歌单"
+                            },
+                        ),
+                        showDivider = sodaRowFollows,
+                    )
+                result.state == MyPlaylistsLoadState.FAILED ->
+                    LibSyncStateRow(
+                        text = result.errorMessage
+                            ?: "${platform.displayName}歌单同步失败，请稍后重试",
+                        onRetry = onRetry,
+                        showDivider = sodaRowFollows,
+                    )
+                result.isEmpty -> LibSyncStateRow(
+                    text = t("暂无同步到的歌单，下拉刷新试试"),
+                    onRetry = onRetry,
+                    showDivider = sodaRowFollows,
+                )
+                else -> {
+                    val rows = result.created.map { it to "创建的歌单" } +
+                        result.subscribed.map { it to "收藏的歌单" }
+                    rows.forEachIndexed { index, (playlist, kind) ->
+                        LibSyncedPlaylistRow(
+                            playlist = playlist,
+                            // 汽水 has no 创建/收藏 split on iOS.
+                            kind = if (platform == MusicPlatform.SODA) {
+                                null
+                            } else {
+                                kind
+                            },
+                            importing = importingId ==
+                                "${platform.name}:${playlist.id}",
+                            importEnabled = importingId == null,
+                            showDivider = index != rows.lastIndex ||
+                                sodaRowFollows,
+                            onClick = { onOpen(playlist) },
+                            onImport = { onImport(playlist) },
+                        )
+                    }
+                }
+            }
+            if (sodaRowFollows) {
+                PageRow(
+                    title = t("粘贴汽水歌单分享链接导入"),
+                    glyph = PinelyGlyph.Swap,
+                    showChevron = false,
+                    showDivider = false,
+                    onClick = onSodaShareImport,
+                )
+            }
+        }
+    }
+}
+
+/** Syncing / hint / error row inside a platform section card. */
+@Composable
+private fun LibSyncStateRow(
+    text: String,
+    loading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+    showDivider: Boolean = false,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                text = text,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = t("重试"),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    // Monochrome accent (not a blue exception).
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (showDivider) PageDivider(startIndent = 16)
+    }
+}
+
+/**
+ * Synced platform playlist row (iOS neteaseRow / platformRow) at the
+ * compact density: 42dp cover, 44dp row, 13sp title, badge + 首数 ·
+ * 创建/收藏 subtitle. Long-press imports to a local playlist (iOS
+ * context menu); the row itself is never deletable here.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibSyncedPlaylistRow(
+    playlist: Playlist,
+    kind: String?,
+    importing: Boolean,
+    importEnabled: Boolean,
+    showDivider: Boolean,
+    onClick: () -> Unit,
+    onImport: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { menuOpen = true },
+                )
+                .padding(horizontal = 16.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RemoteCover(
+                url = playlist.coverUrl,
+                modifier = Modifier.size(42.dp),
+                cornerRadius = 8.dp,
+                shadowElevation = 2.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name.ifBlank { t("未命名歌单") },
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SourceBadge(playlist.platform)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (kind == null) {
+                            "${playlist.trackCount} 首"
+                        } else {
+                            "${playlist.trackCount} 首 · ${t(kind)}"
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 13.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (importing) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                PinelyIcon(
+                    glyph = PinelyGlyph.ChevronRight,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 14.dp,
+                )
+            }
+        }
+        if (showDivider) PageDivider(startIndent = 68)
+    }
+    DropdownMenu(
+        expanded = menuOpen,
+        onDismissRequest = { menuOpen = false },
+    ) {
+        DropdownMenuItem(
+            text = { Text(t("导入到本地歌单")) },
+            enabled = importEnabled,
+            onClick = {
+                menuOpen = false
+                onImport()
+            },
+        )
+    }
+}
+
+/**
+ * In-page detail for a synced playlist, used only when the host did
+ * not inject its playlist-detail opener (我的页 entry). Tracks load
+ * from the original platform; tap plays, 播放全部 starts the list.
+ */
+@Composable
+private fun LibSyncedPlaylistDetail(
+    playlist: Playlist,
+    clients: Map<MusicPlatform, PlatformClient>,
+    onBack: () -> Unit,
+    play: (List<Track>, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var tracks by remember(playlist.platform, playlist.id) {
+        mutableStateOf<List<Track>?>(null)
+    }
+    var error by remember(playlist.platform, playlist.id) {
+        mutableStateOf<String?>(null)
+    }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(playlist.platform, playlist.id, reloadKey) {
+        tracks = null
+        error = null
+        try {
+            tracks = MyPlaylists.loadTracks(context, playlist, clients)
+        } catch (failure: kotlin.coroutines.cancellation.CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            error = userFacingMessage(
+                failure,
+                "${playlist.platform.displayName}歌单加载失败，请稍后重试",
+            )
+        }
+    }
+
+    PageScaffold(
+        title = playlist.name.ifBlank { t("未命名歌单") },
+        onBack = onBack,
+    ) {
+        item {
+            Row(
+                modifier = Modifier.padding(
+                    start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RemoteCover(
+                    url = playlist.coverUrl,
+                    modifier = Modifier.size(42.dp),
+                    cornerRadius = 8.dp,
+                    shadowElevation = 2.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = playlist.name.ifBlank { t("未命名歌单") },
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SourceBadge(playlist.platform)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${tracks?.size?.toLong() ?: playlist.trackCount} 首",
+                            fontSize = 11.sp,
+                            lineHeight = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                LibPillButton(
+                    text = t("播放全部"),
+                    glyph = PinelyGlyph.Play,
+                    filled = true,
+                    enabled = !tracks.isNullOrEmpty(),
+                ) {
+                    tracks?.let { play(it, 0) }
+                }
+            }
+        }
+        when {
+            error != null -> item {
+                PageCard {
+                    LibSyncStateRow(
+                        text = error.orEmpty(),
+                        onRetry = { reloadKey += 1 },
+                    )
+                }
+            }
+            tracks == null -> item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            tracks.orEmpty().isEmpty() -> item {
+                LibEmpty(title = t("歌单里还没有歌曲"))
+            }
+            else -> item {
+                val loaded = tracks.orEmpty()
+                PageCard {
+                    loaded.forEachIndexed { index, track ->
+                        LibTrackRow(
+                            track = track,
+                            showDivider = index != loaded.lastIndex,
+                            onClick = { play(loaded, index) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibLocalPlaylistRow(
@@ -4074,7 +4903,7 @@ private fun LibLocalPlaylistRow(
                     onClick = onClick,
                     onLongClick = { if (!selecting) menuOpen = true },
                 )
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selecting) {
@@ -4096,27 +4925,29 @@ private fun LibLocalPlaylistRow(
                         PinelyIcon(
                             glyph = PinelyGlyph.Check,
                             color = MaterialTheme.colorScheme.surface,
-                            size = 15.dp,
+                            size = 14.dp,
                         )
                     }
                 }
                 Spacer(Modifier.width(12.dp))
             }
-            LibPlaylistCover(playlist)
-            Spacer(Modifier.width(14.dp))
+            LibPlaylistCover(playlist, size = 42)
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = playlist.name.ifBlank { "未命名歌单" },
-                    fontSize = 15.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = "${playlist.trackCount} 首 · 本地歌单",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -4160,7 +4991,7 @@ private fun LibLocalPlaylistRow(
                 }
             }
         }
-        if (showDivider) PageDivider(startIndent = 86)
+        if (showDivider) PageDivider(startIndent = 68)
     }
 }
 
@@ -4217,21 +5048,21 @@ private fun LibPlaylistEditDialog(
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(8.dp)),
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center,
                         ) {
                             PinelyIcon(
                                 glyph = PinelyGlyph.MusicNote,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 24.dp,
+                                size = 21.dp,
                             )
                         }
                     }
@@ -4239,7 +5070,7 @@ private fun LibPlaylistEditDialog(
                     Column {
                         Text(
                             text = t("选择封面"),
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -4249,7 +5080,7 @@ private fun LibPlaylistEditDialog(
                         if (coverData != null) {
                             Text(
                                 text = t("移除封面"),
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 color = Color(0xFFFF3B30),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -4262,7 +5093,7 @@ private fun LibPlaylistEditDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = t("歌单名称"),
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -4276,7 +5107,7 @@ private fun LibPlaylistEditDialog(
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = t("简介"),
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -4333,7 +5164,7 @@ private fun LibSodaShareImportDialog(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = t("在汽水音乐里分享歌单、复制链接粘贴到这里，不用登录就能导入到本地歌单。"),
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -4460,7 +5291,7 @@ private fun LibLocalPlaylistDetail(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(8.dp))
@@ -4469,7 +5300,7 @@ private fun LibLocalPlaylistDetail(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = playlist.intro,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
@@ -4477,7 +5308,7 @@ private fun LibLocalPlaylistDetail(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "${playlist.trackCount} 首 · 仅保存在本机",
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -4571,6 +5402,7 @@ private fun LibAddTracksPage(
     val existingKeys = current.entries.map { it.identityKey }.toSet()
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var searchErrors by remember { mutableStateOf<List<String>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
 
@@ -4588,7 +5420,7 @@ private fun LibAddTracksPage(
 
     PageScaffold(title = t("添加歌曲"), onBack = onBack) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -4604,17 +5436,38 @@ private fun LibAddTracksPage(
                         if (keyword.isEmpty()) return@LibPillButton
                         searching = true
                         searched = true
+                        searchErrors = emptyList()
                         scope.launch {
                             val clients = LibraryData.clients(context)
                             val collected = mutableListOf<Track>()
+                            val failures = mutableListOf<String>()
                             for (platform in MusicPlatform.entries) {
                                 val client = clients[platform] ?: continue
-                                collected.addAll(
-                                    runCatching { client.search(keyword) }
-                                        .getOrDefault(emptyList()),
-                                )
+                                try {
+                                    collected.addAll(client.search(keyword))
+                                } catch (
+                                    e: kotlin.coroutines.cancellation.CancellationException
+                                ) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    // A failed platform is not "no results":
+                                    // log the raw error, show the plain
+                                    // message, keep other platforms' hits.
+                                    RunLog.error(
+                                        "library",
+                                        "添加歌曲页${platform.displayName}搜索失败",
+                                        e,
+                                    )
+                                    failures.add(
+                                        userFacingMessage(
+                                            e,
+                                            "${platform.displayName}搜索失败，请稍后重试",
+                                        ),
+                                    )
+                                }
                             }
                             results = collected
+                            searchErrors = failures
                             searching = false
                         }
                     }
@@ -4627,7 +5480,7 @@ private fun LibAddTracksPage(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 32.dp),
+                        .padding(vertical = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
@@ -4637,9 +5490,25 @@ private fun LibAddTracksPage(
             }
         } else if (searched) {
             item { PageSectionHeader(t("搜索结果")) }
-            if (results.isEmpty()) {
+            if (results.isEmpty() && searchErrors.isNotEmpty()) {
+                // Every hit is missing because platforms failed, not
+                // because nothing matched: say so instead of 没有找到.
+                item {
+                    LibEmpty(
+                        title = searchErrors.first(),
+                        subtitle = searchErrors.drop(1)
+                            .joinToString("\n")
+                            .ifEmpty { null },
+                    )
+                }
+            } else if (results.isEmpty()) {
                 item { LibEmpty(title = t("没有找到相关结果")) }
             } else {
+                // Partial failure: keep the hits, still surface which
+                // platform dropped out above them.
+                searchErrors.forEach { error ->
+                    item { PageCaption(error) }
+                }
                 item {
                     PageCard {
                         results.forEachIndexed { index, track ->
@@ -4863,7 +5732,7 @@ fun RecentPlaysPage(
         },
     ) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LibSegmented(

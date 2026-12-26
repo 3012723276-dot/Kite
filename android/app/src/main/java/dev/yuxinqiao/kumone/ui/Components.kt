@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.yuxinqiao.kumone.data.MembershipBadgeInfo
+import dev.yuxinqiao.kumone.data.MembershipKind
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.Playlist
 import dev.yuxinqiao.kumone.data.Track
@@ -62,6 +64,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -465,6 +468,41 @@ fun PinelyIcon(
 
 private val coverCache = ConcurrentHashMap<String, ImageBitmap>()
 
+/** One lock per cover URL so a shelf of cards (plus cover-flow
+ *  reflections of the same artwork) shares a single download instead
+ *  of stampeding the CDN with identical requests. */
+private val coverLoadLocks = ConcurrentHashMap<String, Any>()
+
+/**
+ * Platform cover URLs are often plain http (NetEase picUrl, QQ pic) or
+ * protocol-relative; the network security config blocks cleartext, so
+ * covers silently failed. All three CDNs serve https on the same host.
+ * NetEase covers also get the CDN resize parameter iOS uses
+ * (`resizedImageURL`): without it a shelf downloads full-size artwork
+ * for every card and the gradient placeholder lingers for seconds.
+ */
+internal fun normalizeCoverUrl(url: String): String {
+    val trimmed = url.trim()
+    val https = when {
+        trimmed.startsWith("//") -> "https:$trimmed"
+        trimmed.startsWith("http://", ignoreCase = true) ->
+            "https://" + trimmed.substring(7)
+        else -> trimmed
+    }
+    return neteaseResizedCoverUrl(https)
+}
+
+private fun neteaseResizedCoverUrl(url: String): String {
+    val host = url.substringAfter("://", "").substringBefore("/").substringBefore(":")
+    if (!host.endsWith(".music.126.net")) return url
+    val base = url.substringBefore("?")
+    val query = url.substringAfter("?", "")
+        .split("&")
+        .filter { it.isNotEmpty() && !it.startsWith("param=") }
+    return (listOf(base) + listOf((query + "param=640y640").joinToString("&")))
+        .joinToString("?")
+}
+
 private val placeholderGradients: List<Pair<Color, Color>> = listOf(
     Color(0xFF3A3A3C) to Color(0xFF1C1C1E),
     Color(0xFF5E5CE6) to Color(0xFF2C2C54),
@@ -480,19 +518,31 @@ private val placeholderGradients: List<Pair<Color, Color>> = listOf(
 fun RemoteCover(
     url: String?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
-    shadowElevation: Dp = 5.dp,
+    cornerRadius: Dp = 9.dp,
+    shadowElevation: Dp = 3.dp,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    var bitmap by remember(url) { mutableStateOf(url?.let { coverCache[it] }) }
+    // Cache key is the normalized URL everywhere. Looking the cache up
+    // by the raw (often http) URL while storing under the normalized
+    // https one missed on every fresh composition, so scrolling a
+    // shelf repainted the gradient and re-downloaded every cover.
+    val target = remember(url) {
+        url?.takeIf { it.isNotBlank() }?.let(::normalizeCoverUrl)
+    }
+    var bitmap by remember(target) { mutableStateOf(target?.let { coverCache[it] }) }
 
-    LaunchedEffect(url) {
-        val target = url?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+    LaunchedEffect(target) {
+        val key = target ?: return@LaunchedEffect
         if (bitmap != null) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) { loadCoverBitmap(target) }
-        if (loaded != null) {
-            coverCache[target] = loaded
-            bitmap = loaded
+        // One retry: a single transient CDN failure used to leave the
+        // gradient placeholder up for the life of the composition.
+        repeat(2) { attempt ->
+            val loaded = withContext(Dispatchers.IO) { loadCoverCached(key) }
+            if (loaded != null) {
+                bitmap = loaded
+                return@LaunchedEffect
+            }
+            if (attempt == 0) delay(600)
         }
     }
 
@@ -521,9 +571,22 @@ fun RemoteCover(
             PinelyIcon(
                 glyph = PinelyGlyph.MusicNote,
                 color = Color.White.copy(alpha = 0.85f),
-                size = 30.dp,
+                size = 22.dp,
             )
         }
+    }
+}
+
+/** Cache-coalesced load: concurrent callers for one URL wait for the
+ *  first download and then read the shared cache. */
+private fun loadCoverCached(url: String): ImageBitmap? {
+    coverCache[url]?.let { return it }
+    val lock = coverLoadLocks.computeIfAbsent(url) { Any() }
+    synchronized(lock) {
+        coverCache[url]?.let { return it }
+        val loaded = loadCoverBitmap(url)
+        if (loaded != null) coverCache[url] = loaded
+        return loaded
     }
 }
 
@@ -611,29 +674,31 @@ fun TrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 9.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteCover(
                 url = track.coverUrl,
-                modifier = Modifier.size(52.dp),
-                cornerRadius = 10.dp,
+                modifier = Modifier.size(44.dp),
+                cornerRadius = 8.dp,
                 shadowElevation = 3.dp,
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrent) {
                         PinelyIcon(
                             glyph = PinelyGlyph.Wave,
                             color = MaterialTheme.colorScheme.onSurface,
-                            size = 15.dp,
+                            size = 13.dp,
                         )
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
                         text = track.title.ifBlank { "未知歌曲" },
                         style = MaterialTheme.typography.titleSmall,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                         color = if (track.grey) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -651,6 +716,8 @@ fun TrackRow(
                         .joinToString(" · ")
                         .ifBlank { track.platform.displayName },
                     style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -676,7 +743,7 @@ fun TrackRow(
             }
             if (loading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -685,7 +752,7 @@ fun TrackRow(
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable(onClick = onFavorite)
-                        .padding(7.dp),
+                        .padding(6.dp),
                 ) {
                     PinelyIcon(
                         glyph = PinelyGlyph.Heart,
@@ -694,18 +761,87 @@ fun TrackRow(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         },
-                        size = 21.dp,
+                        size = 18.dp,
                     )
                 }
             }
         }
         if (showDivider) {
             HorizontalDivider(
-                modifier = Modifier.padding(start = 86.dp, end = 20.dp),
+                modifier = Modifier.padding(start = 70.dp, end = 16.dp),
                 thickness = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
         }
+    }
+}
+
+/**
+ * Membership badge next to the nickname (iOS `MembershipBadgeView`):
+ * NetEase black-and-gold vinyl pill, QQ green diamond / gold SVIP,
+ * Soda pink pill. 10sp bold label, e.g. "黑胶SVIP Lv7".
+ */
+@Composable
+fun MembershipBadge(info: MembershipBadgeInfo, modifier: Modifier = Modifier) {
+    val (symbol, foreground, gradient) = when (info.kind) {
+        MembershipKind.NETEASE_VINYL -> Triple(
+            "◉", Color(0xFFFADE8C),
+            listOf(Color(0xFF29241F), Color(0xFF0D0A0A)),
+        )
+        MembershipKind.NETEASE_SVIP -> Triple(
+            "◉", Color(0xFFFADE8C),
+            listOf(Color(0xFF59421F), Color(0xFF1F170D)),
+        )
+        MembershipKind.QQ_GREEN_DIAMOND -> Triple(
+            "◆", Color.White,
+            listOf(Color(0xFF1AD973), Color(0xFF009E4D)),
+        )
+        MembershipKind.QQ_LUXURY_GREEN_DIAMOND -> Triple(
+            "◆", Color.White,
+            listOf(Color(0xFF0DBF8C), Color(0xFF008061)),
+        )
+        MembershipKind.QQ_SVIP -> Triple(
+            "◆", Color.White,
+            listOf(Color(0xFFD9A640), Color(0xFF9E6B1F)),
+        )
+        MembershipKind.SODA_VIP -> Triple(
+            "●", Color.White,
+            listOf(Color(0xFFFF598C), Color(0xFFE63366)),
+        )
+        MembershipKind.GENERIC_VIP -> Triple(
+            "◆", Color.White,
+            listOf(Color(0xFF8E8E93), Color(0xFF636366)),
+        )
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Brush.linearGradient(gradient))
+            .border(
+                width = 0.7.dp,
+                color = foreground.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(50),
+            )
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = symbol,
+            fontSize = 7.5.sp,
+            lineHeight = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = foreground,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(3.dp))
+        Text(
+            text = t(info.label),
+            fontSize = 9.5.sp,
+            lineHeight = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = foreground,
+            maxLines = 1,
+        )
     }
 }
 
@@ -717,14 +853,17 @@ fun PlayCountBadge(playCount: Long, modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color.Black.copy(alpha = 0.42f))
-            .padding(horizontal = 8.dp, vertical = 3.5.dp),
+            .padding(horizontal = 6.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PinelyIcon(glyph = PinelyGlyph.Play, color = Color.White, size = 10.dp)
+        PinelyIcon(glyph = PinelyGlyph.Play, color = Color.White, size = 8.5.dp)
         Spacer(Modifier.width(3.dp))
         Text(
             text = formatPlayCount(playCount),
             style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.SemiBold,
             color = Color.White,
             maxLines = 1,
         )
@@ -745,31 +884,34 @@ fun PlaylistCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f),
-                cornerRadius = 14.dp,
+                cornerRadius = 10.dp,
                 shadowElevation = 4.dp,
             )
             PlayCountBadge(
                 playCount = playlist.playCount,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp),
+                    .padding(6.dp),
             )
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = playlist.name.ifBlank { "未命名歌单" },
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 20.sp,
+            lineHeight = 16.sp,
         )
         if (showTrackCount && playlist.trackCount > 0) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = "${playlist.trackCount} 首",
                 style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                lineHeight = 13.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
@@ -788,29 +930,33 @@ fun ShelfCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 18.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         PinelyIcon(
             glyph = glyph,
             color = MaterialTheme.colorScheme.onSurface,
-            size = 30.dp,
+            size = 23.dp,
             cutout = MaterialTheme.colorScheme.surfaceVariant,
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
+            fontSize = 14.sp,
+            lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -834,13 +980,15 @@ fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text = label,
         style = MaterialTheme.typography.bodyMedium,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         color = content,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(container)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         maxLines = 1,
     )
 }
@@ -855,14 +1003,14 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = title,
-            fontSize = 23.sp,
-            lineHeight = 29.sp,
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -877,12 +1025,14 @@ fun SectionHeader(
                 Text(
                     text = actionText,
                     style = MaterialTheme.typography.labelLarge,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 PinelyIcon(
                     glyph = PinelyGlyph.ChevronRight,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 15.dp,
+                    size = 13.dp,
                 )
             }
         }
@@ -896,7 +1046,7 @@ fun SourceBadge(platform: MusicPlatform, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 7.dp, vertical = 3.dp),
     )
@@ -907,18 +1057,20 @@ fun EmptyHint(text: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 40.dp, vertical = 48.dp),
+            .padding(horizontal = 32.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         PinelyIcon(
             glyph = PinelyGlyph.MusicNote,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            size = 46.dp,
+            size = 34.dp,
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -934,17 +1086,19 @@ fun LoadErrorHint(text: String, onRetry: (() -> Unit)? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 40.dp, vertical = 36.dp),
+            .padding(horizontal = 32.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         if (onRetry != null) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = "重新加载",
                 style = MaterialTheme.typography.labelLarge,
@@ -953,7 +1107,7 @@ fun LoadErrorHint(text: String, onRetry: (() -> Unit)? = null) {
                     .clip(RoundedCornerShape(50))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClick = onRetry)
-                    .padding(horizontal = 20.dp, vertical = 9.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
     }
@@ -964,7 +1118,7 @@ fun CenterLoading(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 40.dp),
+            .padding(vertical = 22.dp),
         contentAlignment = Alignment.Center,
     ) {
         CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface)

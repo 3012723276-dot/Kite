@@ -217,7 +217,7 @@ private fun loadCoverBitmapForAmbient(url: String): Bitmap? {
     }
     var connection: HttpURLConnection? = null
     return try {
-        connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connection = (URL(normalizeCoverUrl(url)).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000

@@ -72,13 +72,26 @@ pub struct PlaylistSummary {
     pub id: i64,
     #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub name: String,
-    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
+    // /personalized/playlist and /v1/discovery/recommend/resource name the
+    // cover `picUrl`; /user/playlist and playlist detail use `coverImgUrl`
+    // (iOS Models.swift decodes both). Without the alias the recommended
+    // playlists decoded with a null cover and fell back to placeholders.
+    #[serde(
+        default,
+        alias = "picUrl",
+        deserialize_with = "crate::decode::option_string_lenient"
+    )]
     pub cover_img_url: Option<String>,
     #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub track_count: i64,
     // NetEase sends this as a float (e.g. 25704353800.0) for popular
     // playlists; strict i64 decoding used to fail the whole explore page.
-    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
+    // Some endpoints also spell it `playcount` (lowercase c), as iOS handles.
+    #[serde(
+        default,
+        alias = "playcount",
+        deserialize_with = "crate::decode::i64_lenient"
+    )]
     pub play_count: i64,
     #[serde(default, deserialize_with = "crate::decode::bool_lenient")]
     pub subscribed: bool,
@@ -457,6 +470,30 @@ mod tests {
         )
         .expect("playlists");
         assert_eq!(playlists[0].track_count, 12);
+        assert_eq!(playlists[0].cover_img_url.as_deref(), Some("https://cover"));
+    }
+
+    #[test]
+    fn recommended_playlists_decode_pic_url_cover_and_lowercase_playcount() {
+        // Regression: /personalized/playlist and
+        // /v1/discovery/recommend/resource name the cover `picUrl` (not
+        // `coverImgUrl`), so recommended playlists showed gradient
+        // placeholders; recommend/resource also spells play count
+        // `playcount`. iOS Models.swift decodes both spellings.
+        let personalized = decode_personalized_playlists_response(
+            r#"{"code":200,"result":[{"id":7,"name":"Hot","picUrl":"https://pic","playCount":100,"trackCount":12}]}"#,
+        )
+        .expect("personalized picUrl");
+        assert_eq!(personalized[0].cover_img_url.as_deref(), Some("https://pic"));
+        assert_eq!(personalized[0].play_count, 100);
+
+        let recommended = decode_recommend_resource_response(
+            r#"{"code":200,"recommend":[{"id":8,"name":"Daily","picUrl":"https://daily","playcount":25704353800.0,"trackCount":9}]}"#,
+        )
+        .expect("recommend picUrl");
+        assert_eq!(recommended[0].cover_img_url.as_deref(), Some("https://daily"));
+        assert_eq!(recommended[0].play_count, 25_704_353_800);
+        assert_eq!(recommended[0].track_count, 9);
     }
 
     #[test]

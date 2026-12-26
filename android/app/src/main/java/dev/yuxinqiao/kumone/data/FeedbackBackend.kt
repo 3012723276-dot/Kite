@@ -268,7 +268,7 @@ object FeedbackBackend {
         if (isPlaceholder(base)) {
             throw FeedbackException(
                 "backend_not_deployed",
-                "反馈服务还没部署完成，请先用邮件直接发送",
+                "提交失败，请稍后再试",
             )
         }
         val connection = URL(base + path).openConnection() as HttpURLConnection

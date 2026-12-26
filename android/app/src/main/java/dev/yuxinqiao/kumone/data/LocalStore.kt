@@ -80,9 +80,24 @@ class LocalStore(context: Context) {
             }
         }.getOrDefault(emptyList())
         if (saved.isEmpty()) return AudioSources.defaults
-        // Merge in any defaults added by newer builds, keep saved order/state.
-        val known = saved.map { it.id }.toSet()
-        return saved + AudioSources.defaults.filterNot { it.id in known }
+        // Merge in any default rows the saved list lacks (added by a
+        // newer build), mirroring iOS `normalizedAudioSourceOrder`:
+        // saved rows keep their exact order/state — a user-sorted list
+        // is never reset — and each missing row slots in before
+        // 酷狗/酷我, which itself appends last when missing.
+        val merged = saved.toMutableList()
+        for (row in AudioSources.defaults) {
+            if (merged.any { it.id == row.id }) continue
+            val kugouIndex = merged.indexOfFirst {
+                it.id == AudioSources.KUGOU_KUWO_ID
+            }
+            if (row.id != AudioSources.KUGOU_KUWO_ID && kugouIndex >= 0) {
+                merged.add(kugouIndex, row)
+            } else {
+                merged.add(row)
+            }
+        }
+        return merged
     }
 
     fun saveAudioSources(items: List<AudioSourceItem>) {
@@ -192,6 +207,7 @@ class LocalStore(context: Context) {
                     durationMs = obj.optLong("durationMs"),
                     subtitle = obj.optString("subtitle").takeIf { it.isNotBlank() },
                     grey = obj.optBoolean("grey"),
+                    vip = obj.optBoolean("vip"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -210,7 +226,8 @@ class LocalStore(context: Context) {
                     .put("coverUrl", track.coverUrl ?: "")
                     .put("durationMs", track.durationMs)
                     .put("subtitle", track.subtitle ?: "")
-                    .put("grey", track.grey),
+                    .put("grey", track.grey)
+                    .put("vip", track.vip),
             )
         }
         prefs.edit().putString(key, array.toString()).apply()

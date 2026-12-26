@@ -122,14 +122,14 @@ private fun RowIconButton(
     Box(
         modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .clip(RoundedCornerShape(14.dp))
             .then(if (enabled) Modifier.clickable { onClick() } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         PinelyIcon(
             glyph = glyph,
             color = if (enabled) color else color.copy(alpha = 0.22f),
-            size = 19.dp,
+            size = 17.dp,
         )
     }
 }
@@ -323,7 +323,7 @@ fun PluginsPage(
                 ) {
                     Text(
                         text = t("启用插件音源"),
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
@@ -340,12 +340,12 @@ fun PluginsPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { priorityMenuOpen = true }
-                            .padding(horizontal = 20.dp, vertical = 15.dp),
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = t("音源优先级"),
-                            fontSize = 17.sp,
+                            fontSize = 15.5.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
@@ -353,14 +353,14 @@ fun PluginsPage(
                             text = priorityDisplayName(
                                 appSettings.pluginSourcePriority,
                             ),
-                            fontSize = 17.sp,
+                            fontSize = 15.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(4.dp))
                         PinelyIcon(
                             glyph = PinelyGlyph.ChevronRight,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 18.dp,
+                            size = 16.dp,
                         )
                     }
                     DropdownMenu(
@@ -388,13 +388,13 @@ fun PluginsPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 40.dp, vertical = 36.dp),
+                        .padding(horizontal = 32.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PinelyIcon(
                         glyph = PinelyGlyph.Layers,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        size = 46.dp,
+                        size = 38.dp,
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
@@ -451,11 +451,11 @@ fun PluginsPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                         ) {
                             Text(
                                 text = plugin.manifest.name,
-                                fontSize = 17.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -571,7 +571,7 @@ private fun ImportPluginRow(isImporting: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isImporting) Modifier else Modifier.clickable { onClick() })
-            .padding(horizontal = 20.dp, vertical = 15.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isImporting) {
@@ -586,14 +586,14 @@ private fun ImportPluginRow(isImporting: Boolean, onClick: () -> Unit) {
             PinelyIcon(
                 glyph = PinelyGlyph.DownloadCircle,
                 color = MaterialTheme.colorScheme.onSurface,
-                size = 22.dp,
+                size = 20.dp,
                 cutout = MaterialTheme.colorScheme.surface,
             )
         }
         Spacer(Modifier.width(10.dp))
         Text(
             text = if (isImporting) t("导入中…") else t("导入插件脚本（.js）"),
-            fontSize = 17.sp,
+            fontSize = 15.5.sp,
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
@@ -621,7 +621,7 @@ private fun PluginRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = plugin.manifest.name,
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -819,7 +819,7 @@ fun AudioSourcesPage(
                         ) {
                             Text(
                                 text = displayName,
-                                fontSize = 17.sp,
+                                fontSize = 15.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -860,19 +860,19 @@ fun AudioSourcesPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenPlugins() }
-                        .padding(horizontal = 20.dp, vertical = 15.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Specified blue exception: 「去插件页安装」 stays blue.
                     PinelyIcon(
                         glyph = PinelyGlyph.Layers,
                         color = PinelyColors.SpecifiedBlue,
-                        size = 22.dp,
+                        size = 20.dp,
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = t("去插件页安装"),
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         color = PinelyColors.SpecifiedBlue,
                     )
                 }

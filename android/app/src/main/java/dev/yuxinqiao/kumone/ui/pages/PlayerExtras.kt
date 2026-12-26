@@ -226,13 +226,13 @@ fun PlayerMoreMenu(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RemoteCover(
                     url = track.coverUrl,
-                    modifier = Modifier.size(52.dp),
-                    cornerRadius = 10.dp,
+                    modifier = Modifier.size(46.dp),
+                    cornerRadius = 8.dp,
                     shadowElevation = 0.dp,
                 )
                 Spacer(Modifier.width(14.dp))
@@ -606,7 +606,7 @@ private fun MenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 15.dp)
+            .padding(horizontal = 16.dp, vertical = 11.dp)
             .semantics { contentDescription = title },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -614,7 +614,7 @@ private fun MenuRow(
             glyph != null -> PinelyIcon(
                 glyph = glyph,
                 color = glyphColor ?: contentColor,
-                size = 24.dp,
+                size = 21.dp,
                 cutout = MaterialTheme.colorScheme.surface,
             )
             customIcon != null -> customIcon(contentColor)
@@ -639,7 +639,7 @@ private fun MenuRow(
             PinelyIcon(
                 glyph = if (expanded) PinelyGlyph.ChevronDown else PinelyGlyph.ChevronRight,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 18.dp,
+                size = 16.dp,
             )
         }
     }
@@ -704,7 +704,7 @@ private fun MenuOptionRow(
             PinelyIcon(
                 glyph = PinelyGlyph.Check,
                 color = MaterialTheme.colorScheme.onSurface,
-                size = 20.dp,
+                size = 18.dp,
             )
         } else {
             Spacer(Modifier.width(20.dp))
@@ -799,7 +799,7 @@ fun PlayerInteractionBar(
             color = if (isFavorite) PinelyColors.FavoriteRed else InactiveOnPlayer,
             onClick = onToggleFavorite,
         ) { color ->
-            PinelyIcon(glyph = PinelyGlyph.Heart, color = color, size = 23.dp)
+            PinelyIcon(glyph = PinelyGlyph.Heart, color = color, size = 20.dp)
         }
         InteractionItem(
             label = if (lyricsOn) t("显示封面") else t("显示歌词"),
@@ -807,7 +807,7 @@ fun PlayerInteractionBar(
             color = if (lyricsOn) PinelyColors.SpecifiedBlue else InactiveOnPlayer,
             onClick = onToggleLyrics,
         ) { color ->
-            PinelyIcon(glyph = PinelyGlyph.Lyrics, color = color, size = 23.dp)
+            PinelyIcon(glyph = PinelyGlyph.Lyrics, color = color, size = 20.dp)
         }
         InteractionItem(
             label = if (queueOn) t("关闭播放队列") else t("显示播放队列"),
@@ -815,7 +815,7 @@ fun PlayerInteractionBar(
             color = if (queueOn) PinelyColors.SpecifiedBlue else InactiveOnPlayer,
             onClick = onToggleQueue,
         ) { color ->
-            PinelyIcon(glyph = PinelyGlyph.Queue, color = color, size = 23.dp)
+            PinelyIcon(glyph = PinelyGlyph.Queue, color = color, size = 20.dp)
         }
         InteractionItem(
             label = t("歌曲评论"),
@@ -823,7 +823,7 @@ fun PlayerInteractionBar(
             color = InactiveOnPlayer,
             onClick = onOpenComments,
         ) { color ->
-            CommentIcon(color = color, size = 23.dp)
+            CommentIcon(color = color, size = 20.dp)
         }
         InteractionItem(
             label = t("更多操作"),
@@ -831,7 +831,7 @@ fun PlayerInteractionBar(
             color = InactiveOnPlayer,
             onClick = onMore,
         ) { color ->
-            PinelyIcon(glyph = PinelyGlyph.More, color = color, size = 23.dp)
+            PinelyIcon(glyph = PinelyGlyph.More, color = color, size = 20.dp)
         }
     }
 }
@@ -849,7 +849,7 @@ private fun InteractionItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .semantics { contentDescription = label },
@@ -893,7 +893,7 @@ fun SourceSwitchBanner(sourceName: String?, modifier: Modifier = Modifier) {
                         .background(
                             MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
                         )
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
                         .semantics {
                             contentDescription = "已切换到${shortName}音源"
                         },
@@ -902,7 +902,7 @@ fun SourceSwitchBanner(sourceName: String?, modifier: Modifier = Modifier) {
                     PinelyIcon(
                         glyph = PinelyGlyph.Swap,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
-                        size = 16.dp,
+                        size = 15.dp,
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
@@ -947,7 +947,7 @@ fun SourceMatchingBanner(
                     .background(
                         MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
                     )
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
                     .semantics {
                         contentDescription = if (shownName != null) {
                             "音源匹配中，正在试${shownName}音源"

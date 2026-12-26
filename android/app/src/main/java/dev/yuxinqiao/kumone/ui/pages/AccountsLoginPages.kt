@@ -71,6 +71,7 @@ import dev.yuxinqiao.kumone.ui.t
 import dev.yuxinqiao.kumone.data.qq.QQPlatformClientImpl
 import dev.yuxinqiao.kumone.data.qq.QQQRLogin
 import dev.yuxinqiao.kumone.data.soda.SodaLoginCallback
+import dev.yuxinqiao.kumone.data.soda.SodaPcLoginHelper
 import dev.yuxinqiao.kumone.data.soda.SodaPlatformClientImpl
 import dev.yuxinqiao.kumone.ui.AvatarImage
 import dev.yuxinqiao.kumone.ui.PinelyColors
@@ -363,7 +364,7 @@ fun AccountsPage(
                     ) {
                         Text(
                             text = t("还没有插件平台"),
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
                         )
@@ -371,7 +372,7 @@ fun AccountsPage(
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 text = t("去插件页安装"),
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 color = PinelyColors.SpecifiedBlue,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -385,7 +386,7 @@ fun AccountsPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PinelyIcon(
@@ -396,13 +397,13 @@ fun AccountsPage(
                                     MaterialTheme.colorScheme
                                         .onSurfaceVariant
                                 },
-                                size = 22.dp,
+                                size = 20.dp,
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = plugin.manifest.name,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -413,7 +414,7 @@ fun AccountsPage(
                                     } else {
                                         t("未启用")
                                     },
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme
                                         .onSurfaceVariant,
                                 )
@@ -421,7 +422,7 @@ fun AccountsPage(
                             Text(
                                 text = plugin.manifest.capabilities
                                     .joinToString(" · ") { it.displayName },
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme
                                     .onSurfaceVariant.copy(alpha = 0.7f),
                                 maxLines = 1,
@@ -439,12 +440,12 @@ fun AccountsPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenPlugins() }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = t("管理插件"),
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -470,18 +471,18 @@ private fun AddAccountRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onClick() }
-                .padding(horizontal = 20.dp, vertical = 15.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PinelyIcon(
                 glyph = glyph,
                 color = PinelyColors.SpecifiedBlue,
-                size = 24.dp,
+                size = 21.dp,
             )
             Spacer(Modifier.width(14.dp))
             Text(
                 text = label,
-                fontSize = 17.sp,
+                fontSize = 15.5.sp,
                 color = PinelyColors.SpecifiedBlue,
             )
         }
@@ -527,9 +528,9 @@ private fun AccountRow(
                     PinelyIcon(
                         glyph = PinelyGlyph.Trash,
                         color = Color.White,
-                        size = 20.dp,
+                        size = 18.dp,
                     )
-                    Text(text = t("删除"), color = Color.White, fontSize = 12.sp)
+                    Text(text = t("删除"), color = Color.White, fontSize = 11.5.sp)
                 }
             }
             Row(
@@ -555,15 +556,15 @@ private fun AccountRow(
                                 .coerceIn(-deleteWidthPx, 0f)
                         }
                     }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AccountAvatar(slot = slot, sizeDp = 44)
+                AccountAvatar(slot = slot, sizeDp = 38)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = slot.displayName,
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -708,16 +709,16 @@ private fun AccountProfileEditDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { picker.launch("image/*") }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AccountAvatar(slot = previewSlot, sizeDp = 44)
+                    AccountAvatar(slot = previewSlot, sizeDp = 38)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = t("更换头像"),
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -841,13 +842,13 @@ fun QQLoginPage(
                 .fillMaxWidth()
                 .padding(top = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Segmented QQ扫码 / 微信扫码, monochrome.
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(2.dp),
             ) {
@@ -858,7 +859,7 @@ fun QQLoginPage(
                     val selected = channel == item
                     Text(
                         text = label,
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = if (selected) {
                             FontWeight.SemiBold
                         } else {
@@ -891,16 +892,16 @@ fun QQLoginPage(
                 } else {
                     t("使用微信扫码登录 QQ音乐")
                 },
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 32.dp),
+                modifier = Modifier.padding(horizontal = 24.dp),
             )
 
             Box(
                 modifier = Modifier
                     .size(208.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color.White)
                     .clickable(enabled = expired) { attempt += 1 },
                 contentAlignment = Alignment.Center,
@@ -922,11 +923,11 @@ fun QQLoginPage(
                 when {
                     expired -> Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = t("二维码已失效"),
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.Black,
                         )
@@ -940,11 +941,11 @@ fun QQLoginPage(
                         PinelyIcon(
                             glyph = PinelyGlyph.Check,
                             color = Color(0xFF34C759),
-                            size = 34.dp,
+                            size = 29.dp,
                         )
                         Text(
                             text = t("已扫码"),
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.Black,
                         )
@@ -952,7 +953,7 @@ fun QQLoginPage(
                             text = scanned.nickname?.let {
                                 "$it，请在 $appName 上确认"
                             } ?: "请在 $appName 上确认",
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             color = Color.DarkGray,
                             textAlign = TextAlign.Center,
                         )
@@ -964,12 +965,12 @@ fun QQLoginPage(
             when {
                 failed != null -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 ) {
                     Text(
                         text = failed.message,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = PinelyColors.FavoriteRed,
                         textAlign = TextAlign.Center,
                     )
@@ -987,10 +988,10 @@ fun QQLoginPage(
 
             Text(
                 text = "只有一台设备？截图二维码，到 $appName 的扫一扫里选择相册识别，然后回到这里即可",
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
     }
@@ -1000,10 +1001,10 @@ fun QQLoginPage(
 private fun StatusText(text: String) {
     Text(
         text = text,
-        fontSize = 12.sp,
+        fontSize = 11.5.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        modifier = Modifier.padding(horizontal = 24.dp),
+        modifier = Modifier.padding(horizontal = 20.dp),
     )
 }
 
@@ -1012,11 +1013,11 @@ private fun StatusText(text: String) {
 private fun MonochromeButton(label: String, onClick: () -> Unit) {
     Text(
         text = label,
-        fontSize = 14.sp,
+        fontSize = 13.5.sp,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.onSurface)
             .clickable { onClick() }
             .padding(horizontal = 22.dp, vertical = 8.dp),
@@ -1044,16 +1045,22 @@ fun SodaLoginPage(
     var status by remember { mutableStateOf("") }
     var statusIsError by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
+    // 2046: QR is dead, offer the clean-isolation + fresh-PC-device
+    // retry instead of leaving a scannable-looking dead code up.
+    var challenge2046 by remember { mutableStateOf(false) }
+    var pendingResetDevice by remember { mutableStateOf(false) }
 
     val qrBitmap = remember(qrUrl) {
         qrUrl?.let { runCatching { qrCodeBitmap(it) }.getOrNull() }
     }
 
-    fun restart() {
+    fun restart(resetDevice: Boolean = false) {
         qrUrl = null
         status = ""
         statusIsError = false
         finished = false
+        challenge2046 = false
+        pendingResetDevice = resetDevice
         session += 1
     }
 
@@ -1070,6 +1077,9 @@ fun SodaLoginPage(
         // native UI renders the QR it posts back.
         key(session) {
             var webViewRef by remember { mutableStateOf<WebView?>(null) }
+            // Snapshot for this session only; a later plain refresh
+            // resets pendingResetDevice before bumping the session.
+            val resetDevice = remember(session) { pendingResetDevice }
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).also { webView ->
@@ -1082,6 +1092,7 @@ fun SodaLoginPage(
                                         qrUrl = url
                                         status = ""
                                         statusIsError = false
+                                        challenge2046 = false
                                     }
                                 }
 
@@ -1141,14 +1152,23 @@ fun SodaLoginPage(
                                     }
                                 }
 
-                                override fun onChallenge2046() {
+                                override fun onChallenge2046(
+                                    stage: String,
+                                    description: String?,
+                                ) {
                                     mainHandler.post {
-                                        status =
-                                            "汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试"
+                                        // Dead QR: take it down so it
+                                        // cannot be rescanned, and
+                                        // surface the retry path.
+                                        qrUrl = null
+                                        challenge2046 = true
+                                        status = SodaPcLoginHelper
+                                            .challenge2046Message(stage)
                                         statusIsError = true
                                     }
                                 }
                             },
+                            resetPcDevice = resetDevice,
                         )
                     }
                 },
@@ -1177,7 +1197,7 @@ fun SodaLoginPage(
             if (qrBitmap != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color.White)
                         .padding(12.dp),
                 ) {
@@ -1223,12 +1243,28 @@ fun SodaLoginPage(
                 )
             }
             Spacer(Modifier.height(16.dp))
+            if (challenge2046) {
+                // 2046 retry: fresh isolation (every restart wipes
+                // cookies/storage/cache) PLUS a newly registered PC
+                // device, in case the challenge is bound to the
+                // persisted device_id. Plain refresh keeps the device.
+                Text(
+                    text = t("清隔离并换新PC设备重试"),
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { restart(resetDevice = true) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             Text(
                 text = t("刷新二维码"),
-                fontSize = 17.sp,
+                fontSize = 15.5.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable { restart() }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )

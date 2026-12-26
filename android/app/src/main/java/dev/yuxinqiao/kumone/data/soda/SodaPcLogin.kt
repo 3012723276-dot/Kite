@@ -5,10 +5,16 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.userFacingMessage
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 
 /**
@@ -23,14 +29,29 @@ import org.json.JSONObject
  *
  * Isolation on Android: CookieManager/WebStorage are process-global, so
  * before loading we clear all cookies, web storage and cache (the iOS
- * non-persistent data store analogue). A previous account's session can
- * therefore never be harvested as this login's result. On confirmation
- * the session cookies are harvested from CookieManager and MUST contain
- * sessionid/sessionid_ss, otherwise it is an error, not a login.
+ * non-persistent data store analogue), and wipe again on detach so a
+ * harvested session never lingers in the shared jar. A previous
+ * account's session can therefore never be harvested as this login's
+ * result. On confirmation the session cookies are harvested from
+ * CookieManager and MUST contain sessionid/sessionid_ss, otherwise it
+ * is an error, not a login.
+ *
+ * Fingerprint consistency (the Android-only 2046 suspect): the UA
+ * string alone is NOT enough. A stock Android WebView still reports
+ * `navigator.userAgentData` / Sec-CH-UA client hints as Android +
+ * mobile, flatly contradicting the Windows Chrome UA — exactly the
+ * kind of spoof tell bdms/passport risk scoring punishes, and a tell
+ * iOS WKWebView (no UA-CH at all) never had. We therefore override the
+ * UA metadata to Windows/desktop/x86 to match [SodaHttp.PC_USER_AGENT]
+ * whenever the installed WebView supports it. Remaining tells we
+ * cannot erase from inside a WebView (navigator.platform, touch,
+ * WebGL renderer, screen) are why 2046 can still occur.
  *
  * error_code 2046 (extra security verification) is recognised in-page
- * and reported via [SodaLoginCallback.onChallenge2046]; there is no
- * challenge page implementation — the user verifies in the Soda app.
+ * and reported via [SodaLoginCallback.onChallenge2046] with the stage
+ * that raised it; there is no challenge page implementation (iOS has
+ * none either) — the UI offers verify-in-app + a clean-isolation
+ * retry that also rotates the persisted PC device.
  */
 interface SodaLoginCallback {
     /** QR content URL to render for the Soda app to scan. */
@@ -44,9 +65,14 @@ interface SodaLoginCallback {
 
     fun onError(message: String)
 
-    /** error_code 2046: verify inside the Soda app first, then retry. */
-    fun onChallenge2046() {
-        onError("汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试")
+    /**
+     * error_code 2046 at [stage] （取码/扫码轮询）: passport wants extra
+     * verification for this account/device/IP. The QR is dead; verify
+     * in the Soda app if it prompts, then retry from a clean isolation
+     * (the UI's retry also rotates the PC device).
+     */
+    fun onChallenge2046(stage: String, description: String?) {
+        onError(SodaPcLoginHelper.challenge2046Message(stage))
     }
 }
 
@@ -56,32 +82,60 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
     private var bridge: Bridge? = null
 
     /**
+     * Login-session generation. The UI recreates the WebView on every
+     * refresh, and the old view's dispose can land AFTER the new view
+     * has already started (Compose key swap) — the previous code let
+     * that stale detach cancel the NEW bridge, and let a slow device
+     * registration configure a destroyed view. Every start bumps the
+     * generation; stale completions and stale detaches are no-ops.
+     */
+    private val generation = AtomicInteger(0)
+
+    /** WebView owning the current generation, for detach identity. */
+    @Volatile private var activeWebView: WebView? = null
+
+    /**
      * Registers/reuses the PC device on a background thread, then
      * configures + loads [webView] on the main thread. Safe to call
-     * from any thread.
+     * from any thread. [resetPcDevice] is the explicit 2046 retry:
+     * register a fresh PC device instead of reusing the persisted one
+     * a challenge may be bound to.
      */
-    fun start(webView: WebView, callback: SodaLoginCallback) {
+    fun start(
+        webView: WebView,
+        callback: SodaLoginCallback,
+        resetPcDevice: Boolean = false,
+    ) {
+        val gen = generation.incrementAndGet()
+        activeWebView = webView
         Thread {
             val device = try {
-                http.pcDevice()
+                http.pcDevice(forceNew = resetPcDevice)
             } catch (e: Exception) {
                 mainHandler.post {
-                    callback.onError(
-                        userFacingMessage(e, "汽水PC客户端设备注册失败，请重试"),
-                    )
+                    if (generation.get() == gen) {
+                        callback.onError(
+                            userFacingMessage(e, "汽水PC客户端设备注册失败，请重试"),
+                        )
+                    }
                 }
                 return@Thread
             }
-            mainHandler.post { configureAndLoad(webView, device, callback) }
+            mainHandler.post {
+                if (generation.get() == gen) {
+                    configureAndLoad(webView, device, callback, gen)
+                }
+            }
         }.apply { isDaemon = true }.start()
     }
 
     /**
-     * Configures [webView] (Windows Chrome UA, JS + DOM storage, third-
-     * party cookies for the SDK session), wipes cookies/cache/storage,
-     * then loads the SDK login page. Must be called on the main thread.
-     * The page itself is invisible plumbing; the UI renders the QR from
-     * [SodaLoginCallback.onQr] and may keep the WebView hidden.
+     * Configures [webView] (Windows Chrome UA + matching UA client
+     * hints, JS + DOM storage, third-party cookies for the SDK
+     * session, no file/content access), wipes cookies/cache/storage,
+     * then loads the SDK login page. Must be called on the main
+     * thread. The page itself is invisible plumbing; the UI renders
+     * the QR from [SodaLoginCallback.onQr] and may keep it hidden.
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun configureAndLoad(
@@ -89,45 +143,159 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
         device: SodaSessionStore.PcDevice,
         callback: SodaLoginCallback,
     ) {
-        detach(webView)
+        val gen = generation.incrementAndGet()
+        activeWebView = webView
+        configureAndLoad(webView, device, callback, gen)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "Deprecated")
+    private fun configureAndLoad(
+        webView: WebView,
+        device: SodaSessionStore.PcDevice,
+        callback: SodaLoginCallback,
+        gen: Int,
+    ) {
+        // A new session supersedes any previous bridge, whichever
+        // WebView it was attached to.
+        bridge?.cancelled = true
         val newBridge = Bridge(webView, callback)
         bridge = newBridge
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
+            // IndexedDB/WebSQL for the SDK, like desktop Chrome and
+            // WKWebView; wiped with the rest of the isolation below.
+            databaseEnabled = true
             userAgentString = SodaHttp.PC_USER_AGENT
             loadsImagesAutomatically = false
             mediaPlaybackRequiresUserGesture = true
+            // The page only talks https to qishui/douyin hosts; deny
+            // every local-file/content path outright.
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // No HTTP cache across (or within) logins: sdk-glue/bdms
+            // are fetched fresh into the wiped isolation every time,
+            // the closest analogue of iOS's non-persistent store.
+            cacheMode = WebSettings.LOAD_NO_CACHE
         }
+        applyWindowsUserAgentMetadata(webView)
         webView.webViewClient = WebViewClient()
         webView.addJavascriptInterface(newBridge, JS_INTERFACE_NAME)
-        webView.clearCache(true)
-        webView.clearHistory()
-        webView.clearFormData()
-        try {
-            WebStorage.getInstance().deleteAllData()
-        } catch (_: Exception) {
-            // Best-effort isolation; cookie wipe below is the critical part.
-        }
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
-        // Fresh jar per QR so a previous account's session can never be
-        // harvested as this login's result.
-        cookieManager.removeAllCookies {
-            cookieManager.flush()
-            webView.loadDataWithBaseURL(
-                BASE_URL,
-                loginPageHtml(device),
-                "text/html",
-                "UTF-8",
-                null,
-            )
+        // Fresh jar per QR so a previous account's session can never
+        // be harvested as this login's result. Load only after the
+        // cookie wipe lands, and only if this session is still the
+        // current one (a refresh may have superseded it meanwhile).
+        wipeIsolation(webView) {
+            if (generation.get() == gen && !newBridge.cancelled) {
+                webView.loadDataWithBaseURL(
+                    BASE_URL,
+                    loginPageHtml(device),
+                    "text/html",
+                    "UTF-8",
+                    null,
+                )
+            }
         }
     }
 
-    /** Stops the page and removes the JS bridge. Call when leaving login UI. */
+    /**
+     * Overrides UA client hints to match the Windows Chrome UA string.
+     * Without this the WebView still advertises Android/mobile via
+     * Sec-CH-UA and navigator.userAgentData — a spoof tell iOS never
+     * had. Best-effort: old WebViews without the feature keep the
+     * stock hints (logged, so a 2046 report shows whether it applied).
+     */
+    private fun applyWindowsUserAgentMetadata(webView: WebView) {
+        if (!WebViewFeature.isFeatureSupported(
+                WebViewFeature.USER_AGENT_METADATA,
+            )
+        ) {
+            RunLog.warn(
+                "qishui",
+                "汽水登录 WebView 不支持 UA 元数据覆盖，client hints 仍为安卓身份",
+            )
+            return
+        }
+        try {
+            fun brand(name: String, major: String, full: String) =
+                UserAgentMetadata.BrandVersion.Builder()
+                    .setBrand(name)
+                    .setMajorVersion(major)
+                    .setFullVersion(full)
+                    .build()
+            val metadata = UserAgentMetadata.Builder()
+                .setBrandVersionList(
+                    listOf(
+                        // Chrome 120's GREASE brand/version pair.
+                        brand("Not_A Brand", "8", "8.0.0.0"),
+                        brand("Chromium", "120", "120.0.0.0"),
+                        brand("Google Chrome", "120", "120.0.0.0"),
+                    ),
+                )
+                .setFullVersion("120.0.0.0")
+                .setPlatform("Windows")
+                .setPlatformVersion("10.0.0")
+                .setArchitecture("x86")
+                .setBitness(64)
+                .setModel("")
+                .setMobile(false)
+                .setWow64(false)
+                .build()
+            WebSettingsCompat.setUserAgentMetadata(webView.settings, metadata)
+        } catch (e: Exception) {
+            RunLog.warn("qishui", "汽水登录 UA 元数据覆盖失败", e)
+        }
+    }
+
+    /**
+     * Wipes the process-global WebView state (cookies, web storage,
+     * cache, history, form data, SSL preferences), then runs
+     * [onWiped] on the main thread once the cookie jar is empty.
+     * Service-worker registrations/cache storage have no public
+     * clear API; nothing in this flow registers one, and LOAD_NO_CACHE
+     * plus the storage wipe cover the stores sdk-glue actually uses.
+     */
+    private fun wipeIsolation(webView: WebView, onWiped: () -> Unit) {
+        try {
+            webView.clearCache(true)
+            webView.clearHistory()
+            webView.clearFormData()
+            webView.clearSslPreferences()
+        } catch (_: Exception) {
+            // WebView may already be destroyed by the UI layer.
+        }
+        try {
+            WebStorage.getInstance().deleteAllData()
+        } catch (_: Exception) {
+            // Best-effort isolation; cookie wipe below is critical.
+        }
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.removeSessionCookies(null)
+        cookieManager.removeAllCookies {
+            cookieManager.flush()
+            onWiped()
+        }
+    }
+
+    /**
+     * Stops the page, removes the JS bridge and wipes the isolation
+     * so the harvested session does not linger in the shared cookie
+     * jar. Call when leaving login UI. A detach for a superseded
+     * WebView (refresh race) is a no-op and must not cancel or wipe
+     * the current session.
+     */
     fun detach(webView: WebView) {
+        if (activeWebView !== webView) return
+        activeWebView = null
+        generation.incrementAndGet()
         bridge?.cancelled = true
         bridge = null
         try {
@@ -136,6 +304,7 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
         } catch (_: Exception) {
             // WebView may already be destroyed by the UI layer.
         }
+        wipeIsolation(webView) {}
     }
 
     private inner class Bridge(
@@ -157,6 +326,8 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                 "qr" -> {
                     val url = message.optString("url")
                     if (url.startsWith("https://")) {
+                        // Never log the URL: it carries the scan token.
+                        RunLog.info("qishui", "汽水PC客户端二维码已生成（官方安全SDK会话）")
                         mainHandler.post { if (!cancelled) callback.onQr(url) }
                     }
                 }
@@ -170,12 +341,27 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                     confirmed = true
                     mainHandler.post { harvestCookies(attempt = 0) }
                 }
-                "challenge2046" -> mainHandler.post {
-                    if (!cancelled) callback.onChallenge2046()
+                "challenge2046" -> {
+                    val stage = message.optString("stage").ifEmpty { "扫码轮询" }
+                    val description = message.optString("description")
+                        .takeIf { it.isNotEmpty() }
+                    // Stage + server description are the only evidence
+                    // distinguishing 取码风控 from 扫码后账号风控 in a
+                    // user-exported log; RunLog redacts token-shaped
+                    // values before storing.
+                    RunLog.warn(
+                        "qishui",
+                        "汽水PC客户端登录被要求额外安全验证（2046，阶段=$stage" +
+                            (description?.let { "，服务端描述=$it" } ?: "") + "）",
+                    )
+                    mainHandler.post {
+                        if (!cancelled) callback.onChallenge2046(stage, description)
+                    }
                 }
                 "error" -> {
                     val text = message.optString("text")
                         .ifEmpty { "汽水扫码登录失败，请刷新二维码重试" }
+                    RunLog.warn("qishui", text)
                     mainHandler.post { if (!cancelled) callback.onError(text) }
                 }
             }
@@ -195,9 +381,21 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
             }
             val header = SodaSessionStore.cookieHeaderFromHarvest(harvested)
             when {
-                SodaSessionStore.hasSession(header) -> callback.onConfirmed(header)
+                SodaSessionStore.hasSession(header) -> {
+                    RunLog.info("qishui", "汽水PC客户端扫码已确认，登录态已保存")
+                    callback.onConfirmed(header)
+                }
                 attempt < 5 -> mainHandler.postDelayed({ harvestCookies(attempt + 1) }, 500)
-                else -> callback.onError("扫码已确认但没拿到登录态，请刷新二维码重试")
+                else -> {
+                    // Cookie NAMES only, never values (iOS parity).
+                    RunLog.warn(
+                        "qishui",
+                        "汽水PC客户端扫码已确认但没拿到 sessionid，cookie名=" +
+                            harvested.map { it.first }.distinct().sorted()
+                                .joinToString(","),
+                    )
+                    callback.onError("扫码已确认但没拿到登录态，请刷新二维码重试")
+                }
             }
         }
     }
@@ -215,10 +413,23 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
             "snssdk.com",
         )
 
+        /**
+         * Accurate 2046 copy: the challenge is raised by passport for
+         * this account/device/IP, the QR is already dead, and there
+         * is no in-app challenge page to complete (iOS has none
+         * either) — so say what actually helps instead of implying
+         * the Soda app is necessarily showing a verification prompt.
+         */
+        fun challenge2046Message(stage: String): String =
+            "汽水在${stage}环节要求额外安全验证（2046），这张二维码已失效。" +
+                "先打开汽水音乐 App 看有没有安全验证提示，有就完成它；" +
+                "然后点「清隔离并换新PC设备重试」重新扫码。" +
+                "反复出现多半是账号或当前网络被风控，换个网络或稍后再试。"
+
         /** User-facing message for a passport error_code, or null for 0. */
         fun messageForErrorCode(code: Int, stage: String): String? = when (code) {
             0 -> null
-            2046 -> "汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试"
+            2046 -> challenge2046Message(stage)
             2, 7 -> "汽水二维码已失效，请刷新二维码重试"
             else -> "汽水PC客户端${stage}失败（错误码：$code）"
         }
@@ -321,8 +532,13 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                 if (code !== null || !value || value.message !== 'success') {
                   var err;
                   if (code === 2046) {
-                    err = new Error('汽水要求额外安全验证，请先在汽水音乐 App 里完成验证后重试');
+                    err = new Error('汽水要求额外安全验证（2046）');
                     err.sodaCode = 2046;
+                    err.sodaStage = stage;
+                    var desc = (value && value.data &&
+                        value.data.description) ||
+                      (value && value.description) || '';
+                    err.sodaDescription = String(desc).slice(0, 200);
                   } else if (code === 2 || code === 7) {
                     err = new Error('汽水二维码已失效，请刷新二维码重试');
                     err.sodaCode = code;
@@ -482,7 +698,9 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
               }
               login().catch(function (error) {
                 if (error && error.sodaCode === 2046) {
-                  post({ type: 'challenge2046' });
+                  post({ type: 'challenge2046',
+                    stage: error.sodaStage || '',
+                    description: error.sodaDescription || '' });
                   return;
                 }
                 var message = /^汽水/.test(error.message || '')

@@ -148,6 +148,12 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
+    // Soda PC scan-login: override WebView UA client-hints metadata so it
+    // matches the Windows Chrome UA string (see SodaPcLogin). Pinned to
+    // the 1.14 line: the metadata API exists since 1.9, and 1.14 keeps
+    // the low minSdk/compileSdk floor of the current toolchain.
+    implementation("androidx.webkit:webkit:1.14.0")
+
     implementation("androidx.media3:media3-exoplayer:1.11.0")
     implementation("androidx.media3:media3-session:1.11.0")
 

@@ -248,13 +248,13 @@ fun RunLogPage(onBack: () -> Unit, message: (String) -> Unit) {
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 )
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LevelFilterChip(
@@ -277,7 +277,7 @@ fun RunLogPage(onBack: () -> Unit, message: (String) -> Unit) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 36.dp, vertical = 24.dp),
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PinelyIcon(
@@ -308,7 +308,7 @@ fun RunLogPage(onBack: () -> Unit, message: (String) -> Unit) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 36.dp, vertical = 24.dp),
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
                 )
             }
             else -> {
@@ -343,7 +343,7 @@ private fun LevelFilterChip(label: String, selected: Boolean, onClick: () -> Uni
     ) {
         Text(
             text = label,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) {
                 MaterialTheme.colorScheme.surface
@@ -363,14 +363,14 @@ private fun RunLogEntryRow(entry: RunLog.Entry) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = entry.level.displayName,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = when (entry.level) {
                     RunLog.Level.INFO -> MaterialTheme.colorScheme.onSurface
@@ -381,13 +381,13 @@ private fun RunLogEntryRow(entry: RunLog.Entry) {
             Spacer(Modifier.size(6.dp))
             Text(
                 text = entry.tag,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
             Text(
                 text = timeFormat.format(Date(entry.timestampMs)),
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -395,7 +395,7 @@ private fun RunLogEntryRow(entry: RunLog.Entry) {
         SelectionContainer {
             Text(
                 text = entry.message,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }

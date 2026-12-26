@@ -229,6 +229,20 @@ class SodaSessionStore(context: Context) {
             .apply()
     }
 
+    /**
+     * Forgets the registered PC device so the next [SodaHttp.pcDevice]
+     * registers a fresh one. Only for the explicit 2046
+     * 「清隔离并换新PC设备重试」path: a challenge can be bound to the
+     * persisted device_id, and retrying with the same id would hit it
+     * forever. Normal logins keep reusing the device like iOS.
+     */
+    fun clearPcDevice() {
+        prefs.edit()
+            .remove(KEY_PC_DEVICE_ID)
+            .remove(KEY_PC_INSTALL_ID)
+            .apply()
+    }
+
     /** Stable fallback device id for applog when no PC device is registered. */
     @Synchronized
     fun applogFallbackDeviceId(): String {

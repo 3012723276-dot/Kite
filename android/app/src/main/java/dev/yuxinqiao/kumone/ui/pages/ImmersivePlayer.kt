@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,6 +105,7 @@ import dev.yuxinqiao.kumone.ui.PinelyColors
 import dev.yuxinqiao.kumone.ui.PinelyGlyph
 import dev.yuxinqiao.kumone.ui.PinelyIcon
 import dev.yuxinqiao.kumone.ui.RemoteCover
+import dev.yuxinqiao.kumone.ui.normalizeCoverUrl
 import dev.yuxinqiao.kumone.ui.formatDuration
 import java.net.HttpURLConnection
 import java.net.URL
@@ -144,6 +146,19 @@ import kotlinx.coroutines.withContext
  * shuffle/repeat/音量值/评论开闭状态：经典/简洁的对应槽位改放队列/漫游等
  * 真实回调，不造假状态；评论/音量按钮的激活蓝是本页本地态（点开置蓝，
  * 切歌重置），协调者若有真实开闭状态需扩签名。
+ *
+ * 横屏（宽 > 高）：照 iOS NowPlayingView.regularLayout 双栏——左列
+ * 封面/唱片 + 居中歌名/歌手 + 进度条 + 控制行，右列大字歌词常显
+ * （点行 seek，不再有封面/歌词切换态），左上收起圆钮、右上更多圆钮
+ * （iOS RegularNowPlayingMenu，评论/音源/音质/模式都在里面）；无歌词
+ * 且不在加载时右列不出现、左列居中（iOS band 560）。四模式的横屏
+ * 差异只保留 iOS 本体就有的与安卓已有的：黑胶左列是唱片（点唱片
+ * 播放/暂停，照 iOS regular）、沉浸封面带白边、经典/简洁无白边暂停
+ * 缩小；控制行沉浸/黑胶大传输 + 四圆钮（评论/漫游/音量/队列，挪到
+ * 右列歌词下方，横屏高度放不下左列两行控制）、经典小圆钮行（更多
+ * 槽位换音量，更多已在右上）、简洁五槽传输 + 歌名行爱心。队列打开
+ * 时右列换队列（照 iOS 评论占右列）。底栏（胶囊 + 迷你条）在播放页
+ * 打开时由 PinelyApp 整排不组合，横竖屏一致。
  *
  * 点击封面打开专辑（[AppSettings.openAlbumOnArtworkClick]）：开时四种
  * 模式点封面/唱片都进专辑页（[onOpenAlbum] 给了走外部导航，没给走页内
@@ -328,7 +343,20 @@ fun ImmersivePlayerScreen(
             fluid = settings.fluidNowPlayingBackground,
         )
 
-        when (mode) {
+        // 横屏双栏 (iOS regularLayout, width >= 720pt; 安卓以宽 > 高判
+        // 横屏，折叠屏/平板竖屏不误入)。歌词常显右列，showLyrics 竖屏
+        // 态横屏不参与、回竖屏仍在。
+        val isLandscape = maxWidth > maxHeight
+        if (isLandscape) {
+            LandscapeLayout(
+                state = state,
+                callbacks = callbacks,
+                queueContent = queueContent,
+                maxWidthDp = maxWidth,
+                maxHeightDp = maxHeight,
+                onToggleQueue = { showQueue = !showQueue },
+            )
+        } else when (mode) {
             NowPlayingMode.IMMERSIVE -> ImmersiveLayout(
                 state = state,
                 callbacks = callbacks,
@@ -388,8 +416,9 @@ fun ImmersivePlayerScreen(
         }
 
         // 拖拽条：经典模式没有（iOS isInteractive = mode != .classic），
-        // 其余三模式顶部居中 44x5 白 38%，点按或下拉关闭。
-        if (mode != NowPlayingMode.CLASSIC) {
+        // 其余三模式顶部居中 44x5 白 38%，点按或下拉关闭。横屏没有
+        // 拖拽条，照 iOS regular 用左上收起圆钮（LandscapeLayout 内）。
+        if (!isLandscape && mode != NowPlayingMode.CLASSIC) {
             DragIndicator(
                 onClose = onClose,
                 modifier = Modifier
@@ -581,7 +610,6 @@ private fun VinylLayout(
     // tonearm stage is taller than the disc, so the height share drops.
     val discSize = minOf(maxWidthDp - 64.dp, maxHeightDp * 0.34f, 320.dp)
         .coerceAtLeast(160.dp)
-    val artworkLabel = artworkClickLabel(state)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -628,7 +656,7 @@ private fun VinylLayout(
                                 onClick = callbacks.onArtworkClick,
                             )
                             .semantics {
-                                contentDescription = artworkLabel
+                                contentDescription = artworkClickLabel(state)
                             },
                     ) {
                         VinylDisc(
@@ -974,6 +1002,316 @@ private fun MinimalLayout(
 }
 
 // ---------------------------------------------------------------------------
+// 横屏双栏 (iOS NowPlayingView.regularLayout)
+// ---------------------------------------------------------------------------
+
+/**
+ * 横屏播放页：左列封面/唱片 + 居中歌名/歌手 + 进度条 + 控制行，右列
+ * 大字歌词常显（26/20，点行 seek）；左上收起、右上更多（评论/音源/
+ * 音质/播放页模式都在更多菜单里，照 iOS RegularNowPlayingMenu）。
+ * 无歌词且不在加载时右列收起、左列居中（iOS band 上限 1040 -> 560）；
+ * 队列打开时右列换队列面板（照 iOS 评论占右列的做法）。
+ *
+ * 四模式差异：黑胶左列旋转唱片、点唱片播放/暂停（iOS regular 行为，
+ * 开了点击封面打开专辑则进专辑）；沉浸封面白边；经典/简洁无白边、
+ * 暂停缩小。控制行沉浸/黑胶大传输、经典小圆钮行（更多槽位换音量，
+ * 更多已在右上）、简洁五槽传输；沉浸/黑胶的四圆钮（评论/漫游/音量/
+ * 队列）横屏高度放不进左列，挪到右列歌词下方（无右列时回左列
+ * 控制行下方）。爱心经典在控制行里，其余三模式在歌名行右侧。
+ */
+@Composable
+private fun LandscapeLayout(
+    state: PlayerUiState,
+    callbacks: PlayerCallbacks,
+    queueContent: @Composable () -> Unit,
+    maxWidthDp: Dp,
+    maxHeightDp: Dp,
+    onToggleQueue: () -> Unit,
+) {
+    val mode = state.settings.nowPlayingMode
+    // iOS hasLyricsColumn：有歌词或还在加载就占右列（布局不跳），
+    // 确认无歌词才收起右列。
+    val hasLyricsColumn = state.lyrics.isNotEmpty() || state.lyricsLoading
+    val showsRightColumn = hasLyricsColumn || state.showQueue
+    val hasSecondaryRow = mode == NowPlayingMode.IMMERSIVE ||
+        mode == NowPlayingMode.VINYL
+    // iOS：横向 padding 48，高 < 500 时纵向 padding 24 否则 40；
+    // 安卓横屏宽 < 720dp 时横向收 32，免得双列被挤没。
+    val horizontalPadding = if (maxWidthDp < 720.dp) 32.dp else 48.dp
+    val verticalPadding = if (maxHeightDp < 500.dp) 24.dp else 40.dp
+    // 横屏封面点击：开专辑设置开时进专辑；黑胶照 iOS regular 点唱片
+    // 播放/暂停；其余模式歌词已常显右列，点封面无动作。
+    val artworkClick: (() -> Unit)? = when {
+        state.settings.openAlbumOnArtworkClick -> callbacks.onArtworkClick
+        mode == NowPlayingMode.VINYL -> callbacks.onTogglePlay
+        else -> null
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(
+                    horizontal = horizontalPadding,
+                    vertical = verticalPadding,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = if (showsRightColumn) 1040.dp else 560.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+            ) {
+                // 左列：封面/唱片 + 歌名/歌手 + 进度条 + 控制行
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(end = if (showsRightColumn) 30.dp else 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // iOS 封面上限 340；再受左列宽与剩余高约束，
+                        // 矮屏自动缩小而不是顶掉下面的控制行。
+                        if (mode == NowPlayingMode.VINYL) {
+                            // 唱片舞台高 = 宽 * 1.2584（VinylDisc）。
+                            val discSize = minOf(
+                                maxWidth,
+                                maxHeight / 1.2584f,
+                                340.dp,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember {
+                                            MutableInteractionSource()
+                                        },
+                                        indication = null,
+                                        onClick = artworkClick ?: {},
+                                    )
+                                    .semantics {
+                                        contentDescription = if (
+                                            state.settings
+                                                .openAlbumOnArtworkClick
+                                        ) {
+                                            artworkClickLabel(state)
+                                        } else if (state.isPlaying) {
+                                            t("暂停")
+                                        } else {
+                                            t("播放")
+                                        }
+                                    },
+                            ) {
+                                VinylDisc(
+                                    coverUrl = state.track.coverUrl,
+                                    isPlaying = state.isPlaying,
+                                    modifier = Modifier.width(discSize),
+                                    trackKey = state.track.key,
+                                )
+                            }
+                        } else {
+                            BigCover(
+                                coverUrl = state.track.coverUrl,
+                                size = minOf(maxWidth, maxHeight, 340.dp),
+                                whiteBorder = mode == NowPlayingMode.IMMERSIVE,
+                                pausedScale = if (
+                                    mode == NowPlayingMode.IMMERSIVE ||
+                                    state.isPlaying
+                                ) {
+                                    1f
+                                } else {
+                                    0.95f
+                                },
+                                onClick = artworkClick,
+                                clickLabel = artworkClickLabel(state),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    // 歌名/歌手居中（iOS trackMetaView 21 / 13.5）；
+                    // 经典爱心在控制行里，其余模式歌名行右侧爱心，
+                    // 左侧同宽占位保持歌名居中。
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 400.dp)
+                            .fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (mode != NowPlayingMode.CLASSIC) {
+                            Spacer(Modifier.width(44.dp))
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = state.track.title.ifBlank {
+                                    t("未知歌曲")
+                                },
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                text = state.track.artists.ifBlank {
+                                    state.track.platform.displayName
+                                },
+                                fontSize = 13.5.sp,
+                                color = Color.White.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (mode != NowPlayingMode.CLASSIC) {
+                            HeartButton(state = state, callbacks = callbacks)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    PlayerScrubber(
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        onSeek = callbacks.onSeek,
+                        modifier = Modifier
+                            .widthIn(max = 380.dp)
+                            .fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .fillMaxWidth(),
+                    ) {
+                        when (mode) {
+                            NowPlayingMode.IMMERSIVE,
+                            NowPlayingMode.VINYL -> BigTransport(
+                                state = state,
+                                callbacks = callbacks,
+                            )
+                            NowPlayingMode.CLASSIC -> ClassicControls(
+                                state = state,
+                                callbacks = callbacks,
+                                onToggleQueue = onToggleQueue,
+                                showMore = false,
+                            )
+                            NowPlayingMode.MINIMAL -> MinimalTransport(
+                                state = state,
+                                callbacks = callbacks,
+                                onToggleQueue = onToggleQueue,
+                            )
+                        }
+                    }
+                    if (hasSecondaryRow && !showsRightColumn) {
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .fillMaxWidth(),
+                        ) {
+                            SecondaryControlsRow(
+                                state = state,
+                                callbacks = callbacks,
+                                onToggleQueue = onToggleQueue,
+                            )
+                        }
+                    }
+                }
+                // 右列：歌词常显，队列打开时换队列面板
+                if (showsRightColumn) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) {
+                            if (state.showQueue) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            Color.White.copy(alpha = 0.06f),
+                                        )
+                                        .padding(
+                                            horizontal = 16.dp,
+                                            vertical = 8.dp,
+                                        ),
+                                ) {
+                                    queueContent()
+                                }
+                            } else {
+                                FullLyricsColumn(
+                                    state = state,
+                                    callbacks = callbacks,
+                                    activeSize = 26,
+                                    inactiveSize = 20,
+                                    lineSpacing = 26.dp,
+                                    lineSeek = true,
+                                    onTapBackground = null,
+                                )
+                            }
+                        }
+                        if (hasSecondaryRow) {
+                            Spacer(Modifier.height(12.dp))
+                            SecondaryControlsRow(
+                                state = state,
+                                callbacks = callbacks,
+                                onToggleQueue = onToggleQueue,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // 横屏 chrome：左上收起、右上更多（36dp 白 12% 圆钮，iOS regular）
+        ClassicChromeButton(
+            label = t("收起播放页"),
+            onClick = callbacks.onClose,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 20.dp, top = 12.dp),
+        ) {
+            PinelyIcon(
+                glyph = PinelyGlyph.ChevronDown,
+                color = Color.White.copy(alpha = 0.85f),
+                size = 17.dp,
+            )
+        }
+        ClassicChromeButton(
+            label = t("更多操作"),
+            onClick = callbacks.onMore,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(end = 20.dp, top = 12.dp),
+        ) {
+            PinelyIcon(
+                glyph = PinelyGlyph.More,
+                color = Color.White.copy(alpha = 0.88f),
+                size = 18.dp,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 背景 / 拖拽条 / 头部 / 封面
 // ---------------------------------------------------------------------------
 
@@ -1235,6 +1573,7 @@ private fun MiniLyrics(
     modifier: Modifier = Modifier,
     onOpen: () -> Unit,
 ) {
+    val showLyricsLabel = t("显示歌词")
     val lyrics = state.lyrics
     val index = state.activeIndex
     val previous = lyrics.getOrNull(index - 1)
@@ -1246,7 +1585,7 @@ private fun MiniLyrics(
                 indication = null,
                 onClick = onOpen,
             )
-            .semantics { contentDescription = t("显示歌词") },
+            .semantics { contentDescription = showLyricsLabel },
         contentAlignment = Alignment.Center,
     ) {
         if (current != null) {
@@ -1678,44 +2017,57 @@ private fun ImmersiveControls(
             onSeek = callbacks.onSeek,
         )
         BigTransport(state = state, callbacks = callbacks)
-        // 底部四圆钮：评论 / 漫游 / 音量 / 队列，激活蓝、其余白图标灰圆底
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlassCircleButton(
-                label = t("歌曲评论"),
-                active = state.commentsActive,
-                onClick = callbacks.onOpenComments,
-            ) { color ->
-                CommentBubbleIcon(
-                    color = color,
-                    filled = state.commentsActive,
-                    size = 25.dp,
-                )
-            }
-            GlassCircleButton(
-                label = t("漫游"),
-                active = false,
-                onClick = callbacks.onOpenRoam,
-            ) { color ->
-                RoamIcon(color = color, size = 25.dp)
-            }
-            GlassCircleButton(
-                label = t("音量"),
-                active = state.volumeActive,
-                onClick = callbacks.onVolume,
-            ) { color ->
-                VolumeIcon(color = color, size = 25.dp)
-            }
-            GlassCircleButton(
-                label = if (state.showQueue) t("关闭播放队列") else t("显示播放队列"),
-                active = state.showQueue,
-                onClick = onToggleQueue,
-            ) { color ->
-                QueueListIcon(color = color, size = 25.dp)
-            }
+        SecondaryControlsRow(
+            state = state,
+            callbacks = callbacks,
+            onToggleQueue = onToggleQueue,
+        )
+    }
+}
+
+/** 底部四圆钮：评论 / 漫游 / 音量 / 队列，激活蓝、其余白图标灰圆底。 */
+@Composable
+private fun SecondaryControlsRow(
+    state: PlayerUiState,
+    callbacks: PlayerCallbacks,
+    onToggleQueue: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassCircleButton(
+            label = t("歌曲评论"),
+            active = state.commentsActive,
+            onClick = callbacks.onOpenComments,
+        ) { color ->
+            CommentBubbleIcon(
+                color = color,
+                filled = state.commentsActive,
+                size = 25.dp,
+            )
+        }
+        GlassCircleButton(
+            label = t("漫游"),
+            active = false,
+            onClick = callbacks.onOpenRoam,
+        ) { color ->
+            RoamIcon(color = color, size = 25.dp)
+        }
+        GlassCircleButton(
+            label = t("音量"),
+            active = state.volumeActive,
+            onClick = callbacks.onVolume,
+        ) { color ->
+            VolumeIcon(color = color, size = 25.dp)
+        }
+        GlassCircleButton(
+            label = if (state.showQueue) t("关闭播放队列") else t("显示播放队列"),
+            active = state.showQueue,
+            onClick = onToggleQueue,
+        ) { color ->
+            QueueListIcon(color = color, size = 25.dp)
         }
     }
 }
@@ -1816,6 +2168,9 @@ private fun ClassicControls(
     state: PlayerUiState,
     callbacks: PlayerCallbacks,
     onToggleQueue: () -> Unit,
+    // 横屏更多已在右上圆钮，控制行末槽位换音量（iOS regular 的
+    // 路由/音量槽位），免得两个更多钮。
+    showMore: Boolean = true,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1903,16 +2258,33 @@ private fun ClassicControls(
                 size = 20.dp,
             )
         }
-        ClassicCircleButton(
-            label = t("更多操作"),
-            onClick = callbacks.onMore,
-            modifier = Modifier.weight(1f),
-        ) {
-            PinelyIcon(
-                glyph = PinelyGlyph.More,
-                color = Color.White.copy(alpha = 0.8f),
-                size = 20.dp,
-            )
+        if (showMore) {
+            ClassicCircleButton(
+                label = t("更多操作"),
+                onClick = callbacks.onMore,
+                modifier = Modifier.weight(1f),
+            ) {
+                PinelyIcon(
+                    glyph = PinelyGlyph.More,
+                    color = Color.White.copy(alpha = 0.8f),
+                    size = 20.dp,
+                )
+            }
+        } else {
+            ClassicCircleButton(
+                label = t("音量"),
+                onClick = callbacks.onVolume,
+                modifier = Modifier.weight(1f),
+            ) {
+                VolumeIcon(
+                    color = if (state.volumeActive) {
+                        PinelyColors.SpecifiedBlue
+                    } else {
+                        Color.White.copy(alpha = 0.8f)
+                    },
+                    size = 19.dp,
+                )
+            }
         }
     }
 }
@@ -2294,7 +2666,7 @@ private fun loadCoverBitmapForColor(url: String): Bitmap? {
     }
     var connection: HttpURLConnection? = null
     return try {
-        connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connection = (URL(normalizeCoverUrl(url)).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000

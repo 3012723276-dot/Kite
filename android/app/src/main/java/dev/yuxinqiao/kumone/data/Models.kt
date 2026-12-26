@@ -24,6 +24,8 @@ data class Track(
     val subtitle: String? = null,
     /** Grey / no-VIP track: never play the preview, walk the audio-source order instead. */
     val grey: Boolean = false,
+    /** VIP-only track (iOS fee == 1): drives the VIP标 on rows. */
+    val vip: Boolean = false,
 ) {
     val key: String get() = "${platform.name}:$id"
 }
@@ -75,6 +77,43 @@ data class AccountSlot(
     val displayName: String get() = customNickname?.takeIf { it.isNotBlank() } ?: nickname
 }
 
+/** Membership badge kinds, mirroring iOS `MembershipKind`. */
+enum class MembershipKind {
+    NETEASE_VINYL, NETEASE_SVIP,
+    QQ_GREEN_DIAMOND, QQ_LUXURY_GREEN_DIAMOND, QQ_SVIP,
+    SODA_VIP, GENERIC_VIP,
+}
+
+/**
+ * Membership badge as the platform reports it (iOS `MembershipBadgeInfo`):
+ * level is null when the platform confirms membership but reports no
+ * level — never a fabricated level. Label e.g. "黑胶SVIP Lv7".
+ */
+data class MembershipBadgeInfo(val kind: MembershipKind, val level: Int? = null) {
+    val label: String
+        get() {
+            val base = when (kind) {
+                MembershipKind.NETEASE_VINYL -> "黑胶VIP"
+                MembershipKind.NETEASE_SVIP -> "黑胶SVIP"
+                MembershipKind.QQ_GREEN_DIAMOND -> "绿钻"
+                MembershipKind.QQ_LUXURY_GREEN_DIAMOND -> "豪华绿钻"
+                MembershipKind.QQ_SVIP -> "SVIP"
+                MembershipKind.SODA_VIP -> "汽水会员"
+                MembershipKind.GENERIC_VIP -> "VIP"
+            }
+            return if (level != null && level > 0) "$base Lv$level" else base
+        }
+
+    companion object {
+        /** NetEase from profile `vipType` alone (110+ = 黑胶SVIP); no level known. */
+        fun netease(vipType: Long): MembershipBadgeInfo? = when {
+            vipType <= 0L -> null
+            vipType >= 100L -> MembershipBadgeInfo(MembershipKind.NETEASE_SVIP)
+            else -> MembershipBadgeInfo(MembershipKind.NETEASE_VINYL)
+        }
+    }
+}
+
 /** One row of 设置 → 查看音源. Locked rows (QQ/汽水/pyncmd) can be reordered
  *  but never switched off, matching iOS. */
 data class AudioSourceItem(
@@ -86,8 +125,15 @@ data class AudioSourceItem(
 )
 
 object AudioSources {
-    // Token shape mirrors iOS SettingsManager.audioSourceOrder:
-    // builtin:qqmusic / builtin:qishui / builtin:pyncmd / builtin:kugouKuwo / plugin:<id>
+    /** Combined 酷狗/酷我 row id; last in the iOS default order. */
+    const val KUGOU_KUWO_ID = "builtin:kugouKuwo"
+
+    // Fresh-install seed, mirroring iOS
+    // SettingsManager.defaultAudioSourceOrder: QQ音乐 / 汽水音乐 /
+    // pyncmd (locked on, pyncmd third — never on top), then the
+    // plugin sources, and 酷狗/酷我 at the very bottom. All rows
+    // default on (iOS Beta28: bundled plugins and 酷狗/酷我 default
+    // ON, manual off afterwards).
     val defaults: List<AudioSourceItem> = listOf(
         AudioSourceItem("builtin:qqmusic", "QQ音乐", locked = true),
         AudioSourceItem("builtin:qishui", "汽水音乐", locked = true),
@@ -95,10 +141,12 @@ object AudioSources {
             "builtin:pyncmd", "pyncmd", locked = true,
             note = "补网易云会员歌曲，锁定常开",
         ),
-        AudioSourceItem("builtin:kugouKuwo", "酷狗 / 酷我"),
+        AudioSourceItem(KUGOU_KUWO_ID, "酷狗 / 酷我"),
         // Plugin rows (plugin:<id>) are owned by data/plugins
-        // PluginAudioSources.sync; do not hardcode them here or deleted
-        // bundled plugins would resurrect as zombie rows.
+        // PluginAudioSources.sync, which slots them in before
+        // 酷狗/酷我 in seed order （全豆要/星澜/星海/念心/墨澜/长青）;
+        // do not hardcode them here or deleted bundled plugins would
+        // resurrect as zombie rows.
     )
 }
 

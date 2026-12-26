@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -79,6 +82,8 @@ import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.AudioSourceItem
 import dev.yuxinqiao.kumone.data.LocalStore
 import dev.yuxinqiao.kumone.data.LyricLine
+import dev.yuxinqiao.kumone.data.MembershipBadgeInfo
+import dev.yuxinqiao.kumone.data.MembershipKind
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.NeteaseRepository
 import dev.yuxinqiao.kumone.data.NotConnectedException
@@ -87,9 +92,11 @@ import dev.yuxinqiao.kumone.data.PlatformClients
 import dev.yuxinqiao.kumone.data.Playlist
 import dev.yuxinqiao.kumone.data.QrLoginSession
 import dev.yuxinqiao.kumone.data.Track
+import dev.yuxinqiao.kumone.data.userFacingMessage
 import dev.yuxinqiao.kumone.data.netease.NeteaseRoamingMode
 import dev.yuxinqiao.kumone.data.netease.NeteaseToplist
 import dev.yuxinqiao.kumone.data.netease.NeteaseRoamingProvider
+import dev.yuxinqiao.kumone.data.netease.NeteaseTrackJson
 import dev.yuxinqiao.kumone.data.netease.NeteaseWebClient
 import dev.yuxinqiao.kumone.data.netease.RoamingBatchProvider
 import dev.yuxinqiao.kumone.data.netease.RoamingEngine
@@ -102,9 +109,14 @@ import dev.yuxinqiao.kumone.data.plugins.PluginCapability
 import dev.yuxinqiao.kumone.data.plugins.PluginManager
 import dev.yuxinqiao.kumone.data.plugins.PluginQuality
 import dev.yuxinqiao.kumone.data.plugins.PluginRuntime
+import dev.yuxinqiao.kumone.data.qq.QQArtist
+import dev.yuxinqiao.kumone.data.qq.QQMembership
+import dev.yuxinqiao.kumone.data.qq.QQSearchCategory
 import dev.yuxinqiao.kumone.data.qq.QQPlatformClientImpl
 import dev.yuxinqiao.kumone.data.qq.QQRoamingMode
+import dev.yuxinqiao.kumone.data.soda.SodaArtist
 import dev.yuxinqiao.kumone.data.soda.SodaPlatformClientImpl
+import dev.yuxinqiao.kumone.data.soda.SodaSearchCategory
 import dev.yuxinqiao.kumone.playback.PlayerEngine
 import dev.yuxinqiao.kumone.ui.pages.AccountsPage
 import dev.yuxinqiao.kumone.ui.pages.AudioSourcesPage
@@ -114,6 +126,7 @@ import dev.yuxinqiao.kumone.ui.pages.DownloadedPage
 import dev.yuxinqiao.kumone.ui.pages.ImmersivePlayerScreen
 import dev.yuxinqiao.kumone.ui.pages.LibraryData
 import dev.yuxinqiao.kumone.ui.pages.LibraryPage
+import dev.yuxinqiao.kumone.ui.pages.LikedSongsPage
 import dev.yuxinqiao.kumone.ui.pages.ListeningReportPage
 import dev.yuxinqiao.kumone.ui.pages.LocalMusicPage
 import dev.yuxinqiao.kumone.ui.pages.LocalPlaylistsPage
@@ -132,8 +145,11 @@ import dev.yuxinqiao.kumone.ui.pages.loadExploreCategories
 import dev.yuxinqiao.kumone.ui.pages.loadExplorePlaylists
 import dev.yuxinqiao.kumone.playback.RepeatMode
 import java.util.Calendar
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Pinely Android main UI, rebuilt against the iOS v0.1.7 screenshots:
@@ -150,7 +166,7 @@ import kotlinx.coroutines.launch
 private const val TAG = "PinelyUI"
 
 /** Bottom space every scrollable page leaves for the floating glass bars. */
-private val BottomBarSpace = 176.dp
+private val BottomBarSpace = 124.dp
 
 private enum class PinelyTab(val label: String, val glyph: PinelyGlyph) {
     Recommend("推荐", PinelyGlyph.Home),
@@ -264,7 +280,12 @@ fun PinelyApp(settings: AppSettings) {
     val context = LocalContext.current
     val repository = remember { NeteaseRepository(context) }
     val store = remember { LocalStore(context) }
-    val engine = remember { PlayerEngine(context) }
+    // Process-wide engine: Activity recreation (rotation, dark-mode or
+    // font-scale change — no configChanges in the manifest) must not
+    // spawn a fresh engine with an empty queue while PlaybackService
+    // keeps playing; that left currentTrack null and the mini player
+    // gone mid-song. Reuse the live instance (release() clears it).
+    val engine = remember { PlayerEngine.activeInstance ?: PlayerEngine(context) }
     val clients = remember { PlatformClients.create(context, repository) }
     // Plugin runtime (lx protocol, QuickJS): manager seeds the six bundled
     // sources on first run; rows sync into 查看音源 via LocalStore adapter.
@@ -339,7 +360,10 @@ fun PinelyApp(settings: AppSettings) {
     var sourceBanner by remember { mutableStateOf<String?>(null) }
     var sleepMinutes by remember { mutableIntStateOf(0) }
     var updateInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var playerExpanded by remember { mutableStateOf(false) }
+    // rememberSaveable：Manifest 没声明 configChanges，旋转会重建
+    // Activity；普通 remember 会把播放页关掉、横屏播放页永远进不去
+    // （只能先横屏再点迷你条）。存下来旋转后仍停在播放页。
+    var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var loginVisible by remember { mutableStateOf(false) }
 
     var loggedIn by remember { mutableStateOf(repository.isLoggedIn()) }
@@ -657,6 +681,12 @@ fun PinelyApp(settings: AppSettings) {
     val accountSlots = remember(accountsVersion, refreshVersion) { store.accountSlots() }
     val commonPlatform = remember(commonVersion) { store.commonPlatform }
     val currentTrack = engine.currentTrack
+    // No current track = nothing to expand: never let a restored
+    // playerExpanded (rememberSaveable after process death) hide the
+    // whole bottom row with no player page to show for it.
+    LaunchedEffect(currentTrack == null) {
+        if (currentTrack == null) playerExpanded = false
+    }
 
     val env = PinelyEnv(
         repository = repository,
@@ -748,10 +778,10 @@ fun PinelyApp(settings: AppSettings) {
         when {
             commentsTrack != null -> commentsTrack = null
             playerExpanded -> playerExpanded = false
+            detailPlaylist != null -> detailPlaylist = null
             showSearch -> showSearch = false
             subPage != null -> subPage = null
             trackListRoute != null -> trackListRoute = null
-            detailPlaylist != null -> detailPlaylist = null
         }
     }
 
@@ -776,13 +806,12 @@ fun PinelyApp(settings: AppSettings) {
             val detail = detailPlaylist
             val route = trackListRoute
             val comments = commentsTrack
+            // Base page stays composed under the playlist detail so
+            // opening a 歌单/专辑 from search or the library and
+            // backing out returns to the same results/route instead
+            // of a reset page (detail used to sit behind showSearch /
+            // subPage in this when and never became visible at all).
             when {
-                comments != null -> CommentsPage(
-                    track = comments,
-                    clients = clients,
-                    onBack = { commentsTrack = null },
-                    message = ::showMessage,
-                )
                 showSearch -> SearchScreen(env = env, onBack = { showSearch = false })
                 subPage != null -> SubPageContent(
                     env = env,
@@ -795,11 +824,6 @@ fun PinelyApp(settings: AppSettings) {
                     route = route,
                     onBack = { trackListRoute = null },
                 )
-                detail != null -> PlaylistDetailScreen(
-                    env = env,
-                    playlist = detail,
-                    onBack = { detailPlaylist = null },
-                )
                 else -> when (tab) {
                     PinelyTab.Recommend -> RecommendScreen(env)
                     PinelyTab.Explore -> ExploreScreen(env)
@@ -807,17 +831,44 @@ fun PinelyApp(settings: AppSettings) {
                     PinelyTab.Mine -> MineScreen(env)
                 }
             }
+            if (detail != null) {
+                PlaylistDetailScreen(
+                    env = env,
+                    playlist = detail,
+                    onBack = { detailPlaylist = null },
+                )
+            }
+            if (comments != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .pointerInput(Unit) { detectTapGestures { } },
+                ) {
+                    CommentsPage(
+                        track = comments,
+                        clients = clients,
+                        onBack = { commentsTrack = null },
+                        message = ::showMessage,
+                    )
+                }
+            }
         }
 
         // Floating glass mini player + tab capsule + round search button,
-        // hovering over the content like iOS 26.
-        Column(
+        // hovering over the content like iOS 26. 播放页打开时整排不组合
+        // （横竖屏一致，照 iOS 播放页无底栏/迷你条；此前只是被全屏
+        // 播放页盖住，空白处触摸还会穿透到底栏按钮）。
+        // 设置页不显示底栏/迷你条（照 iOS 设置页无底栏）。
+        if (subPage != SubPage.Settings &&
+            (!playerExpanded || currentTrack == null)
+        ) Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp)
-                .padding(bottom = 10.dp),
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 4.dp),
         ) {
             if (currentTrack != null) {
                 MiniPlayer(
@@ -828,7 +879,7 @@ fun PinelyApp(settings: AppSettings) {
                     onToggle = { engine.toggle() },
                     onNext = { engine.next() },
                 )
-                Spacer(Modifier.height(9.dp))
+                Spacer(Modifier.height(6.dp))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -842,7 +893,7 @@ fun PinelyApp(settings: AppSettings) {
                     },
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 SearchRoundButton(
                     active = showSearch,
                     onClick = {
@@ -900,7 +951,7 @@ fun PinelyApp(settings: AppSettings) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Text(
@@ -909,8 +960,8 @@ fun PinelyApp(settings: AppSettings) {
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .shadow(elevation = 10.dp, shape = RoundedCornerShape(14.dp))
-                        .clip(RoundedCornerShape(14.dp))
+                        .shadow(elevation = 10.dp, shape = RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color.Black.copy(alpha = 0.82f))
                         .clickable { banner = null }
                         .padding(horizontal = 18.dp, vertical = 11.dp),
@@ -946,8 +997,10 @@ private fun LargeTitleHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.displayMedium,
+        fontSize = 25.sp,
+        lineHeight = 30.sp,
         color = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
     )
 }
 
@@ -956,12 +1009,12 @@ private fun SubPageHeader(title: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
+            .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(34.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
                 .border(
@@ -975,13 +1028,13 @@ private fun SubPageHeader(title: String, onBack: () -> Unit) {
             PinelyIcon(
                 glyph = PinelyGlyph.ChevronLeft,
                 color = MaterialTheme.colorScheme.onSurface,
-                size = 20.dp,
+                size = 18.dp,
             )
         }
         Spacer(Modifier.width(12.dp))
         Text(
             text = title,
-            fontSize = 24.sp,
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -996,9 +1049,9 @@ private fun GroupedCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .shadow(elevation = 3.dp, shape = RoundedCornerShape(24.dp), clip = false)
-            .clip(RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp)
+            .shadow(elevation = 2.dp, shape = RoundedCornerShape(16.dp), clip = false)
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface),
     ) {
         content()
@@ -1024,20 +1077,20 @@ private fun MenuRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PinelyIcon(
                 glyph = glyph,
                 color = glyphColor,
-                size = 27.dp,
+                size = 20.dp,
                 cutout = MaterialTheme.colorScheme.surface,
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 17.sp,
+                    fontSize = 14.5.sp,
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1056,12 +1109,12 @@ private fun MenuRow(
             PinelyIcon(
                 glyph = PinelyGlyph.ChevronRight,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                size = 18.dp,
+                size = 14.dp,
             )
         }
         if (showDivider) {
             HorizontalDivider(
-                modifier = Modifier.padding(start = 63.dp, end = 20.dp),
+                modifier = Modifier.padding(start = 44.dp, end = 14.dp),
                 thickness = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
@@ -1069,40 +1122,216 @@ private fun MenuRow(
     }
 }
 
+
+/**
+ * 紧凑分区标题（四 tab 页专用）：Components.SectionHeader 的小一号版
+ * （20sp/上20下10 → 18sp/上14下7），配色文案不变。
+ */
+@Composable
+private fun CompactSectionHeader(
+    title: String,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (actionText != null && onAction != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 3.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = actionText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PinelyIcon(
+                    glyph = PinelyGlyph.ChevronRight,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 13.dp,
+                )
+            }
+        }
+    }
+}
+
+/** 紧凑多平台货架卡：内边距14/图标26/标题15 → 11·10/22/13.5。 */
+@Composable
+private fun CompactShelfCard(
+    glyph: PinelyGlyph,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 10.dp),
+    ) {
+        PinelyIcon(
+            glyph = glyph,
+            color = MaterialTheme.colorScheme.onSurface,
+            size = 22.dp,
+            cutout = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = title,
+            fontSize = 13.5.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = subtitle,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 紧凑歌单封面卡：标题13.5/间距7 → 12.5/5，封面圆角12 → 10。 */
+@Composable
+private fun CompactPlaylistCard(
+    playlist: Playlist,
+    modifier: Modifier = Modifier,
+    showTrackCount: Boolean = false,
+    subtitle: String? = null,
+    onClick: () -> Unit,
+) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
+        Box {
+            RemoteCover(
+                url = playlist.coverUrl,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                cornerRadius = 10.dp,
+                shadowElevation = 3.dp,
+            )
+            PlayCountBadge(
+                playCount = playlist.playCount,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = playlist.name.ifBlank { "未命名歌单" },
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp,
+        )
+        val coverSubtitle = subtitle?.takeIf { it.isNotBlank() }
+            ?: if (showTrackCount && playlist.trackCount > 0) {
+                "${playlist.trackCount} 首"
+            } else {
+                null
+            }
+        if (coverSubtitle != null) {
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = coverSubtitle,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 紧凑分类胶囊：内边距14×7/字13.5 → 11×5/12.5。 */
+@Composable
+private fun CompactCategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text = label,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = content,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+        maxLines = 1,
+    )
+}
+
 /** 多平台货架， shared by 推荐 and 精选 exactly as in the screenshots. */
 @Composable
 private fun PlatformShelf(env: PinelyEnv) {
-    SectionHeader(title = t("多平台"))
+    CompactSectionHeader(title = t("多平台"))
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            ShelfCard(
+            CompactShelfCard(
                 glyph = PinelyGlyph.MusicNote,
                 title = t("QQ音乐"),
                 subtitle = t("排行榜与歌单"),
-                modifier = Modifier.width(168.dp),
+                modifier = Modifier.width(132.dp),
                 onClick = {
                     env.openSubPage(SubPage.QQBrowse)
                 },
             )
         }
         item {
-            ShelfCard(
+            CompactShelfCard(
                 glyph = PinelyGlyph.Droplet,
                 title = t("汽水场景"),
                 subtitle = t("按场景听歌"),
-                modifier = Modifier.width(168.dp),
+                modifier = Modifier.width(132.dp),
                 onClick = { env.openSubPage(SubPage.SodaScenes) },
             )
         }
         item {
-            ShelfCard(
+            CompactShelfCard(
                 glyph = PinelyGlyph.HeartCircle,
                 title = t("跨平台收藏"),
                 subtitle = t("各平台喜欢的歌"),
-                modifier = Modifier.width(168.dp),
+                modifier = Modifier.width(132.dp),
                 onClick = {
                     env.openSubPage(SubPage.CrossPlatform)
                 },
@@ -1121,19 +1350,19 @@ private fun RecommendScreen(env: PinelyEnv) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { LargeTitleHeader(title = t("推荐")) }
         item {
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(10.dp))
             // 横滑大卡：每日推荐（日期角标）+ 私人漫游紫卡。
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
                     Box(
                         modifier = Modifier
-                            .width(292.dp)
-                            .height(172.dp)
-                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(20.dp), clip = false)
-                            .clip(RoundedCornerShape(20.dp))
+                            .width(232.dp)
+                            .height(124.dp)
+                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(16.dp), clip = false)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 if (env.loggedIn) {
                                     env.openTrackList(
@@ -1149,7 +1378,7 @@ private fun RecommendScreen(env: PinelyEnv) {
                         RemoteCover(
                             url = cover,
                             modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 20.dp,
+                            cornerRadius = 16.dp,
                             shadowElevation = 0.dp,
                         )
                         Box(
@@ -1168,8 +1397,8 @@ private fun RecommendScreen(env: PinelyEnv) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(16.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .padding(12.dp)
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(Color.White.copy(alpha = 0.92f))
                                 .padding(horizontal = 7.dp, vertical = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1186,27 +1415,28 @@ private fun RecommendScreen(env: PinelyEnv) {
                             }
                             Text(
                                 text = dayOfMonth.toString(),
-                                fontSize = 15.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.Black,
-                                lineHeight = 17.sp,
+                                lineHeight = 15.sp,
                             )
                         }
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(18.dp),
+                                .padding(14.dp),
                         ) {
                             Text(
                                 text = t("每日推荐"),
-                                fontSize = 21.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = if (env.loggedIn) t("根据你的口味生成") else t("登录后根据你的口味生成"),
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
                                 color = Color.White.copy(alpha = 0.85f),
                             )
                         }
@@ -1215,10 +1445,10 @@ private fun RecommendScreen(env: PinelyEnv) {
                 item {
                     Box(
                         modifier = Modifier
-                            .width(252.dp)
-                            .height(172.dp)
-                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(20.dp), clip = false)
-                            .clip(RoundedCornerShape(20.dp))
+                            .width(204.dp)
+                            .height(124.dp)
+                            .shadow(elevation = 8.dp, shape = RoundedCornerShape(16.dp), clip = false)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(PinelyColors.RoamPurpleStart, PinelyColors.RoamPurpleEnd),
@@ -1229,8 +1459,8 @@ private fun RecommendScreen(env: PinelyEnv) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(16.dp)
-                                .size(38.dp)
+                                .padding(12.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.92f)),
                             contentAlignment = Alignment.Center,
@@ -1238,24 +1468,25 @@ private fun RecommendScreen(env: PinelyEnv) {
                             PinelyIcon(
                                 glyph = PinelyGlyph.Wave,
                                 color = PinelyColors.RoamPurpleEnd,
-                                size = 22.dp,
+                                size = 17.dp,
                             )
                         }
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(18.dp),
+                                .padding(14.dp),
                         ) {
                             Text(
                                 text = t("私人漫游"),
-                                fontSize = 21.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = t("从喜欢的歌开始漫游"),
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
                                 color = Color.White.copy(alpha = 0.85f),
                             )
                         }
@@ -1274,16 +1505,16 @@ private fun RecommendScreen(env: PinelyEnv) {
             item { CenterLoading() }
         }
         if (env.recommended.isNotEmpty()) {
-            item { SectionHeader(title = t("推荐歌单")) }
+            item { CompactSectionHeader(title = t("推荐歌单")) }
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(env.recommended, key = { "rec-${it.platform}-${it.id}" }) { playlist ->
-                        PlaylistCard(
+                        CompactPlaylistCard(
                             playlist = playlist,
-                            modifier = Modifier.width(164.dp),
+                            modifier = Modifier.width(128.dp),
                             onClick = { env.openPlaylist(playlist) },
                         )
                     }
@@ -1292,7 +1523,7 @@ private fun RecommendScreen(env: PinelyEnv) {
         }
         if (env.loggedIn && env.dailyTracks.isNotEmpty()) {
             item {
-                SectionHeader(
+                CompactSectionHeader(
                     title = t("今日歌曲"),
                     actionText = t("查看全部"),
                     onAction = {
@@ -1316,9 +1547,9 @@ private fun RecommendScreen(env: PinelyEnv) {
         }
         if (!env.loggedIn) {
             item {
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(12.dp))
                 GroupedCard {
-                    Column(modifier = Modifier.padding(20.dp)) {
+                    Column(modifier = Modifier.padding(13.dp)) {
                         Text(
                             text = t("登录网易云音乐"),
                             style = MaterialTheme.typography.titleMedium,
@@ -1330,7 +1561,7 @@ private fun RecommendScreen(env: PinelyEnv) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = env.login,
                             shape = RoundedCornerShape(50),
@@ -1338,7 +1569,7 @@ private fun RecommendScreen(env: PinelyEnv) {
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
                         ) {
                             Text(t("网易云扫码登录"), style = MaterialTheme.typography.labelLarge)
                         }
@@ -1412,20 +1643,20 @@ private fun ExploreScreen(env: PinelyEnv) {
         item { LargeTitleHeader(title = t("精选")) }
         item { PlatformShelf(env) }
         item {
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(10.dp))
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 items(categories, key = { it }) { item ->
-                    CategoryChip(
+                    CompactCategoryChip(
                         label = t(item),
                         selected = item == category,
                         onClick = { category = item },
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(10.dp))
         }
         if (loading && playlists.isEmpty()) {
             item { CenterLoading() }
@@ -1443,27 +1674,27 @@ private fun ExploreScreen(env: PinelyEnv) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(
                             MaterialTheme.colorScheme.onSurface
                                 .copy(alpha = 0.04f),
                         )
                         .clickable { env.openPlaylist(toplist.toPlaylist()) }
-                        .padding(10.dp),
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RemoteCover(
                         url = toplist.coverUrl,
-                        modifier = Modifier.size(110.dp),
-                        cornerRadius = 14.dp,
+                        modifier = Modifier.size(80.dp),
+                        cornerRadius = 10.dp,
                         shadowElevation = 0.dp,
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = toplist.name,
-                            fontSize = 14.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -1475,7 +1706,7 @@ private fun ExploreScreen(env: PinelyEnv) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = frequency,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     color = MaterialTheme.colorScheme
                                         .onSurfaceVariant.copy(alpha = 0.7f),
                                     maxLines = 1,
@@ -1487,7 +1718,7 @@ private fun ExploreScreen(env: PinelyEnv) {
                                 Text(
                                     text = "${index + 1}. ${preview.first}" +
                                         " - ${preview.second}",
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     color = MaterialTheme.colorScheme
                                         .onSurfaceVariant,
                                     maxLines = 1,
@@ -1496,7 +1727,7 @@ private fun ExploreScreen(env: PinelyEnv) {
                             }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
             }
         } else {
             items(
@@ -1506,11 +1737,11 @@ private fun ExploreScreen(env: PinelyEnv) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     row.forEach { playlist ->
-                        PlaylistCard(
+                        CompactPlaylistCard(
                             playlist = playlist,
                             modifier = Modifier.weight(1f),
                             onClick = { env.openPlaylist(playlist) },
@@ -1520,7 +1751,7 @@ private fun ExploreScreen(env: PinelyEnv) {
                         Spacer(Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
         item { Spacer(Modifier.height(BottomBarSpace)) }
@@ -1583,13 +1814,13 @@ private fun RoamScreen(env: PinelyEnv) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp),
             horizontalArrangement = Arrangement.End,
         ) {
             GlassPill(cornerRadius = 50.dp) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
                 ) {
                     Box {
                         Row(
@@ -1597,18 +1828,18 @@ private fun RoamScreen(env: PinelyEnv) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { modeMenuOpen = true }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
                         ) {
                             Text(
                                 text = t(env.roamMode),
-                                fontSize = 16.sp,
+                                fontSize = 13.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(Modifier.width(4.dp))
                             PinelyIcon(
                                 glyph = PinelyGlyph.ChevronDown,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 17.dp,
+                                size = 14.dp,
                             )
                         }
                         DropdownMenu(
@@ -1623,7 +1854,7 @@ private fun RoamScreen(env: PinelyEnv) {
                                             PinelyIcon(
                                                 glyph = PinelyGlyph.Check,
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                size = 17.dp,
+                                                size = 15.dp,
                                             )
                                         }
                                     } else {
@@ -1643,18 +1874,18 @@ private fun RoamScreen(env: PinelyEnv) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { platformMenuOpen = true }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
                         ) {
                             Text(
                                 text = t(env.roamPlatform.displayName),
-                                fontSize = 16.sp,
+                                fontSize = 13.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(Modifier.width(5.dp))
                             PinelyIcon(
                                 glyph = PinelyGlyph.Swap,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 19.dp,
+                                size = 15.dp,
                             )
                         }
                         DropdownMenu(
@@ -1669,7 +1900,7 @@ private fun RoamScreen(env: PinelyEnv) {
                                             PinelyIcon(
                                                 glyph = PinelyGlyph.Check,
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                size = 17.dp,
+                                                size = 15.dp,
                                             )
                                         }
                                     } else {
@@ -1693,16 +1924,16 @@ private fun RoamScreen(env: PinelyEnv) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             // 中央大灰圆角卡：正在漫游时显示当前封面，否则漫游图标。
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.72f)
+                    .fillMaxWidth(0.60f)
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1711,40 +1942,41 @@ private fun RoamScreen(env: PinelyEnv) {
                     RemoteCover(
                         url = roamCoverUrl,
                         modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 26.dp,
+                        cornerRadius = 20.dp,
                         shadowElevation = 0.dp,
                     )
                 } else {
                     PinelyIcon(
                         glyph = PinelyGlyph.RoamOutline,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        size = 84.dp,
+                        size = 60.dp,
                     )
                 }
             }
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = currentTrack?.title?.takeIf { roaming } ?: t("私人漫游"),
-                fontSize = 27.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = if (roaming) {
                     currentTrack?.artists?.ifBlank { t("正在漫游") } ?: t("正在漫游")
                 } else {
                     t("根据你的口味漫游好音乐")
                 },
-                style = MaterialTheme.typography.bodyLarge,
+                fontSize = 13.5.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(12.dp))
             // 蓝色例外：漫游开始/暂停按钮。
             Button(
                 onClick = {
@@ -1756,8 +1988,8 @@ private fun RoamScreen(env: PinelyEnv) {
                     contentColor = Color.White,
                 ),
                 modifier = Modifier
-                    .width(196.dp)
-                    .height(58.dp)
+                    .width(156.dp)
+                    .height(42.dp)
                     .shadow(
                         elevation = 12.dp,
                         shape = RoundedCornerShape(50),
@@ -1767,9 +1999,9 @@ private fun RoamScreen(env: PinelyEnv) {
                 PinelyIcon(
                     glyph = if (roaming) PinelyGlyph.Pause else PinelyGlyph.Wave,
                     color = Color.White,
-                    size = 22.dp,
+                    size = 18.dp,
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = when {
                         starting -> t("正在准备…")
@@ -1777,7 +2009,7 @@ private fun RoamScreen(env: PinelyEnv) {
                         currentTrack != null -> t("继续漫游")
                         else -> t("开始漫游")
                     },
-                    fontSize = 18.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -1790,41 +2022,449 @@ private fun RoamScreen(env: PinelyEnv) {
 // 搜索（圆钮进入，不是 tab）
 // ---------------------------------------------------------------------------
 
+/** 搜索分类，照 iOS PlatformSearchCategory / SearchViewModel.Tab 五档。 */
+private enum class SearchCategory(val label: String) {
+    ALL("综合"),
+    SONGS("单曲"),
+    ARTISTS("歌手"),
+    ALBUMS("专辑"),
+    PLAYLISTS("歌单"),
+}
+
+private data class SearchArtist(
+    val id: String,
+    val name: String,
+    val avatarUrl: String? = null,
+)
+
+private data class CategorizedSearchResults(
+    val tracks: List<Track> = emptyList(),
+    val artists: List<SearchArtist> = emptyList(),
+    val albums: List<Playlist> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+) {
+    /** Empty means the bucket this tab shows; 综合 needs all four empty. */
+    fun isEmptyFor(category: SearchCategory): Boolean = when (category) {
+        SearchCategory.ALL ->
+            tracks.isEmpty() && artists.isEmpty() &&
+                albums.isEmpty() && playlists.isEmpty()
+        SearchCategory.SONGS -> tracks.isEmpty()
+        SearchCategory.ARTISTS -> artists.isEmpty()
+        SearchCategory.ALBUMS -> albums.isEmpty()
+        SearchCategory.PLAYLISTS -> playlists.isEmpty()
+    }
+}
+
+/**
+ * One categorized search on one platform. QQ/汽水 go through their
+ * data-layer searchCategory (risk-filter retry / smartbox / status
+ * checks live there and throw plain-language errors); 网易云 has no
+ * category entry in the data layer, so 歌手/专辑/歌单 read the same
+ * /cloudsearch/pc iOS NeteaseAPI.search uses (type 100/10/1000),
+ * while 单曲 keeps the proven client.search chain.
+ */
+private suspend fun fetchCategorizedSearch(
+    env: PinelyEnv,
+    neteaseWeb: NeteaseWebClient,
+    platform: MusicPlatform,
+    category: SearchCategory,
+    keyword: String,
+): CategorizedSearchResults {
+    val client = env.clients[platform]
+        ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+    return when (platform) {
+        MusicPlatform.QQ -> {
+            val qq = client as? QQPlatformClientImpl
+                ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+            val result = qq.searchCategory(
+                keyword,
+                when (category) {
+                    SearchCategory.ALL -> QQSearchCategory.ALL
+                    SearchCategory.SONGS -> QQSearchCategory.SONGS
+                    SearchCategory.ARTISTS -> QQSearchCategory.ARTISTS
+                    SearchCategory.ALBUMS -> QQSearchCategory.ALBUMS
+                    SearchCategory.PLAYLISTS -> QQSearchCategory.PLAYLISTS
+                },
+            )
+            CategorizedSearchResults(
+                tracks = result.tracks,
+                artists = result.artists.map {
+                    SearchArtist(id = it.mid, name = it.name, avatarUrl = it.avatarUrl)
+                },
+                albums = result.albums,
+                playlists = result.playlists,
+            )
+        }
+        MusicPlatform.SODA -> {
+            val soda = client as? SodaPlatformClientImpl
+                ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+            val result = soda.searchCategory(
+                keyword,
+                when (category) {
+                    SearchCategory.ALL -> SodaSearchCategory.ALL
+                    SearchCategory.SONGS -> SodaSearchCategory.SONGS
+                    SearchCategory.ARTISTS -> SodaSearchCategory.ARTISTS
+                    SearchCategory.ALBUMS -> SodaSearchCategory.ALBUMS
+                    SearchCategory.PLAYLISTS -> SodaSearchCategory.PLAYLISTS
+                },
+            )
+            CategorizedSearchResults(
+                tracks = result.tracks,
+                artists = result.artists.map {
+                    SearchArtist(id = it.id, name = it.name, avatarUrl = it.avatarUrl)
+                },
+                albums = result.albums,
+                playlists = result.playlists,
+            )
+        }
+        MusicPlatform.NETEASE -> when (category) {
+            SearchCategory.SONGS ->
+                CategorizedSearchResults(tracks = client.search(keyword))
+            SearchCategory.ARTISTS -> CategorizedSearchResults(
+                artists = parseNeteaseSearchArtists(
+                    neteaseCloudSearch(neteaseWeb, keyword, type = 100, limit = 50),
+                ),
+            )
+            SearchCategory.ALBUMS -> CategorizedSearchResults(
+                albums = parseNeteaseSearchAlbums(
+                    neteaseCloudSearch(neteaseWeb, keyword, type = 10, limit = 50),
+                ),
+            )
+            SearchCategory.PLAYLISTS -> CategorizedSearchResults(
+                playlists = parseNeteaseSearchPlaylists(
+                    neteaseCloudSearch(neteaseWeb, keyword, type = 1000, limit = 50),
+                ),
+            )
+            // 综合 fans out like iOS (单曲12/歌手10/专辑10/歌单10);
+            // one dead part degrades to an empty shelf, all four dead
+            // is a real error, never a fake 没有找到.
+            SearchCategory.ALL -> coroutineScope {
+                val songs = async { runCatching { client.search(keyword).take(12) } }
+                val artists = async {
+                    runCatching {
+                        parseNeteaseSearchArtists(
+                            neteaseCloudSearch(neteaseWeb, keyword, type = 100, limit = 10),
+                        )
+                    }
+                }
+                val albums = async {
+                    runCatching {
+                        parseNeteaseSearchAlbums(
+                            neteaseCloudSearch(neteaseWeb, keyword, type = 10, limit = 10),
+                        )
+                    }
+                }
+                val playlists = async {
+                    runCatching {
+                        parseNeteaseSearchPlaylists(
+                            neteaseCloudSearch(neteaseWeb, keyword, type = 1000, limit = 10),
+                        )
+                    }
+                }
+                val songResult = songs.await()
+                val artistResult = artists.await()
+                val albumResult = albums.await()
+                val playlistResult = playlists.await()
+                val failures = listOf(
+                    songResult.exceptionOrNull(),
+                    artistResult.exceptionOrNull(),
+                    albumResult.exceptionOrNull(),
+                    playlistResult.exceptionOrNull(),
+                ).filterNotNull()
+                if (failures.size == 4) throw failures.first()
+                failures.forEach {
+                    Log.w(TAG, "网易云综合搜索分项失败，该分项暂空", it)
+                }
+                CategorizedSearchResults(
+                    tracks = songResult.getOrDefault(emptyList()),
+                    artists = artistResult.getOrDefault(emptyList()),
+                    albums = albumResult.getOrDefault(emptyList()),
+                    playlists = playlistResult.getOrDefault(emptyList()),
+                )
+            }
+        }
+    }
+}
+
+/** iOS NeteaseAPI.search: eapi /cloudsearch/pc, returns the result object. */
+private suspend fun neteaseCloudSearch(
+    web: NeteaseWebClient,
+    keyword: String,
+    type: Int,
+    limit: Int,
+): JSONObject = web.eapi(
+    "/cloudsearch/pc",
+    mapOf(
+        "s" to keyword,
+        "type" to type,
+        "limit" to limit,
+        "offset" to 0,
+        "total" to true,
+    ),
+).optJSONObject("result") ?: JSONObject()
+
+private fun parseNeteaseSearchArtists(result: JSONObject): List<SearchArtist> {
+    val array = result.optJSONArray("artists") ?: return emptyList()
+    return buildList {
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optLong("id", 0L)
+            val name = item.optString("name")
+            if (id <= 0L || name.isBlank()) continue
+            add(
+                SearchArtist(
+                    id = id.toString(),
+                    name = name,
+                    avatarUrl = item.optString("picUrl").takeIf { it.isNotBlank() }
+                        ?: item.optString("img1v1Url").takeIf { it.isNotBlank() },
+                ),
+            )
+        }
+    }
+}
+
+private fun parseNeteaseSearchAlbums(result: JSONObject): List<Playlist> {
+    val array = result.optJSONArray("albums") ?: return emptyList()
+    return buildList {
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optLong("id", 0L)
+            if (id <= 0L) continue
+            val artistName = item.optJSONObject("artist")?.optString("name")
+                ?.takeIf { it.isNotBlank() }
+                ?: item.optJSONArray("artists")?.optJSONObject(0)
+                    ?.optString("name")?.takeIf { it.isNotBlank() }
+            add(
+                Playlist(
+                    // Same "album:<id>" ride-along as QQ/汽水 (iOS).
+                    id = "album:$id",
+                    platform = MusicPlatform.NETEASE,
+                    name = item.optString("name"),
+                    coverUrl = item.optString("picUrl").takeIf { it.isNotBlank() }
+                        ?: item.optString("blurPicUrl").takeIf { it.isNotBlank() },
+                    trackCount = item.optLong("size", 0L),
+                    description = artistName,
+                ),
+            )
+        }
+    }
+}
+
+private fun parseNeteaseSearchPlaylists(result: JSONObject): List<Playlist> {
+    val array = result.optJSONArray("playlists") ?: return emptyList()
+    return buildList {
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optLong("id", 0L)
+            if (id <= 0L) continue
+            add(
+                Playlist(
+                    id = id.toString(),
+                    platform = MusicPlatform.NETEASE,
+                    name = item.optString("name"),
+                    coverUrl = item.optString("coverImgUrl").takeIf { it.isNotBlank() }
+                        ?: item.optString("picUrl").takeIf { it.isNotBlank() },
+                    trackCount = item.optLong("trackCount", 0L),
+                    playCount = item.optLong("playCount", 0L),
+                    description = item.optString("description")
+                        .takeIf { it.isNotBlank() },
+                ),
+            )
+        }
+    }
+}
+
+/** Artist tap: that artist's tracks on the same platform (iOS artist page). */
+private suspend fun fetchArtistTracks(
+    env: PinelyEnv,
+    platform: MusicPlatform,
+    artist: SearchArtist,
+): List<Track> {
+    val client = env.clients[platform]
+        ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+    return when (platform) {
+        MusicPlatform.QQ -> {
+            val qq = client as? QQPlatformClientImpl
+                ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+            qq.artistTracks(
+                QQArtist(mid = artist.id, name = artist.name, avatarUrl = artist.avatarUrl),
+            )
+        }
+        MusicPlatform.SODA -> {
+            val soda = client as? SodaPlatformClientImpl
+                ?: throw NotConnectedException(t("%@搜索暂未接通", t(platform.displayName)))
+            soda.artistTracks(
+                SodaArtist(id = artist.id, name = artist.name, avatarUrl = artist.avatarUrl),
+            )
+        }
+        MusicPlatform.NETEASE -> {
+            val tracks = client.search(artist.name)
+            val mine = tracks.filter {
+                it.artists.contains(artist.name, ignoreCase = true)
+            }
+            mine.ifEmpty { tracks }
+        }
+    }
+}
+
+/** 紧凑分区标题：标题+右箭头整行可点（iOS SectionHeader），18sp→16sp。 */
+@Composable
+private fun SearchSectionHeader(title: String, onSeeAll: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSeeAll)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.width(3.dp))
+        PinelyIcon(
+            glyph = PinelyGlyph.ChevronRight,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            size = 13.dp,
+        )
+    }
+}
+
+/** 紧凑歌手卡：圆头像+名字（iOS 128 圆图 → 72，名字 13→12.5）。 */
+@Composable
+private fun SearchArtistCard(
+    artist: SearchArtist,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AvatarImage(url = artist.avatarUrl, size = 72.dp)
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = artist.name,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 @Composable
 private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val neteaseWeb = remember { NeteaseWebClient(context) }
     var query by remember { mutableStateOf("") }
     var platform by remember { mutableStateOf(env.commonPlatform) }
-    var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var category by remember { mutableStateOf(SearchCategory.ALL) }
+    var results by remember { mutableStateOf<CategorizedSearchResults?>(null) }
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
-    var searched by remember { mutableStateOf(false) }
+    var searchedKeyword by remember { mutableStateOf<String?>(null) }
+    var artistView by remember { mutableStateOf<SearchArtist?>(null) }
+    var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var artistLoading by remember { mutableStateOf(false) }
+    var artistError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // Non-empty results per 平台+分类+关键词 (iOS cache): switching
+    // back is instant; errors and empties are never cached, so a
+    // retry or a platform switch always re-asks the platform.
+    val cache = remember { mutableMapOf<String, CategorizedSearchResults>() }
+    var generation by remember { mutableIntStateOf(0) }
+    var artistGeneration by remember { mutableIntStateOf(0) }
 
-    fun runSearch() {
+    fun runSearch(
+        targetPlatform: MusicPlatform = platform,
+        targetCategory: SearchCategory = category,
+    ) {
+        artistView = null
+        artistGeneration += 1
+        artistLoading = false
         val keyword = query.trim()
-        if (keyword.isEmpty() || searching) return
-        scope.launch {
-            searching = true
+        if (keyword.isEmpty()) return
+        val ticket = ++generation
+        val cacheKey = "${targetPlatform.name}|${targetCategory.name}|$keyword"
+        cache[cacheKey]?.let { cached ->
+            results = cached
             searchError = null
-            searched = true
-            val client = env.clients[platform]
-            if (client == null) {
-                results = emptyList()
-                searchError = t("%@搜索暂未接通", t(platform.displayName))
-            } else {
-                runCatching { client.search(keyword) }
-                    .onSuccess { tracks -> results = tracks }
-                    .onFailure { error ->
-                        results = emptyList()
-                        searchError = if (error is NotConnectedException) {
-                            error.message ?: t("%@搜索暂未接通", t(platform.displayName))
-                        } else {
-                            humanError(t("搜索失败，请稍后重试"), error)
-                        }
-                    }
-            }
+            searchedKeyword = keyword
             searching = false
+            return
         }
+        searching = true
+        searchError = null
+        searchedKeyword = keyword
+        scope.launch {
+            runCatching {
+                fetchCategorizedSearch(
+                    env, neteaseWeb, targetPlatform, targetCategory, keyword,
+                )
+            }.onSuccess { fetched ->
+                if (ticket != generation) return@onSuccess
+                results = fetched
+                if (!fetched.isEmptyFor(targetCategory)) {
+                    cache[cacheKey] = fetched
+                }
+            }.onFailure { error ->
+                if (ticket != generation) return@onFailure
+                results = null
+                // Data layer throws plain Chinese (风控/状态码人话);
+                // humanError keeps the raw error in the log and
+                // userFacingMessage lets the human sentence through
+                // while English internals stay behind the fallback.
+                searchError = if (error is NotConnectedException) {
+                    error.message ?: t("%@搜索暂未接通", t(targetPlatform.displayName))
+                } else {
+                    userFacingMessage(
+                        error,
+                        humanError(t("搜索失败，请稍后重试"), error),
+                    )
+                }
+            }
+            if (ticket == generation) searching = false
+        }
+    }
+
+    fun openArtist(artist: SearchArtist) {
+        val ticket = ++artistGeneration
+        artistView = artist
+        artistTracks = emptyList()
+        artistError = null
+        artistLoading = true
+        val artistPlatform = platform
+        scope.launch {
+            runCatching { fetchArtistTracks(env, artistPlatform, artist) }
+                .onSuccess { tracks ->
+                    if (ticket != artistGeneration) return@onSuccess
+                    artistTracks = tracks
+                }
+                .onFailure { error ->
+                    if (ticket != artistGeneration) return@onFailure
+                    artistError = userFacingMessage(
+                        error,
+                        humanError(t("搜索失败，请稍后重试"), error),
+                    )
+                }
+            if (ticket == artistGeneration) artistLoading = false
+        }
+    }
+
+    BackHandler(enabled = artistView != null) {
+        artistView = null
+        artistGeneration += 1
+        artistLoading = false
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1833,7 +2473,7 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(horizontal = 18.dp, vertical = 13.dp),
@@ -1842,13 +2482,13 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
             PinelyIcon(
                 glyph = PinelyGlyph.Search,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                size = 20.dp,
+                size = 18.dp,
             )
             Spacer(Modifier.width(10.dp))
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
-                        text = t("搜索歌曲、歌手"),
+                        text = t("搜索歌曲、歌手、专辑、歌单"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1870,23 +2510,34 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable { query = "" }
+                        .clickable {
+                            query = ""
+                            generation += 1
+                            artistGeneration += 1
+                            searching = false
+                            results = null
+                            searchError = null
+                            searchedKeyword = null
+                            artistView = null
+                            artistLoading = false
+                        }
                         .padding(4.dp),
                 ) {
                     PinelyIcon(
                         glyph = PinelyGlyph.Close,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 16.dp,
+                        size = 15.dp,
                     )
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
-        // 平台分段选择：选中白胶囊。
+        // 平台分段选择：选中白胶囊。切平台立刻用当前关键词重搜，
+        // 不再清空成空屏让用户误判搜索坏了。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(4.dp),
@@ -1905,10 +2556,10 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
                             },
                         )
                         .clickable {
-                            platform = item
-                            results = emptyList()
-                            searchError = null
-                            searched = false
+                            if (item != platform) {
+                                platform = item
+                                runSearch(targetPlatform = item)
+                            }
                         }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
@@ -1922,54 +2573,327 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
                 }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        // 分类分段：综合/单曲/歌手/专辑/歌单（iOS 五档），紧凑一号。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(4.dp),
+        ) {
+            SearchCategory.entries.forEach { item ->
+                val isSelected = item == category
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .clickable {
+                            if (item != category) {
+                                category = item
+                                runSearch(targetCategory = item)
+                            }
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = t(item.label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        val currentArtist = artistView
+        val currentResults = results
         when {
+            currentArtist != null -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable {
+                                artistView = null
+                                artistGeneration += 1
+                                artistLoading = false
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PinelyIcon(
+                            glyph = PinelyGlyph.ChevronLeft,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            size = 16.dp,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    AvatarImage(url = currentArtist.avatarUrl, size = 34.dp)
+                    Spacer(Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentArtist.name,
+                            fontSize = 15.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (artistTracks.isNotEmpty()) {
+                            Text(
+                                text = t("%lld 首", artistTracks.size),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                when {
+                    artistLoading -> CenterLoading()
+                    artistError != null -> LoadErrorHint(
+                        text = artistError ?: t("搜索失败，请稍后重试"),
+                        onRetry = { openArtist(currentArtist) },
+                    )
+                    artistTracks.isEmpty() -> EmptyHint(t("没有找到相关结果"))
+                    else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(
+                            artistTracks,
+                            key = { _, track -> "artist-${track.key}" },
+                        ) { index, track ->
+                            TrackRow(
+                                track = track,
+                                isCurrent = env.currentKey == track.key,
+                                isFavorite = track.key in env.favoriteKeys,
+                                loading = env.loadingKey == track.key,
+                                onClick = { env.play(artistTracks, index) },
+                                onFavorite = { env.toggleFavorite(track) },
+                            )
+                        }
+                        item { Spacer(Modifier.height(BottomBarSpace)) }
+                    }
+                }
+            }
             searching -> CenterLoading()
             searchError != null -> LoadErrorHint(
                 text = searchError ?: t("搜索失败，请稍后重试"),
                 onRetry = { runSearch() },
             )
-            results.isNotEmpty() -> {
-                Text(
-                    text = t("%lld 首", results.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp),
-                )
+            currentResults != null &&
+                !currentResults.isEmptyFor(category) -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(
-                        results,
-                        key = { _, track -> "search-${track.key}" },
-                    ) { index, track ->
-                        TrackRow(
-                            track = track,
-                            isCurrent = env.currentKey == track.key,
-                            isFavorite = track.key in env.favoriteKeys,
-                            loading = env.loadingKey == track.key,
-                            onClick = { env.play(results, index) },
-                            onFavorite = { env.toggleFavorite(track) },
-                        )
+                    when (category) {
+                        SearchCategory.ALL -> {
+                            if (currentResults.tracks.isNotEmpty()) {
+                                item {
+                                    SearchSectionHeader(t("单曲")) {
+                                        category = SearchCategory.SONGS
+                                        runSearch(targetCategory = SearchCategory.SONGS)
+                                    }
+                                }
+                                itemsIndexed(
+                                    currentResults.tracks.take(6),
+                                    key = { _, track -> "search-${track.key}" },
+                                ) { index, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isCurrent = env.currentKey == track.key,
+                                        isFavorite = track.key in env.favoriteKeys,
+                                        loading = env.loadingKey == track.key,
+                                        onClick = {
+                                            env.play(currentResults.tracks, index)
+                                        },
+                                        onFavorite = { env.toggleFavorite(track) },
+                                    )
+                                }
+                            }
+                            if (currentResults.artists.isNotEmpty()) {
+                                item {
+                                    SearchSectionHeader(t("歌手")) {
+                                        category = SearchCategory.ARTISTS
+                                        runSearch(targetCategory = SearchCategory.ARTISTS)
+                                    }
+                                }
+                                item {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        items(
+                                            currentResults.artists.take(8),
+                                            key = { "artist-${it.id}" },
+                                        ) { artist ->
+                                            SearchArtistCard(
+                                                artist = artist,
+                                                modifier = Modifier.width(84.dp),
+                                                onClick = { openArtist(artist) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (currentResults.albums.isNotEmpty()) {
+                                item {
+                                    SearchSectionHeader(t("专辑")) {
+                                        category = SearchCategory.ALBUMS
+                                        runSearch(targetCategory = SearchCategory.ALBUMS)
+                                    }
+                                }
+                                item {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(
+                                            currentResults.albums.take(8),
+                                            key = { "album-${it.platform}-${it.id}" },
+                                        ) { album ->
+                                            CompactPlaylistCard(
+                                                playlist = album,
+                                                modifier = Modifier.width(128.dp),
+                                                showTrackCount = true,
+                                                subtitle = album.description,
+                                                onClick = { env.openPlaylist(album) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (currentResults.playlists.isNotEmpty()) {
+                                item {
+                                    SearchSectionHeader(t("歌单")) {
+                                        category = SearchCategory.PLAYLISTS
+                                        runSearch(targetCategory = SearchCategory.PLAYLISTS)
+                                    }
+                                }
+                                item {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        items(
+                                            currentResults.playlists.take(8),
+                                            key = { "playlist-${it.platform}-${it.id}" },
+                                        ) { playlist ->
+                                            CompactPlaylistCard(
+                                                playlist = playlist,
+                                                modifier = Modifier.width(128.dp),
+                                                showTrackCount = true,
+                                                onClick = { env.openPlaylist(playlist) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SearchCategory.SONGS -> {
+                            item {
+                                Text(
+                                    text = t("%lld 首", currentResults.tracks.size),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        start = 20.dp, top = 14.dp, bottom = 6.dp,
+                                    ),
+                                )
+                            }
+                            itemsIndexed(
+                                currentResults.tracks,
+                                key = { _, track -> "search-${track.key}" },
+                            ) { index, track ->
+                                TrackRow(
+                                    track = track,
+                                    isCurrent = env.currentKey == track.key,
+                                    isFavorite = track.key in env.favoriteKeys,
+                                    loading = env.loadingKey == track.key,
+                                    onClick = { env.play(currentResults.tracks, index) },
+                                    onFavorite = { env.toggleFavorite(track) },
+                                )
+                            }
+                        }
+                        SearchCategory.ARTISTS -> {
+                            item { Spacer(Modifier.height(10.dp)) }
+                            itemsIndexed(
+                                currentResults.artists.chunked(3),
+                                key = { index, _ -> "artists-row-$index" },
+                            ) { _, rowArtists ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    rowArtists.forEach { artist ->
+                                        SearchArtistCard(
+                                            artist = artist,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { openArtist(artist) },
+                                        )
+                                    }
+                                    for (i in rowArtists.size until 3) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                        SearchCategory.ALBUMS, SearchCategory.PLAYLISTS -> {
+                            val covers = if (category == SearchCategory.ALBUMS) {
+                                currentResults.albums
+                            } else {
+                                currentResults.playlists
+                            }
+                            item { Spacer(Modifier.height(10.dp)) }
+                            itemsIndexed(
+                                covers.chunked(3),
+                                key = { index, _ -> "covers-row-$index" },
+                            ) { _, rowCovers ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    rowCovers.forEach { cover ->
+                                        CompactPlaylistCard(
+                                            playlist = cover,
+                                            modifier = Modifier.weight(1f),
+                                            showTrackCount = true,
+                                            subtitle = if (
+                                                category == SearchCategory.ALBUMS
+                                            ) {
+                                                cover.description
+                                            } else {
+                                                null
+                                            },
+                                            onClick = { env.openPlaylist(cover) },
+                                        )
+                                    }
+                                    for (i in rowCovers.size until 3) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                     }
                     item { Spacer(Modifier.height(BottomBarSpace)) }
                 }
             }
-            searched -> Column {
-                EmptyHint(t("没搜到，换个关键词试试"))
-                val hasSearchPlugin = env.pluginManager.plugins.value.any {
-                    it.isEnabled &&
-                        PluginCapability.SEARCH in it.manifest.capabilities
-                }
-                if (!hasSearchPlugin) {
-                    Text(
-                        text = t("还没有启用支持搜索的插件平台"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 32.dp),
-                    )
-                }
-            }
+            searchedKeyword != null -> EmptyHint(t("没有找到相关结果"))
             else -> Column {
                 EmptyHint(t("探索海量华语流行与经典音乐"))
                 Text(
@@ -1979,7 +2903,7 @@ private fun SearchScreen(env: PinelyEnv, onBack: () -> Unit) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp),
+                        .padding(horizontal = 24.dp),
                 )
             }
         }
@@ -1999,7 +2923,67 @@ private fun MineScreen(env: PinelyEnv) {
     val recent = remember(env.currentKey) { env.store.recentPlays() }
     val nickname = activeSlot?.displayName ?: env.profile?.nickname
     val avatarUrl = activeSlot?.customAvatarUri ?: activeSlot?.avatarUrl ?: env.profile?.avatarUrl
-    val isVip = (env.profile?.vipType ?: 0L) > 0L
+    // Membership badge for the displayed account (iOS: badge follows the
+    // header account, gated by 设置 → 显示会员标识）. Level comes from the
+    // platform (NetEase vip/info redVipLevel, QQ vip_login_base, Soda
+    // profile); profile vipType alone only proves 黑胶VIP/SVIP, no level).
+    var membership by remember(activeSlot?.platform, activeSlot?.id, env.profile?.userId) {
+        mutableStateOf<MembershipBadgeInfo?>(
+            when (activeSlot?.platform) {
+                MusicPlatform.QQ -> (env.clients[MusicPlatform.QQ] as? QQPlatformClientImpl)
+                    ?.membership()?.let { qq ->
+                        MembershipBadgeInfo(
+                            when (qq.kind) {
+                                QQMembership.SVIP -> MembershipKind.QQ_SVIP
+                                QQMembership.LUXURY_GREEN_DIAMOND ->
+                                    MembershipKind.QQ_LUXURY_GREEN_DIAMOND
+                                QQMembership.GREEN_DIAMOND -> MembershipKind.QQ_GREEN_DIAMOND
+                            },
+                            qq.level,
+                        )
+                    }
+                MusicPlatform.SODA -> null
+                else -> MembershipBadgeInfo.netease(env.profile?.vipType ?: 0L)
+            },
+        )
+    }
+    LaunchedEffect(activeSlot?.platform, activeSlot?.id, env.profile?.userId) {
+        when (activeSlot?.platform) {
+            MusicPlatform.QQ -> {
+                val qq = env.clients[MusicPlatform.QQ] as? QQPlatformClientImpl
+                if (membership == null && qq != null) {
+                    runCatching { qq.refreshProfile() }.getOrNull()?.membership?.let { info ->
+                        membership = MembershipBadgeInfo(
+                            when (info.kind) {
+                                QQMembership.SVIP -> MembershipKind.QQ_SVIP
+                                QQMembership.LUXURY_GREEN_DIAMOND ->
+                                    MembershipKind.QQ_LUXURY_GREEN_DIAMOND
+                                QQMembership.GREEN_DIAMOND -> MembershipKind.QQ_GREEN_DIAMOND
+                            },
+                            info.level,
+                        )
+                    }
+                }
+            }
+            MusicPlatform.SODA -> {
+                val soda = env.clients[MusicPlatform.SODA] as? SodaPlatformClientImpl
+                runCatching { soda?.accountProfile() }.getOrNull()?.let { profile ->
+                    if (profile.isVip || (profile.vipLevel ?: 0) > 0) {
+                        membership = MembershipBadgeInfo(
+                            MembershipKind.SODA_VIP, profile.vipLevel,
+                        )
+                    }
+                }
+            }
+            else -> {
+                // NetEase (or no slot but a NetEase profile): level from
+                // vip/info; keep the vipType fallback when it has no answer.
+                if (env.profile != null) {
+                    env.repository.vipMembership()?.let { membership = it }
+                }
+            }
+        }
+    }
     // 我的歌单 follows 常用音乐软件 (display only, iOS rule).
     var platformPlaylists by remember(env.commonPlatform) {
         mutableStateOf<List<Playlist>>(emptyList())
@@ -2035,12 +3019,12 @@ private fun MineScreen(env: PinelyEnv) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp),
                 horizontalArrangement = Arrangement.End,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(34.dp)
                         .shadow(elevation = 6.dp, shape = CircleShape, clip = false)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
@@ -2055,64 +3039,56 @@ private fun MineScreen(env: PinelyEnv) {
                     PinelyIcon(
                         glyph = PinelyGlyph.Gear,
                         color = MaterialTheme.colorScheme.onSurface,
-                        size = 25.dp,
+                        size = 19.dp,
                     )
                 }
             }
             LargeTitleHeader(title = t("我的"))
         }
         item {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(10.dp))
             // 账号大卡：圆头像 + 昵称 + SVIP 金徽章 + 下拉箭头。
             GroupedCard {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = env.openAccounts)
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AvatarImage(url = avatarUrl, size = 66.dp)
-                    Spacer(Modifier.width(16.dp))
+                    AvatarImage(url = avatarUrl, size = 44.dp)
+                    Spacer(Modifier.width(10.dp))
                     if (nickname != null) {
+                      Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
                         Text(
                             text = nickname,
-                            fontSize = 20.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (isVip && env.settings.showMembershipBadge) {
-                            Spacer(Modifier.width(9.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(PinelyColors.VipGold)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "◆ SVIP",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                )
-                            }
+                        val badge = membership
+                        if (badge != null && env.settings.showMembershipBadge) {
+                            Spacer(Modifier.width(6.dp))
+                            MembershipBadge(info = badge)
                         }
+                      }
                         Spacer(Modifier.width(8.dp))
                         PinelyIcon(
                             glyph = PinelyGlyph.ChevronDown,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 19.dp,
+                            size = 15.dp,
                         )
-                        Spacer(Modifier.weight(1f))
                     } else {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = t("未登录"),
-                                fontSize = 20.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -2127,14 +3103,14 @@ private fun MineScreen(env: PinelyEnv) {
                         PinelyIcon(
                             glyph = PinelyGlyph.ChevronRight,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            size = 19.dp,
+                            size = 15.dp,
                         )
                     }
                 }
             }
         }
         item {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(10.dp))
             // 资料库 / 已下载：白卡蓝图标（蓝色例外）。
             GroupedCard {
                 MenuRow(
@@ -2159,10 +3135,10 @@ private fun MineScreen(env: PinelyEnv) {
         item {
             Text(
                 text = t("我的音乐"),
-                fontSize = 17.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 18.dp, top = 14.dp, bottom = 6.dp),
             )
             GroupedCard {
                 MenuRow(
@@ -2180,7 +3156,6 @@ private fun MineScreen(env: PinelyEnv) {
                 MenuRow(
                     glyph = PinelyGlyph.Weave,
                     title = t("我的歌单"),
-                    subtitle = t(env.commonPlatform.displayName),
                     onClick = {
                         env.openSubPage(SubPage.LocalPlaylists)
                     },
@@ -2212,7 +3187,7 @@ private fun MineScreen(env: PinelyEnv) {
                 )
             }
         }
-        item { SectionHeader(title = t("我的歌单 · %@", t(env.commonPlatform.displayName))) }
+        item { CompactSectionHeader(title = t("我的歌单 · %@", t(env.commonPlatform.displayName))) }
         if (shownPlaylists.isEmpty()) {
             item {
                 when {
@@ -2232,20 +3207,22 @@ private fun MineScreen(env: PinelyEnv) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { env.openPlaylist(playlist) }
-                        .padding(horizontal = 20.dp, vertical = 9.dp),
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RemoteCover(
                         url = playlist.coverUrl,
-                        modifier = Modifier.size(56.dp),
-                        cornerRadius = 12.dp,
+                        modifier = Modifier.size(42.dp),
+                        cornerRadius = 9.dp,
                         shadowElevation = 3.dp,
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = playlist.name,
-                            style = MaterialTheme.typography.titleSmall,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2253,14 +3230,15 @@ private fun MineScreen(env: PinelyEnv) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = t("%lld 首 · 播放 %@", playlist.trackCount, formatPlayCount(playlist.playCount)),
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     PinelyIcon(
                         glyph = PinelyGlyph.ChevronRight,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        size = 18.dp,
+                        size = 14.dp,
                     )
                 }
             }
@@ -2275,6 +3253,18 @@ private fun MineScreen(env: PinelyEnv) {
 
 @Composable
 private fun TrackListScreen(env: PinelyEnv, route: TrackListRoute, onBack: () -> Unit) {
+    // 我喜欢的音乐 is the three-platform liked-playlist page (iOS
+    // LikedSongsView), not the device-local favorites list — a signed-in
+    // account with no local hearts yet must still see its platform list.
+    if (route.kind == TrackListKind.Favorites) {
+        LikedSongsPage(
+            store = env.store,
+            onBack = onBack,
+            play = env.play,
+            message = env.message,
+        )
+        return
+    }
     val favorites = remember(env.favoriteKeys) { env.store.favorites() }
     val recent = remember(env.currentKey) { env.store.recentPlays() }
     val tracks = when (route.kind) {
@@ -2306,13 +3296,13 @@ private fun TrackListScreen(env: PinelyEnv, route: TrackListRoute, onBack: () ->
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(onClick = env.refresh)
-                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
                     )
                 }
             }
         } else {
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
@@ -2327,7 +3317,7 @@ private fun TrackListScreen(env: PinelyEnv, route: TrackListRoute, onBack: () ->
                     PinelyIcon(
                         glyph = PinelyGlyph.Play,
                         color = MaterialTheme.colorScheme.onPrimary,
-                        size = 16.dp,
+                        size = 15.dp,
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(t("播放全部"))
@@ -2362,6 +3352,7 @@ private fun TrackListScreen(env: PinelyEnv, route: TrackListRoute, onBack: () ->
 
 @Composable
 private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () -> Unit) {
+    val context = LocalContext.current
     var tracks by remember(playlist.id, playlist.platform) {
         mutableStateOf<List<Track>>(emptyList())
     }
@@ -2387,12 +3378,31 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
         runCatching {
             when (playlist.platform) {
                 MusicPlatform.NETEASE -> {
-                    val id = playlist.id.toLongOrNull()
-                        ?: error(t("这个歌单暂时打不开"))
-                    val detail = env.repository.playlistDetail(id)
-                    detailName = detail.summary.name
-                    detailCover = detail.summary.coverImgUrl ?: detailCover
-                    detail.tracks.map { it.toTrack() }
+                    if (playlist.id.startsWith("album:")) {
+                        // Search 专辑 ride as "album:<id>" (iOS); the
+                        // album page reads /v1/album/<id> like the
+                        // player's album page.
+                        val albumId = playlist.id.removePrefix("album:")
+                            .toLongOrNull()
+                            ?: error(t("这个歌单暂时打不开"))
+                        val response = NeteaseWebClient(context)
+                            .weapi("/v1/album/$albumId")
+                        val album = response.optJSONObject("album")
+                        detailName = album?.optString("name")
+                            ?.takeIf { it.isNotBlank() } ?: detailName
+                        detailCover = album?.optString("picUrl")
+                            ?.takeIf { it.isNotBlank() } ?: detailCover
+                        NeteaseTrackJson.parseArray(
+                            response.optJSONArray("songs"),
+                        )
+                    } else {
+                        val id = playlist.id.toLongOrNull()
+                            ?: error(t("这个歌单暂时打不开"))
+                        val detail = env.repository.playlistDetail(id)
+                        detailName = detail.summary.name
+                        detailCover = detail.summary.coverImgUrl ?: detailCover
+                        detail.tracks.map { it.toTrack() }
+                    }
                 }
                 MusicPlatform.QQ -> {
                     val qq = env.clients[MusicPlatform.QQ] as? QQPlatformClientImpl
@@ -2418,22 +3428,27 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
         loading = false
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
         SubPageHeader(title = t("歌单"), onBack = onBack)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spacer(Modifier.height(12.dp))
                     Box {
                         RemoteCover(
                             url = detailCover,
-                            modifier = Modifier.size(216.dp),
-                            cornerRadius = 20.dp,
+                            modifier = Modifier.size(192.dp),
+                            cornerRadius = 16.dp,
                             shadowElevation = 12.dp,
                         )
                         PlayCountBadge(
@@ -2487,12 +3502,12 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            modifier = Modifier.weight(1f).height(46.dp),
                         ) {
                             PinelyIcon(
                                 glyph = PinelyGlyph.Play,
                                 color = MaterialTheme.colorScheme.onPrimary,
-                                size = 17.dp,
+                                size = 15.dp,
                             )
                             Spacer(Modifier.width(7.dp))
                             Text(t("播放全部"), style = MaterialTheme.typography.titleSmall)
@@ -2511,12 +3526,12 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             ),
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            modifier = Modifier.weight(1f).height(46.dp),
                         ) {
                             PinelyIcon(
                                 glyph = PinelyGlyph.Shuffle,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 19.dp,
+                                size = 17.dp,
                             )
                             Spacer(Modifier.width(7.dp))
                             Text(t("随机播放"), style = MaterialTheme.typography.titleSmall)
@@ -2538,7 +3553,7 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
                             glyph = PinelyGlyph.Search,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
-                            size = 18.dp,
+                            size = 16.dp,
                         )
                         Spacer(Modifier.width(8.dp))
                         Box(modifier = Modifier.weight(1f)) {
@@ -2576,7 +3591,7 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
                                     glyph = PinelyGlyph.Close,
                                     color = MaterialTheme.colorScheme
                                         .onSurfaceVariant,
-                                    size = 15.dp,
+                                    size = 14.dp,
                                 )
                             }
                         }
@@ -2616,7 +3631,7 @@ private fun PlaylistDetailScreen(env: PinelyEnv, playlist: Playlist, onBack: () 
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 32.dp, vertical = 6.dp),
+                                    .padding(horizontal = 24.dp, vertical = 6.dp),
                             )
                         }
                         LoadErrorHint(text = text, onRetry = env.refresh)
@@ -2709,6 +3724,7 @@ private fun SubPageContent(
         )
         SubPage.LocalPlaylists -> LocalPlaylistsPage(
             store = env.store, onBack = onBack, play = env.play, message = env.message,
+            openPlatformPlaylist = env.openPlaylist,
         )
         SubPage.Recent -> RecentPlaysPage(
             store = env.store,
@@ -2825,7 +3841,7 @@ private fun NeteaseQrLoginDialog(
                     val bitmap = remember(value) { qrCodeBitmap(value) }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
                             .padding(12.dp),
                     ) {
@@ -2880,20 +3896,22 @@ private fun MiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onExpand)
-                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteCover(
                 url = track.coverUrl,
-                modifier = Modifier.size(46.dp),
-                cornerRadius = 10.dp,
+                modifier = Modifier.size(34.dp),
+                cornerRadius = 8.dp,
                 shadowElevation = 2.dp,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title.ifBlank { t("未知歌曲") },
-                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2901,20 +3919,21 @@ private fun MiniPlayer(
                 Spacer(Modifier.height(1.dp))
                 Text(
                     text = track.artists.ifBlank { t(track.platform.displayName) },
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    lineHeight = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            MiniControl(glyph = PinelyGlyph.Prev, size = 26.dp, onClick = onPrevious)
+            MiniControl(glyph = PinelyGlyph.Prev, size = 19.dp, onClick = onPrevious)
             MiniControl(
                 glyph = if (isPlaying) PinelyGlyph.Pause else PinelyGlyph.Play,
-                size = 27.dp,
+                size = 21.dp,
                 dark = true,
                 onClick = onToggle,
             )
-            MiniControl(glyph = PinelyGlyph.Next, size = 26.dp, onClick = onNext)
+            MiniControl(glyph = PinelyGlyph.Next, size = 19.dp, onClick = onNext)
         }
     }
 }
@@ -2930,7 +3949,7 @@ private fun MiniControl(
         modifier = Modifier
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 9.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         PinelyIcon(
@@ -2955,7 +3974,7 @@ private fun PinelyTabBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(5.dp),
+                .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PinelyTab.entries.forEach { tab ->
@@ -2978,19 +3997,20 @@ private fun PinelyTabBar(
                             },
                         )
                         .clickable { onSelect(tab) }
-                        .padding(top = 7.dp, bottom = 6.dp),
+                        .padding(top = 4.dp, bottom = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PinelyIcon(
                         glyph = tab.glyph,
                         color = color,
-                        size = 26.dp,
+                        size = 20.dp,
                         cutout = MaterialTheme.colorScheme.surface,
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         text = t(tab.label),
-                        fontSize = 11.5.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         color = color,
                     )
@@ -3004,7 +4024,7 @@ private fun PinelyTabBar(
 private fun SearchRoundButton(active: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(64.dp)
+            .size(46.dp)
             .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
             .clip(CircleShape)
             .background(
@@ -3029,7 +4049,7 @@ private fun SearchRoundButton(active: Boolean, onClick: () -> Unit) {
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
-            size = 28.dp,
+            size = 20.dp,
         )
     }
 }
@@ -3131,11 +4151,11 @@ private fun PlayerBottomItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        PinelyIcon(glyph = glyph, color = color, size = 23.dp)
+        PinelyIcon(glyph = glyph, color = color, size = 20.dp)
         Spacer(Modifier.height(3.dp))
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = color)
     }
@@ -3227,19 +4247,19 @@ private fun PlayerQueueList(env: PinelyEnv) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (isCurrent) Color.White.copy(alpha = 0.14f) else Color.Transparent,
                         )
                         .clickable { env.play(queue, index) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isCurrent) {
                         PinelyIcon(
                             glyph = PinelyGlyph.Wave,
                             color = Color.White,
-                            size = 17.dp,
+                            size = 15.dp,
                             modifier = Modifier.width(24.dp),
                         )
                     } else {

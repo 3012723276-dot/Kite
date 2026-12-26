@@ -6,6 +6,7 @@ import dev.yuxinqiao.kumone.data.LyricLine
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.PlatformClient
 import dev.yuxinqiao.kumone.data.Playlist
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,14 +55,19 @@ class SodaPlatformClientImpl(context: Context) : PlatformClient {
      * without signing, so it is never used.)
      */
     suspend fun searchAll(keyword: String): SodaSearchResult = io {
-        val all = SodaParsers.parseSearch(searchData("all", keyword))
+        val query = keyword.trim()
+        if (query.isEmpty()) return@io SodaSearchResult()
+        val all = parseSearchChecked("all", query)
         var playlists = all.playlists
         try {
-            val more = SodaParsers.parseSearch(searchData("playlist", keyword))
+            val more = SodaParsers.parseSearch(searchData("playlist", query))
             val known = playlists.map { it.id }.toSet()
             playlists = playlists + more.playlists.filter { it.id !in known }
-        } catch (_: Exception) {
-            // Playlist top-up is best-effort; 综合 results already stand.
+        } catch (e: Exception) {
+            // Playlist top-up is best-effort; 综合 results already
+            // stand. Logged, not swallowed: a dead top-up every time
+            // is exactly the kind of thing the run log exists for.
+            RunLog.warn("qishui", "汽水综合搜索歌单补齐失败，保留综合结果", e)
         }
         all.copy(playlists = playlists)
     }
@@ -71,19 +77,105 @@ class SodaPlatformClientImpl(context: Context) : PlatformClient {
         keyword: String,
         category: SodaSearchCategory,
     ): SodaSearchResult = io {
+        val query = keyword.trim()
+        if (query.isEmpty()) return@io SodaSearchResult()
         when (category) {
             // 单曲 has no unsigned endpoint; it reads search/all's tracks.
             SodaSearchCategory.ALL, SodaSearchCategory.SONGS ->
-                SodaParsers.parseSearch(searchData("all", keyword))
+                parseSearchChecked("all", query)
             SodaSearchCategory.ARTISTS ->
-                SodaParsers.parseSearch(searchData("artist", keyword))
+                parseSearchChecked("artist", query)
             SodaSearchCategory.ALBUMS ->
-                SodaParsers.parseSearch(searchData("album", keyword))
+                parseSearchChecked("album", query)
             SodaSearchCategory.PLAYLISTS ->
-                SodaParsers.parseSearch(searchData("playlist", keyword))
+                parseSearchChecked("playlist", query)
         }
     }
 
+    /**
+     * Parse one search answer and tell a parser miss apart from a
+     * genuine no-match: when Luna sent rows of the requested kind
+     * (result_groups items carry meta.item_type) but the tolerant
+     * collector read none of them, that is a field-shape change, not
+     * "没有找到" — log the raw group shape and say so plainly instead
+     * of returning a fake empty that looks like the song does not
+     * exist. A truly empty answer (no groups / no matching kind)
+     * still returns empty.
+     */
+    private fun parseSearchChecked(path: String, keyword: String): SodaSearchResult {
+        val data = searchData(path, keyword)
+        val result = SodaParsers.parseSearch(data)
+        val wantedCount = when (path) {
+            "artist" -> result.artists.size
+            "album" -> result.albums.size
+            "playlist" -> result.playlists.size
+            else -> result.tracks.size
+        }
+        RunLog.info(
+            "qishui",
+            "汽水搜索完成（search/$path）：歌曲${result.tracks.size}、" +
+                "歌手${result.artists.size}、专辑${result.albums.size}、" +
+                "歌单${result.playlists.size}",
+        )
+        if (wantedCount > 0) return result
+        val wantedType = when (path) {
+            "artist" -> "artist"
+            "album" -> "album"
+            "playlist" -> "playlist"
+            else -> "track"
+        }
+        val groupShape = searchGroupShape(data)
+        if (groupShape.second.contains(wantedType)) {
+            RunLog.warn(
+                "qishui",
+                "汽水搜索解析为空但接口有数据（search/$path，期望类型=$wantedType，" +
+                    "分组=${groupShape.first}）",
+            )
+            // 综合 with other buckets filled still stands; only a
+            // wholly unparsed answer is an error, not a fake empty.
+            val anythingParsed = result.tracks.isNotEmpty() ||
+                result.artists.isNotEmpty() || result.albums.isNotEmpty() ||
+                result.playlists.isNotEmpty()
+            if (!anythingParsed) {
+                throw SodaException("汽水搜索结果没解析出来，请稍后重试")
+            }
+        }
+        return result
+    }
+
+    /** "tracks:4,artists:3" plus the set of meta.item_type values sent. */
+    private fun searchGroupShape(data: ByteArray): Pair<String, Set<String>> {
+        val root = SodaParsers.parseRoot(data) as? JSONObject
+            ?: return "无" to emptySet()
+        val groups = root.optJSONArray("result_groups") ?: return "无" to emptySet()
+        val shape = mutableListOf<String>()
+        val types = mutableSetOf<String>()
+        for (i in 0 until groups.length()) {
+            val group = groups.optJSONObject(i) ?: continue
+            val rows = group.optJSONArray("data")
+            shape += "${group.optString("id")}:${rows?.length() ?: 0}"
+            if (rows != null) {
+                for (j in 0 until rows.length()) {
+                    val itemType = rows.optJSONObject(j)
+                        ?.optJSONObject("meta")?.optString("item_type")
+                    if (!itemType.isNullOrEmpty()) types += itemType
+                }
+            }
+        }
+        return shape.joinToString(",").ifEmpty { "无" } to types
+    }
+
+    /**
+     * One search request, signed-in first (iOS shape), with one
+     * anonymous retry on any failure shape: empty body (Luna's
+     * signing gate), HTTP/network error, or an HTTP-200 body whose
+     * status_code is non-zero (expired session / risk gate — this
+     * used to parse as a silent empty result, because parseSearch
+     * never looked at status_code). Search is verified to answer
+     * unauthenticated, so the cookie-free retry escapes a poisoned
+     * session the same way iOS fetchAnonymous does for playback.
+     * Raw status detail goes to the log; the screen gets a sentence.
+     */
     private fun searchData(path: String, keyword: String): ByteArray {
         val url = http.apiUrl(
             "pc/search/$path",
@@ -96,7 +188,51 @@ class SodaPlatformClientImpl(context: Context) : PlatformClient {
                 "search_scene" to "",
             ),
         )
-        return http.get(url)
+        val firstError: Exception = try {
+            val data = http.get(url)
+            val code = SodaParsers.statusCode(data)
+            if (code == null || code == 0) return data
+            RunLog.warn(
+                "qishui",
+                "汽水搜索接口返回错误状态（search/$path，status_code=$code，" +
+                    "status_info=${SodaParsers.statusInfoMessage(data) ?: "无"}，" +
+                    "带登录态=${http.sessionCookieHeader() != null}），改用匿名请求重试一次",
+            )
+            SodaException(
+                "汽水搜索暂不可用：接口返回异常，可能需要先登录汽水音乐账号后重试",
+            )
+        } catch (e: Exception) {
+            RunLog.warn(
+                "qishui",
+                "汽水搜索请求失败（search/$path，带登录态=${http.sessionCookieHeader() != null}），" +
+                    "改用匿名请求重试一次",
+                e,
+            )
+            e
+        }
+        return try {
+            val data = http.getAnonymous(url)
+            val code = SodaParsers.statusCode(data)
+            if (code != null && code != 0) {
+                RunLog.warn(
+                    "qishui",
+                    "汽水搜索匿名重试仍返回错误状态（search/$path，status_code=$code，" +
+                        "status_info=${SodaParsers.statusInfoMessage(data) ?: "无"}）",
+                )
+                throw SodaException(
+                    "汽水搜索暂不可用：接口返回异常，可能需要先登录汽水音乐账号后重试",
+                )
+            }
+            RunLog.info("qishui", "汽水搜索匿名重试成功（search/$path）")
+            data
+        } catch (e: SodaException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn("qishui", "汽水搜索匿名重试也失败（search/$path）", e)
+            // The signed-in attempt's sentence is the more specific
+            // one (empty-body signing gate etc.); keep it.
+            throw firstError
+        }
     }
 
     // ---- playlists / library ----

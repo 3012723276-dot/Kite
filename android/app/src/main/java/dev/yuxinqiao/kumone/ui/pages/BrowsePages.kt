@@ -98,13 +98,13 @@ private fun LazyListScope.playlistShelf(
     if (title != null) item { SectionHeader(title = title) }
     item {
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(playlists, key = { "${it.platform}-${it.id}" }) { playlist ->
                 PlaylistCard(
                     playlist = playlist,
-                    modifier = Modifier.width(164.dp),
+                    modifier = Modifier.width(136.dp),
                     showTrackCount = playlist.platform != MusicPlatform.NETEASE,
                     onClick = { openPlaylist(playlist) },
                 )
@@ -120,18 +120,18 @@ private fun PlayAllRow(onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PinelyIcon(
             glyph = PinelyGlyph.Play,
             color = MaterialTheme.colorScheme.onSurface,
-            size = 20.dp,
+            size = 16.dp,
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = t("播放全部"),
-            fontSize = 17.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -201,7 +201,7 @@ fun QQBrowsePage(
             OutlinedTextField(
                 value = searchText,
                 onValueChange = { searchText = it },
-                placeholder = { Text(t("搜索QQ音乐歌单")) },
+                placeholder = { Text(t("搜索QQ音乐歌单"), fontSize = 14.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
@@ -224,10 +224,10 @@ fun QQBrowsePage(
                         }
                     },
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(11.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
             )
         }
         if (searching) {
@@ -256,34 +256,36 @@ fun QQBrowsePage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { selectedToplist = item }
-                        .padding(10.dp),
+                        .padding(9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RemoteCover(
                         url = item.coverUrl,
-                        modifier = Modifier.size(96.dp),
-                        cornerRadius = 14.dp,
+                        modifier = Modifier.size(76.dp),
+                        cornerRadius = 10.dp,
                         shadowElevation = 3.dp,
                     )
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = t(item.title),
-                            fontSize = 15.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         item.preview.forEachIndexed { index, line ->
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "${index + 1}. $line",
                                 style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -328,19 +330,19 @@ private fun QQToplistDetailPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RemoteCover(
                     url = toplist.coverUrl,
-                    modifier = Modifier.size(96.dp),
-                    cornerRadius = 14.dp,
+                    modifier = Modifier.size(76.dp),
+                    cornerRadius = 10.dp,
                     shadowElevation = 3.dp,
                 )
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = toplist.title,
-                    fontSize = 20.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -418,28 +420,28 @@ fun SodaScenesPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 row.forEach { item ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { selected = item }
-                            .padding(14.dp),
+                            .padding(12.dp),
                     ) {
                         PinelyIcon(
                             glyph = sceneGlyph(item.id),
                             color = MaterialTheme.colorScheme.onSurface,
-                            size = 26.dp,
+                            size = 21.dp,
                             cutout = MaterialTheme.colorScheme.surfaceVariant,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(7.dp))
                         Text(
                             text = t(item.title),
-                            fontSize = 16.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -448,6 +450,8 @@ fun SodaScenesPage(
                         Text(
                             text = t(item.subtitle),
                             style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -456,7 +460,7 @@ fun SodaScenesPage(
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

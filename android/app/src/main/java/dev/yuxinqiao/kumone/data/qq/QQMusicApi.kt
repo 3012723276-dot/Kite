@@ -4,6 +4,7 @@ import dev.yuxinqiao.kumone.data.LyricLine
 import dev.yuxinqiao.kumone.data.LyricsTiming
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.Playlist
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,80 +85,291 @@ class QQMusicApi(private val store: QQSessionStore) {
                     JSONObject().put("module", module).put("method", method).put("param", param),
                 )
                 .put("comm", comm)
-            QQHttp.postJson(MUSICU_URL, body, explicitCookie = cookie())
+            try {
+                QQHttp.postJson(MUSICU_URL, body, explicitCookie = cookie())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Raw detail to the log; a plain sentence to the screen.
+                RunLog.warn("qqmusic", "QQ musicu请求失败（$module/$method）", e)
+                if (e is QQException) throw e
+                throw QQException.BadResponse("QQ音乐网络请求失败，请检查网络后重试")
+            }
         }
 
-    private suspend fun fetchGet(url: String): ByteArray =
-        withContext(Dispatchers.IO) { QQHttp.getBytes(url, explicitCookie = cookie()) }
+    private suspend fun fetchGet(url: String, useCookie: Boolean = true): ByteArray =
+        withContext(Dispatchers.IO) {
+            try {
+                QQHttp.getBytes(url, explicitCookie = if (useCookie) cookie() else null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Path only: the query carries userid/disstid, and the
+                // cookie must never reach the log (iOS fetch parity).
+                RunLog.warn(
+                    "qqmusic",
+                    "QQ请求失败（${url.substringBefore('?')}）",
+                    e,
+                )
+                if (e is QQException) throw e
+                throw QQException.BadResponse("QQ音乐网络请求失败，请检查网络后重试")
+            }
+        }
+
+    /**
+     * Session shape for the log, names only — never values. A session
+     * without the music credential (qm_keyst/qqmusic_key) is the
+     * fallback-only uin+p_skey login QQ's playlist endpoints reject
+     * with code 1000 (iOS QQQRLoginClient note); g_tk then derives
+     * from p_skey, or is the signed-out 5381 when no key is present.
+     */
+    private fun sessionNote(): String {
+        val fields = QQHttp.cookieFields(cookie())
+        val hasMusicKey = fields["qm_keyst"] != null || fields["qqmusic_key"] != null
+        return "登录字段名=[${fields.keys.sorted().joinToString(",")}]" +
+            "，音乐凭证有=$hasMusicKey" +
+            "，g_tk为未登录值=${gTK() == 5381}"
+    }
 
     // ---- Search (ag-1 encrypted channel + smartbox fallback) ----
 
+    /**
+     * One ag-1 search answer plus the raw verdict fields. QQ's risk
+     * filter answers HTTP 200 with empty lists, `req_1.code=2001` and
+     * `meta.is_filter<0` (verified live 2026-12-26: code 2001,
+     * is_filter -12, every list empty; the same request minutes later
+     * answered code 0 with full lists). That filtered-empty shape must
+     * NOT throw before the smartbox fallback runs — throwing ApiCode
+     * here was why QQ search came back dead while smartbox still had
+     * songs. [filtered] / a non-zero [code] with empty lists is kept
+     * apart from a genuine no-match (code 0, is_filter 0, sum 0) so
+     * callers can fall back, retry, or say so plainly instead of
+     * showing a fake "没有找到".
+     */
+    private data class MusicuSearchOutcome(
+        val result: QQSearchResult,
+        val code: Int?,
+        val isFilter: Int?,
+    ) {
+        val empty: Boolean
+            get() = result.tracks.isEmpty() && result.artists.isEmpty() &&
+                result.albums.isEmpty() && result.playlists.isEmpty()
+        val filtered: Boolean
+            get() = empty && (code == 2001 || (isFilter != null && isFilter < 0))
+        /** Filtered, or an error code with nothing usable in the body. */
+        val blocked: Boolean
+            get() = filtered || (empty && code != null && code != 0)
+    }
+
+    private fun searchBlockedError(what: String): QQException.BadResponse =
+        QQException.BadResponse(
+            "QQ${what}搜索被风控拦截，暂时搜不到结果，请稍后重试；" +
+                "未登录的话先登录QQ音乐再试",
+        )
+
+    /**
+     * ag-1 search with one anonymous retry when the first answer is
+     * risk-filtered empty: the filter can be bound to the stored
+     * session (or simply transient), and search needs no login, so a
+     * cookie-free retry with a fresh searchid/nonce often answers
+     * normally. Raw code/is_filter/session shape go to the log;
+     * cookie values never do.
+     */
+    private suspend fun musicuSearchParsed(
+        keyword: String,
+        page: Int,
+        pageSize: Int,
+        searchType: Int,
+    ): MusicuSearchOutcome {
+        val first = parseMusicuSearchOutcome(
+            musicuSearch(keyword, page, pageSize, searchType, useCookie = true),
+        )
+        if (!first.blocked) return first
+        RunLog.warn(
+            "qqmusic",
+            "QQ搜索被风控过滤（search_type=$searchType，code=${first.code ?: "无"}，" +
+                "is_filter=${first.isFilter ?: "无"}，${sessionNote()}），改用匿名请求重试一次",
+        )
+        val retry = tryOrNull {
+            parseMusicuSearchOutcome(
+                musicuSearch(keyword, page, pageSize, searchType, useCookie = false),
+            )
+        } ?: return first
+        if (!retry.blocked) {
+            RunLog.info("qqmusic", "QQ搜索匿名重试成功（search_type=$searchType）")
+            return retry
+        }
+        RunLog.warn(
+            "qqmusic",
+            "QQ搜索匿名重试仍被过滤（search_type=$searchType，code=${retry.code ?: "无"}，" +
+                "is_filter=${retry.isFilter ?: "无"}）",
+        )
+        return retry
+    }
+
     suspend fun searchSongs(keyword: String, page: Int = 1, pageSize: Int = 30): QQSearchResult {
-        val data = musicuSearch(keyword, page, pageSize, searchType = 0)
-        var result = parseMusicuSearch(data)
+        val query = keyword.trim()
+        if (query.isEmpty()) return QQSearchResult()
+        val outcome = musicuSearchParsed(query, page, pageSize, searchType = 0)
+        var result = outcome.result
         if (result.tracks.isEmpty() && page == 1) {
-            // musicu risk-filters some anonymous requests empty;
-            // smartbox supplies a small unpaged fallback (iOS).
-            val fallback = tryOrNull { smartboxSearch(keyword) }
+            // musicu risk-filters some requests empty; smartbox
+            // supplies a small unpaged fallback (iOS). This must run
+            // for the filtered shape too, not only code-0 empties.
+            if (outcome.blocked) {
+                RunLog.warn(
+                    "qqmusic",
+                    "QQ音乐搜索结果为空（code=${outcome.code ?: "无"}，" +
+                        "is_filter=${outcome.isFilter ?: "无"}），改用智能提示兜底",
+                )
+            }
+            val fallback = smartboxFallback(query)
             if (fallback != null && fallback.tracks.isNotEmpty()) {
                 result = fallback.copy(
                     tracks = enrichedTracks(fallback.tracks),
                     playlists = fallback.playlists.ifEmpty { result.playlists },
+                    artists = fallback.artists.ifEmpty { result.artists },
+                    albums = fallback.albums.ifEmpty { result.albums },
                 )
+                return result
             }
+            if (outcome.blocked) throw searchBlockedError("音乐")
+        } else if (result.tracks.isEmpty() && outcome.blocked) {
+            // A filtered later page is not "no more results".
+            throw searchBlockedError("音乐")
         }
         return result
     }
 
     suspend fun searchPlaylists(keyword: String, page: Int = 0, pageSize: Int = 20): List<Playlist> {
-        val data = musicuSearch(keyword, page + 1, pageSize, searchType = 3)
-        return parseMusicuSearch(data).playlists
+        val query = keyword.trim()
+        if (query.isEmpty()) return emptyList()
+        val outcome = musicuSearchParsed(query, page + 1, pageSize, searchType = 3)
+        if (outcome.result.playlists.isEmpty() && outcome.blocked) {
+            // Smartbox carries no playlists, so there is no fallback
+            // to hide behind: say the search was blocked instead of
+            // returning a fake empty shelf.
+            throw searchBlockedError("歌单")
+        }
+        return outcome.result.playlists
     }
 
     /** Five tabs like iOS searchCategory; 综合 fans out to all four types. */
-    suspend fun searchCategory(keyword: String, category: QQSearchCategory): QQSearchResult =
-        when (category) {
+    suspend fun searchCategory(keyword: String, category: QQSearchCategory): QQSearchResult {
+        val query = keyword.trim()
+        if (query.isEmpty()) return QQSearchResult()
+        return when (category) {
             QQSearchCategory.ALL -> coroutineScope {
-                val songs = async { searchSongs(keyword, pageSize = 12) }
-                val artists = async {
-                    tryOrNull {
-                        parseMusicuSearch(musicuSearch(keyword, 1, 10, searchType = 1)).artists
-                    } ?: emptyList()
-                }
-                val albums = async {
-                    tryOrNull {
-                        parseMusicuSearch(musicuSearch(keyword, 1, 10, searchType = 2)).albums
-                    } ?: emptyList()
-                }
-                val playlists = async {
-                    tryOrNull {
-                        parseMusicuSearch(musicuSearch(keyword, 1, 10, searchType = 3)).playlists
-                    } ?: emptyList()
-                }
-                songs.await().copy(
-                    artists = artists.await(),
-                    albums = albums.await(),
-                    playlists = playlists.await(),
+                val songs = async { searchSongs(query, pageSize = 12) }
+                val artists = async { searchCategoryPart(query, searchType = 1) }
+                val albums = async { searchCategoryPart(query, searchType = 2) }
+                val playlists = async { searchCategoryPart(query, searchType = 3) }
+                val songResult = songs.await()
+                val artistResult = artists.await()
+                val albumResult = albums.await()
+                val playlistResult = playlists.await()
+                songResult.copy(
+                    artists = artistResult.artists.ifEmpty { songResult.artists },
+                    albums = albumResult.albums.ifEmpty { songResult.albums },
+                    playlists = playlistResult.playlists.ifEmpty { songResult.playlists },
                 )
             }
-            QQSearchCategory.SONGS -> searchSongs(keyword, pageSize = 50)
+            QQSearchCategory.SONGS -> searchSongs(query, pageSize = 50)
             else -> {
                 val type = category.searchType ?: 0
-                parseMusicuSearch(musicuSearch(keyword, 1, 50, searchType = type))
+                val outcome = musicuSearchParsed(query, 1, 50, searchType = type)
+                val result = outcome.result
+                val wantedEmpty = when (category) {
+                    QQSearchCategory.ARTISTS -> result.artists.isEmpty()
+                    QQSearchCategory.ALBUMS -> result.albums.isEmpty()
+                    else -> result.playlists.isEmpty()
+                }
+                if (!wantedEmpty || !outcome.blocked) {
+                    result
+                } else if (category == QQSearchCategory.PLAYLISTS) {
+                    throw searchBlockedError("歌单")
+                } else {
+                    // 歌手/专辑 have a smartbox fallback; use it before
+                    // giving up, and only then report the block.
+                    val fallback = smartboxFallback(query)
+                    val filled = when (category) {
+                        QQSearchCategory.ARTISTS ->
+                            result.copy(artists = fallback?.artists ?: emptyList())
+                        else ->
+                            result.copy(albums = fallback?.albums ?: emptyList())
+                    }
+                    val stillEmpty = when (category) {
+                        QQSearchCategory.ARTISTS -> filled.artists.isEmpty()
+                        else -> filled.albums.isEmpty()
+                    }
+                    if (stillEmpty) {
+                        throw searchBlockedError(
+                            if (category == QQSearchCategory.ARTISTS) "歌手" else "专辑",
+                        )
+                    }
+                    filled
+                }
             }
         }
+    }
+
+    /**
+     * One 综合-tab part. Failures are logged with their raw detail and
+     * degrade to an empty part (the songs part still stands); a
+     * filtered 歌手/专辑 part tops up from smartbox. Nothing is
+     * swallowed silently.
+     */
+    private suspend fun searchCategoryPart(
+        keyword: String,
+        searchType: Int,
+    ): QQSearchResult {
+        val outcome = try {
+            musicuSearchParsed(keyword, 1, 10, searchType)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn(
+                "qqmusic",
+                "QQ综合搜索分项失败（search_type=$searchType），该分项暂空",
+                e,
+            )
+            return QQSearchResult()
+        }
+        if (!outcome.blocked) return outcome.result
+        if (searchType == 1 || searchType == 2) {
+            smartboxFallback(keyword)?.let { fallback ->
+                val filled = outcome.result.copy(
+                    artists = fallback.artists.ifEmpty { outcome.result.artists },
+                    albums = fallback.albums.ifEmpty { outcome.result.albums },
+                )
+                if (filled.artists.isNotEmpty() || filled.albums.isNotEmpty()) {
+                    return filled
+                }
+            }
+        }
+        RunLog.warn(
+            "qqmusic",
+            "QQ综合搜索分项被风控过滤且无兜底（search_type=$searchType，" +
+                "code=${outcome.code ?: "无"}，is_filter=${outcome.isFilter ?: "无"}）",
+        )
+        return outcome.result
+    }
 
     /**
      * Encrypted ag-1 channel (musics.fcg): plaintext musicu search is
      * risk-filtered empty; the web player's encrypted channel answers
-     * normally. Envelope carries only req_1; body AES-128-GCM, reply
+     * normally. Envelope carries only req_1 (a comm block gets it
+     * filtered — verified live 2026-12-26); body AES-128-GCM, reply
      * XOR-obfuscated (plain-JSON error replies pass through).
+     * [useCookie] false is the anonymous retry: search needs no login
+     * and a poisoned/filtered session must not be the only attempt.
      */
     private suspend fun musicuSearch(
         keyword: String,
         page: Int,
         pageSize: Int,
         searchType: Int,
+        useCookie: Boolean = true,
     ): ByteArray = withContext(Dispatchers.IO) {
         val plain = JSONObject()
             .put(
@@ -185,17 +397,34 @@ class QQMusicApi(private val store: QQSessionStore) {
                 "sign" to QQHttp.ag1Sign(plain),
             ),
         )
-        val resp = QQHttp.request(
-            "POST", url,
-            headers = mapOf(
-                "Content-Type" to "text/plain",
-                "Accept" to "application/octet-stream",
-                "Origin" to "https://y.qq.com",
-            ),
-            body = QQHttp.ag1Encrypt(plain),
-            explicitCookie = cookie(),
-        )
-        if (resp.status !in 200..299) throw QQException.HttpStatus(resp.status)
+        val resp = try {
+            QQHttp.request(
+                "POST", url,
+                headers = mapOf(
+                    "Content-Type" to "text/plain",
+                    "Accept" to "application/octet-stream",
+                    "Origin" to "https://y.qq.com",
+                ),
+                body = QQHttp.ag1Encrypt(plain),
+                explicitCookie = if (useCookie) cookie() else null,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn(
+                "qqmusic",
+                "QQ搜索请求失败（search_type=$searchType，带登录态=$useCookie）",
+                e,
+            )
+            throw QQException.BadResponse("QQ音乐搜索请求失败，请检查网络后重试")
+        }
+        if (resp.status !in 200..299) {
+            RunLog.warn(
+                "qqmusic",
+                "QQ搜索接口返回 HTTP ${resp.status}（search_type=$searchType，带登录态=$useCookie）",
+            )
+            throw QQException.HttpStatus(resp.status)
+        }
         val data = resp.body
         // Plain JSON replies (errors) pass through; encrypted replies
         // decrypt to the same JSON shape.
@@ -205,12 +434,54 @@ class QQMusicApi(private val store: QQSessionStore) {
         if (looksJson) data else QQHttp.ag1Decrypt(data)
     }
 
-    private suspend fun smartboxSearch(keyword: String): QQSearchResult {
+    private suspend fun smartboxSearch(
+        keyword: String,
+        useCookie: Boolean = true,
+    ): QQSearchResult {
         val url = QQHttp.queryUrl(
             "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg",
-            listOf("key" to keyword, "format" to "json", "g_tk" to gTK().toString()),
+            listOf(
+                "key" to keyword,
+                "format" to "json",
+                "g_tk" to if (useCookie) gTK().toString() else "5381",
+            ),
         )
-        return parseSmartboxSearch(fetchGet(url))
+        return parseSmartboxSearch(fetchGet(url, useCookie = useCookie))
+    }
+
+    /**
+     * Smartbox with an anonymous second attempt when the signed-in
+     * attempt fails or comes back empty (same poisoned-session escape
+     * as the ag-1 retry). Null only when both attempts yield nothing;
+     * each failure is logged, never swallowed.
+     */
+    private suspend fun smartboxFallback(keyword: String): QQSearchResult? {
+        val first = try {
+            smartboxSearch(keyword, useCookie = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn("qqmusic", "QQ智能提示兜底失败（带登录态）", e)
+            null
+        }
+        if (first != null &&
+            (first.tracks.isNotEmpty() || first.artists.isNotEmpty() ||
+                first.albums.isNotEmpty())
+        ) {
+            return first
+        }
+        if (cookie() == null) return first
+        val retry = try {
+            smartboxSearch(keyword, useCookie = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn("qqmusic", "QQ智能提示兜底失败（匿名重试）", e)
+            null
+        }
+        return retry?.takeIf {
+            it.tracks.isNotEmpty() || it.artists.isNotEmpty() || it.albums.isNotEmpty()
+        } ?: first
     }
 
     // ---- Browse: playlist / toplist / album / artist ----
@@ -229,7 +500,20 @@ class QQMusicApi(private val store: QQSessionStore) {
                 "platform" to "yqq.json", "needNewCode" to "0",
             ),
         )
-        return parsePlaylistDetail(fetchGet(url), id)
+        return try {
+            val detail = parsePlaylistDetail(fetchGet(url), id)
+            RunLog.info(
+                "qqmusic",
+                "QQ歌单详情加载成功：id=$id「${detail.playlist.name}」" +
+                    "解析歌曲${detail.tracks.size}首（songnum=${detail.playlist.trackCount}）",
+            )
+            detail
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RunLog.warn("qqmusic", "QQ歌单详情加载失败：id=$id，${sessionNote()}", e)
+            throw e
+        }
     }
 
     suspend fun toplists(): List<QQToplist> {
@@ -285,25 +569,251 @@ class QQMusicApi(private val store: QQSessionStore) {
     // ---- Signed-in user's playlists ----
 
     /**
-     * Created vs collected from two merged sources (profile homepage +
-     * musicu GetPlaylistByUin), either alone enough (iOS userPlaylists).
-     * Note: collected playlists live on yet another endpoint iOS does
-     * not read, so [QQUserPlaylists.subscribed] is usually empty —
-     * same limitation as iOS, kept honest rather than fabricated.
+     * Created vs collected, merged from every source QQ answers with:
+     * profile homepage (mymusic + mydiss) and musicu GetPlaylistByUin
+     * for created (iOS userPlaylists), plus the collected-playlists
+     * endpoint iOS never read (fcg_get_profile_order_asset reqtype=3),
+     * so [QQUserPlaylists.subscribed] is no longer structurally empty.
+     * When both created sources come back empty/failing, the public
+     * created-diss list (fcg_user_created_diss) is tried as a last
+     * resort. Any one source yielding rows is enough; an all-empty
+     * merge is an error, not a silent empty screen — a real account
+     * always has at least「我喜欢」, so empty means the session or a
+     * payload shape is wrong, and the log must say which.
      */
     suspend fun userPlaylists(): QQUserPlaylists {
         val uin = store.activeUin() ?: throw QQException.NotLoggedIn()
+        RunLog.info("qqmusic", "QQ我的歌单开始加载：${sessionNote()}")
         return coroutineScope {
             val profile = async { tryResult { profileHomePlaylists(uin) } }
             val byUin = async { tryResult { createdPlaylistsByUin(uin) } }
+            val collected = async { tryResult { collectedPlaylists(uin) } }
             val profileResult = profile.await()
             val byUinResult = byUin.await()
+            val collectedResult = collected.await()
             val profilePlaylists = profileResult.getOrNull()
-            val byUinEntries = byUinResult.getOrDefault(emptyList())
-            if (profilePlaylists == null && byUinEntries.isEmpty()) {
-                throw profileResult.exceptionOrNull() ?: QQException.BadResponse()
+            var byUinEntries = byUinResult.getOrDefault(emptyList())
+            val collectedPlaylists = collectedResult.getOrDefault(emptyList())
+
+            val profileNote = profilePlaylists?.let {
+                "主页创建${it.created.size}/收藏${it.subscribed.size}"
+            } ?: "主页失败（${profileResult.exceptionOrNull()?.message}）"
+            var byUinNote = byUinResult.exceptionOrNull()?.let {
+                "GetPlaylistByUin失败（${it.message}）"
+            } ?: "GetPlaylistByUin ${byUinEntries.size}个"
+            val collectedNote = collectedResult.exceptionOrNull()?.let {
+                "收藏歌单失败（${it.message}）"
+            } ?: "收藏歌单${collectedPlaylists.size}个"
+
+            if ((profilePlaylists?.created.isNullOrEmpty()) && byUinEntries.isEmpty()) {
+                val dissResult = tryResult { createdDissPlaylists(uin) }
+                val dissEntries = dissResult.getOrDefault(emptyList())
+                byUinNote += dissResult.exceptionOrNull()?.let {
+                    "；创建列表兜底失败（${it.message}）"
+                } ?: "；创建列表兜底${dissEntries.size}个"
+                if (dissEntries.isNotEmpty()) byUinEntries = dissEntries
             }
-            mergeUserPlaylists(profilePlaylists, byUinEntries)
+
+            var merged = mergeUserPlaylists(profilePlaylists, byUinEntries)
+            merged = mergeCollectedPlaylists(merged, collectedPlaylists)
+            val summary = "QQ歌单分类：$profileNote；$byUinNote；$collectedNote；" +
+                "合并后创建${merged.created.size}/收藏${merged.subscribed.size}"
+            if (merged.isEmpty) {
+                RunLog.warn("qqmusic", "$summary，无可用来源；${sessionNote()}")
+                merged.classificationBasis.forEach {
+                    RunLog.info("qqmusic", "QQ歌单分类依据 $it")
+                }
+                // Prefer the most actionable cause: code 1000 from any
+                // source means the session itself is rejected.
+                val errors = listOf(
+                    profileResult.exceptionOrNull(),
+                    byUinResult.exceptionOrNull(),
+                    collectedResult.exceptionOrNull(),
+                )
+                val loginRejected = errors.any {
+                    it is QQException.ApiCode && it.code == 1000
+                }
+                throw when {
+                    loginRejected -> QQException.ApiCode(1000)
+                    authst() == null -> QQException.BadResponse(
+                        "QQ登录态不完整（没换到音乐凭证），歌单加载不出来，" +
+                            "请退出QQ账号后重新扫码登录",
+                    )
+                    else -> errors.firstOrNull { it != null }
+                        ?: QQException.BadResponse(
+                            "QQ歌单没加载出来：主页、创建和收藏列表都返回空，" +
+                                "请确认登录的是本人QQ账号后重试",
+                        )
+                }
+            }
+            RunLog.info("qqmusic", summary)
+            merged.classificationBasis.forEach {
+                RunLog.info("qqmusic", "QQ歌单分类依据 $it")
+            }
+            merged
+        }
+    }
+
+    /** Fold order_asset rows into subscribed; created wins duplicates. */
+    internal fun mergeCollectedPlaylists(
+        base: QQUserPlaylists,
+        collected: List<Playlist>,
+    ): QQUserPlaylists {
+        if (collected.isEmpty()) return base
+        val subscribed = base.subscribed.toMutableList()
+        val basis = base.classificationBasis.toMutableList()
+        for (playlist in collected) {
+            when {
+                base.created.any { it.id == playlist.id } ->
+                    basis.add(
+                        "「${playlist.name}」(id=${playlist.id})→创建：" +
+                            "收藏列表也有，但已在创建区，重复合并",
+                    )
+                subscribed.any { it.id == playlist.id } ->
+                    basis.add("「${playlist.name}」(id=${playlist.id})→收藏：重复合并")
+                else -> {
+                    subscribed.add(playlist)
+                    basis.add(
+                        "「${playlist.name}」(id=${playlist.id})→收藏：" +
+                            "fcg_get_profile_order_asset收藏列表",
+                    )
+                }
+            }
+        }
+        return base.copy(subscribed = subscribed, classificationBasis = basis)
+    }
+
+    /**
+     * Collected （收藏） playlists: fcg_get_profile_order_asset with
+     * reqtype=3 (2 = albums), sin/ein paging, rows in data.cdlist
+     * with data.totaldiss (jsososo/QQMusicApi routes/user.js
+     * /collect/songlist shape). One wide page covers any realistic
+     * collection; the total is logged so a truncated page is visible.
+     */
+    private suspend fun collectedPlaylists(uin: String): List<Playlist> {
+        val url = QQHttp.queryUrl(
+            "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg",
+            listOf(
+                "g_tk" to gTK().toString(), "inCharset" to "utf-8",
+                "outCharset" to "utf-8", "notice" to "0", "format" to "json",
+                "platform" to "h5", "needNewCode" to "1", "cid" to "205360956",
+                "ct" to "20", "userid" to uin, "reqtype" to "3",
+                "sin" to "0", "ein" to "200",
+            ),
+        )
+        return parseCollectedPlaylists(fetchGet(url))
+    }
+
+    internal fun parseCollectedPlaylists(data: ByteArray): List<Playlist> {
+        val root = parseJsonObject(data)
+        val code = root.intOrNull("code") ?: 0
+        val payload = root.obj("data")
+        var rows = payload.arr("cdlist")
+        if (rows.isEmpty()) rows = payload.arr("list")
+        if (rows.isEmpty()) rows = root.arr("cdlist")
+        val total = payload.intOrNull("totaldiss", "total")
+        RunLog.info(
+            "qqmusic",
+            "QQ收藏歌单回包：code=$code，data字段=[" +
+                "${payload?.keys()?.asSequence()?.sorted()?.joinToString(",") ?: ""}]" +
+                "，cdlist ${rows.size}条" +
+                (total?.let { "（totaldiss=$it）" } ?: "") +
+                (rows.firstOrNull()?.let {
+                    "，首条字段:${it.keys().asSequence().sorted().joinToString(",")}"
+                } ?: ""),
+        )
+        if (code != 0) throw QQException.ApiCode(code)
+        val seen = mutableSetOf<String>()
+        return rows.mapNotNull { item ->
+            val id = item.str("dissid", "diss_id", "tid", "id") ?: return@mapNotNull null
+            if (id == "0" || !seen.add(id)) return@mapNotNull null
+            Playlist(
+                id = id,
+                platform = MusicPlatform.QQ,
+                name = item.str(
+                    "dissname", "diss_name", "dirName", "title", "name",
+                ) ?: "",
+                coverUrl = item.str(
+                    "logo", "picurl", "imgurl", "cover", "diss_cover",
+                ),
+                trackCount = (item.intOrNull(
+                    "songnum", "song_num", "song_count", "song_cnt", "num0",
+                ) ?: 0).toLong(),
+                playCount = (item.intOrNull("listennum", "listen_num") ?: 0).toLong(),
+            )
+        }.filter { it.name.isNotEmpty() }
+    }
+
+    /**
+     * Last-resort created list: fcg_user_created_diss (public profile
+     * shape, g_tk 5381 + hostuin; jsososo/QQMusicApi /user/songlist).
+     * Rows in data.disslist with dirid (201 =「我喜欢」) / tid /
+     * diss_name / diss_cover / song_cnt. Code 4000 = profile not
+     * public, which is an empty answer here, not an error.
+     */
+    private suspend fun createdDissPlaylists(
+        uin: String,
+    ): List<CreatedByUinEntry> {
+        val url = QQHttp.queryUrl(
+            "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss",
+            listOf(
+                "hostUin" to "0", "hostuin" to uin, "sin" to "0",
+                "size" to "200", "g_tk" to "5381", "loginUin" to "0",
+                "format" to "json", "inCharset" to "utf8",
+                "outCharset" to "utf-8", "notice" to "0",
+                "platform" to "yqq.json", "needNewCode" to "0",
+            ),
+        )
+        return parseCreatedDissPlaylists(fetchGet(url))
+    }
+
+    internal fun parseCreatedDissPlaylists(
+        data: ByteArray,
+    ): List<CreatedByUinEntry> {
+        val root = parseJsonObject(data)
+        val code = root.intOrNull("code") ?: 0
+        val payload = root.obj("data")
+        var rows = payload.arr("disslist")
+        if (rows.isEmpty()) rows = payload.arr("list")
+        RunLog.info(
+            "qqmusic",
+            "QQ创建列表兜底回包：code=$code，data字段=[" +
+                "${payload?.keys()?.asSequence()?.sorted()?.joinToString(",") ?: ""}]" +
+                "，disslist ${rows.size}条" +
+                (rows.firstOrNull()?.let {
+                    "，首条字段:${it.keys().asSequence().sorted().joinToString(",")}"
+                } ?: ""),
+        )
+        if (code == 4000) return emptyList()
+        if (code != 0) throw QQException.ApiCode(code)
+        val seen = mutableSetOf<String>()
+        return rows.mapNotNull { item ->
+            val id = item.str("tid", "dissid", "diss_id", "id")
+                ?: return@mapNotNull null
+            if (id == "0" || !seen.add(id)) return@mapNotNull null
+            val dirId = item.intOrNull("dirid", "dirId", "dir_id")
+            var title = item.str(
+                "diss_name", "dissname", "dirName", "name", "title",
+            ) ?: ""
+            if (title.isEmpty() && dirId == 201) title = "我喜欢"
+            if (title.isEmpty()) return@mapNotNull null
+            CreatedByUinEntry(
+                playlist = Playlist(
+                    id = id,
+                    platform = MusicPlatform.QQ,
+                    name = title,
+                    coverUrl = item.str(
+                        "diss_cover", "picurl", "imgurl", "cover", "logo",
+                    ),
+                    trackCount = (item.intOrNull(
+                        "song_cnt", "songnum", "song_num", "song_count",
+                    ) ?: 0).toLong(),
+                    playCount = (item.intOrNull(
+                        "listen_num", "listennum",
+                    ) ?: 0).toLong(),
+                ),
+                dirId = dirId,
+            )
         }
     }
 
@@ -332,12 +842,21 @@ class QQMusicApi(private val store: QQSessionStore) {
             .put("needNewCode", 1).put("uin", uinLong)
             .put("g_tk_new_20200303", gTK()).put("g_tk", gTK())
         val shapes = listOf(
-            JSONObject().put("uin", uinLong) to musicuComm(),
-            JSONObject().put("uin", uin) to webComm,
-            JSONObject().put("hostUin", uinLong).put("uin", uinLong) to webComm,
+            Triple("uin数字+桌面comm", JSONObject().put("uin", uinLong), musicuComm()),
+            Triple("uin字符串+网页comm", JSONObject().put("uin", uin), webComm),
+            Triple(
+                "hostUin+网页comm",
+                JSONObject().put("hostUin", uinLong).put("uin", uinLong),
+                webComm,
+            ),
         )
         var lastError: Throwable? = null
-        for ((param, comm) in shapes) {
+        var sawEmptySuccess = false
+        for ((label, param, comm) in shapes) {
+            // The music credential rides in comm too, like the generic
+            // musicu() path; iOS omitted it here and relied on the
+            // Cookie header alone.
+            authst()?.let { comm.put("authst", it) }
             try {
                 val body = JSONObject()
                     .put(
@@ -352,15 +871,52 @@ class QQMusicApi(private val store: QQSessionStore) {
                     QQHttp.postJson(MUSICU_URL, body, explicitCookie = cookie())
                 }
                 val entries = parseCreatedByUin(data)
+                RunLog.info(
+                    "qqmusic",
+                    "QQ GetPlaylistByUin[$label]：${createdByUinDiagnostics(data)}" +
+                        "，解析出${entries.size}个创建歌单" +
+                        "（${entries.joinToString("、") { it.playlist.name }}）",
+                )
                 if (entries.isNotEmpty()) return entries
+                sawEmptySuccess = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
+                RunLog.warn("qqmusic", "QQ GetPlaylistByUin[$label]失败", e)
             }
         }
-        lastError?.let { throw it }
+        // A code-0 empty answer from any shape means QQ answered;
+        // another shape's error must not poison the whole source.
+        if (!sawEmptySuccess) lastError?.let { throw it }
         return emptyList()
+    }
+
+    /**
+     * One-line shape summary of a GetPlaylistByUin reply for the run
+     * log (iOS createdByUinDiagnostics): module code plus payload/list
+     * keys, so an empty parse says whether QQ sent nothing or sent a
+     * shape the parser does not know. No credential values.
+     */
+    internal fun createdByUinDiagnostics(data: ByteArray): String {
+        val root = runCatching { parseJsonObject(data) }.getOrNull()
+            ?: return "回包非JSON（${data.size}字节）"
+        val req = root.obj("req_1") ?: root.obj("req_0")
+        val payload = req.obj("data") ?: root.obj("data")
+        val code = req.intOrNull("code") ?: root.intOrNull("code") ?: -1
+        val payloadKeys = payload?.keys()?.asSequence()?.sorted()
+            ?.joinToString(",") ?: ""
+        var listNote = "无列表字段"
+        for (key in listOf("v_playlist", "v_list", "list", "playlist")) {
+            val rows = payload.arr(key)
+            if (rows.isNotEmpty()) {
+                val fields = rows.first().keys().asSequence().sorted()
+                    .joinToString(",")
+                listNote = "$key 共${rows.size}条，首条字段:$fields"
+                break
+            }
+        }
+        return "code=$code，data字段:[$payloadKeys]，$listNote"
     }
 
     // ---- Account profile + membership ----
@@ -784,12 +1340,32 @@ class QQMusicApi(private val store: QQSessionStore) {
     }
 
     internal fun parseMusicuSearch(data: ByteArray): QQSearchResult {
+        val outcome = parseMusicuSearchOutcome(data)
+        // A non-zero module code with nothing usable is an explicit
+        // error for direct callers; the search paths use the outcome
+        // form so the filtered shape can fall back instead of dying.
+        if (outcome.blocked && outcome.code != null && outcome.code != 0) {
+            throw QQException.ApiCode(outcome.code)
+        }
+        return outcome.result
+    }
+
+    private fun parseMusicuSearchOutcome(data: ByteArray): MusicuSearchOutcome {
         val root = parseJsonObject(data)
         val req = root.obj("req_1")
         val code = req.intOrNull("code")
-        if (code != null && code != 0) throw QQException.ApiCode(code)
         val body = req.obj("data").obj("body")
-        val tracks = body.obj("song").arr("list").mapNotNull { trackFromSong(it) }
+        val songRows = body.obj("song").arr("list")
+        val tracks = songRows.mapNotNull { trackFromSong(it) }
+        if (songRows.isNotEmpty() && tracks.isEmpty()) {
+            // QQ sent songs the parser could not read (field rename);
+            // that is not a genuine empty result. Raw shape to log.
+            RunLog.warn(
+                "qqmusic",
+                "QQ搜索歌曲解析为空：song.list ${songRows.size}条，首条字段:" +
+                    songRows.first().keys().asSequence().sorted().joinToString(","),
+            )
+        }
         val albums = body.obj("album").arr("list").mapNotNull { item ->
             val mid = item.str("albumMID", "albumMid", "mid") ?: return@mapNotNull null
             Playlist(
@@ -813,10 +1389,15 @@ class QQMusicApi(private val store: QQSessionStore) {
             )
         }
         val playlists = body.obj("songlist").arr("list").mapNotNull { playlistFromItem(it) }
-        val total = req.obj("data").obj("meta").intOrNull("sum") ?: tracks.size
-        return QQSearchResult(
-            tracks = tracks, artists = artists, albums = albums,
-            playlists = playlists, hasMore = tracks.size < total,
+        val meta = req.obj("data").obj("meta")
+        val total = meta.intOrNull("sum") ?: tracks.size
+        return MusicuSearchOutcome(
+            result = QQSearchResult(
+                tracks = tracks, artists = artists, albums = albums,
+                playlists = playlists, hasMore = tracks.size < total,
+            ),
+            code = code,
+            isFilter = meta.intOrNull("is_filter"),
         )
     }
 
@@ -856,13 +1437,53 @@ class QQMusicApi(private val store: QQSessionStore) {
                 coverUrl = item.str("pic")?.replace("http://", "https://"),
             )
         }
-        return QQSearchResult(tracks = tracks, albums = albums)
+        // Singer rows ride along too (verified live 2026-12-26:
+        // data.singer.itemlist carries mid/name/pic), so a filtered
+        // 歌手 tab still has a fallback instead of a fake empty.
+        val artists = payload.obj("singer").arr("itemlist").mapNotNull { item ->
+            val mid = item.str("mid") ?: return@mapNotNull null
+            QQArtist(
+                mid = mid,
+                name = item.str("name", "singer") ?: "",
+                avatarUrl = item.str("pic")?.replace("http://", "https://")
+                    ?: "https://y.gtimg.cn/music/photo_new/T001R300x300M000$mid.jpg",
+            )
+        }
+        return QQSearchResult(tracks = tracks, artists = artists, albums = albums)
     }
 
     internal fun parsePlaylistDetail(data: ByteArray, playlistId: String): QQPlaylistDetail {
         val root = parseJsonObject(data)
-        val cd = root.arr("cdlist").firstOrNull() ?: throw QQException.BadResponse()
-        val tracks = cd.arr("songlist").mapNotNull { trackFromSong(it) }
+        val cd = root.arr("cdlist").firstOrNull()
+        if (cd == null) {
+            // Surface the endpoint code (1000 = login rejected, e.g. a
+            // private/own playlist on a fallback-only session) instead
+            // of a generic failure; raw shape goes to the log.
+            val code = root.intOrNull("code")
+            RunLog.warn(
+                "qqmusic",
+                "QQ歌单详情回包无cdlist：id=$playlistId，code=${code ?: "无"}，" +
+                    "顶层字段:[${root.keys().asSequence().sorted().joinToString(",")}]",
+            )
+            if (code != null && code != 0) throw QQException.ApiCode(code)
+            throw QQException.BadResponse("QQ歌单详情没加载出来，请稍后重试")
+        }
+        val songRows = cd.arr("songlist")
+        val tracks = songRows.mapNotNull { trackFromSong(it) }
+        val declared = cd.intOrNull("songnum") ?: 0
+        if (tracks.isEmpty() && (declared > 0 || songRows.isNotEmpty())) {
+            // QQ sent songs the parser could not read (field rename),
+            // which is not the same as a genuinely empty playlist.
+            RunLog.warn(
+                "qqmusic",
+                "QQ歌单详情歌曲解析为空：id=$playlistId，songnum=$declared" +
+                    "，songlist ${songRows.size}条" +
+                    (songRows.firstOrNull()?.let {
+                        "，首条字段:${it.keys().asSequence().sorted().joinToString(",")}"
+                    } ?: ""),
+            )
+            throw QQException.BadResponse("QQ歌单歌曲没解析出来，请稍后重试")
+        }
         return QQPlaylistDetail(
             playlist = Playlist(
                 id = playlistId,
@@ -1009,10 +1630,14 @@ class QQMusicApi(private val store: QQSessionStore) {
             return Playlist(
                 id = id,
                 platform = MusicPlatform.QQ,
-                name = item.str("dissname", "dirName", "title", "name") ?: "",
-                coverUrl = item.str("picurl", "imgurl", "cover", "logo"),
+                name = item.str(
+                    "dissname", "diss_name", "dirName", "title", "name",
+                ) ?: "",
+                coverUrl = item.str(
+                    "picurl", "imgurl", "cover", "logo", "diss_cover",
+                ),
                 trackCount = (item.intOrNull(
-                    "songnum", "song_num", "song_count", "num0",
+                    "songnum", "song_num", "song_count", "song_cnt", "num0",
                 ) ?: 0).toLong(),
             )
         }
@@ -1035,8 +1660,19 @@ class QQMusicApi(private val store: QQSessionStore) {
             }
             return emptyList()
         }
+        val mymusicRows = rows(payload.opt("mymusic"))
+        val mydissRows = rows(payload.opt("mydiss"))
+        val mydissNum = payload.obj("mydiss")
+            .intOrNull("num", "total", "count")
         val created = mutableListOf<Playlist>()
-        val basis = mutableListOf<String>()
+        // Header line like iOS: payload shape first, so an empty parse
+        // in the log says whether QQ sent nothing or sent a new shape.
+        val basis = mutableListOf(
+            "主页回包：code=${root.intOrNull("code") ?: "无"}，data字段[" +
+                payload.keys().asSequence().sorted().joinToString(",") +
+                "]，mymusic ${mymusicRows.size}条，mydiss ${mydissRows.size}条" +
+                (mydissNum?.let { "（num=$it）" } ?: ""),
+        )
         fun add(playlist: Playlist, why: String) {
             if (created.any { it.id == playlist.id }) {
                 basis.add("「${playlist.name}」(id=${playlist.id})→重复合并：$why")
@@ -1045,13 +1681,19 @@ class QQMusicApi(private val store: QQSessionStore) {
             created.add(playlist)
             basis.add("「${playlist.name}」(id=${playlist.id})→创建：$why")
         }
-        for (item in rows(payload.opt("mymusic"))) {
+        for (item in mymusicRows) {
             row(item)?.let { add(it, "mymusic系统列表") }
-                ?: basis.add("mymusic条目无可用id，跳过")
+                ?: basis.add(
+                    "mymusic条目无可用id，跳过（字段:" +
+                        item.keys().asSequence().sorted().joinToString(",") + "）",
+                )
         }
-        for (item in rows(payload.opt("mydiss"))) {
+        for (item in mydissRows) {
             row(item)?.let { add(it, "mydiss.list自建列表") }
-                ?: basis.add("mydiss条目无可用id，跳过")
+                ?: basis.add(
+                    "mydiss条目无可用id，跳过（字段:" +
+                        item.keys().asSequence().sorted().joinToString(",") + "）",
+                )
         }
         return QQUserPlaylists(created = created, classificationBasis = basis)
     }

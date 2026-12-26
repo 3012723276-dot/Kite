@@ -53,7 +53,7 @@ enum class QQMembership(val displayName: String) {
 }
 
 data class QQMembershipInfo(val kind: QQMembership, val level: Int? = null) {
-    val label: String get() = if (level != null && level > 0) "${kind.displayName} Lv.$level" else kind.displayName
+    val label: String get() = if (level != null && level > 0) "${kind.displayName} Lv$level" else kind.displayName
 }
 
 /**
@@ -159,12 +159,28 @@ enum class QQRoamingMode {
 }
 
 sealed class QQException(message: String) : Exception(message) {
-    class BadResponse(message: String = "QQ音乐接口返回异常") : QQException(message)
-    class HttpStatus(val status: Int) : QQException("QQ音乐接口返回异常（HTTP $status）")
-    class ApiCode(val code: Int) : QQException("QQ音乐接口返回异常（code $code）")
+    class BadResponse(message: String = "QQ音乐接口返回异常，请稍后重试") : QQException(message)
+    class HttpStatus(val status: Int) :
+        QQException("QQ音乐接口返回异常（HTTP $status），请稍后重试")
+
+    /**
+     * Module/endpoint code. 1000 is QQ's signed-out answer (empty data):
+     * it also fires for a fallback-only uin+p_skey session that never
+     * traded for qm_keyst, which the playlist endpoints reject — so the
+     * user-facing text says re-login instead of showing a bare code.
+     * The raw code stays available as [code] for the run log.
+     */
+    class ApiCode(val code: Int) : QQException(
+        if (code == 1000) {
+            "QQ登录态已失效或不完整，请重新扫码登录QQ音乐后再试"
+        } else {
+            "QQ音乐接口返回异常（code $code），请稍后重试"
+        },
+    )
+
     /** Every vkey rung failed; caller walks the audio-source order. Never a preview. */
     class NoPlayableUrl(val reasons: List<String> = emptyList()) :
         QQException("QQ音乐未能提供播放地址（可能需要登录或会员）")
-    class NotLoggedIn : QQException("QQ音乐未登录")
+    class NotLoggedIn : QQException("QQ音乐未登录，请先扫码登录")
     class Unsupported(message: String) : QQException(message)
 }

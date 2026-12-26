@@ -1,6 +1,7 @@
 package dev.yuxinqiao.kumone.data.qq
 
 import dev.yuxinqiao.kumone.data.AccountSlot
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -294,20 +295,37 @@ class QQQRLogin(
             throw LoginException("扫码成功但登录未完成（卡在 check_sig: no uin），请重试")
         }
 
-        val credential = runCatching {
+        val credentialResult = runCatching {
             val code = authorizeCode(pSkey, jar)
             exchangeCode(code, jar)
-        }.getOrNull()
+        }
+        val credential = credentialResult.getOrNull()
         if (credential != null) {
             fields = fields + credential
+            RunLog.info("qqmusic", "QQ扫码登录：已换取音乐凭证")
+        } else {
+            // Fall back to the uin+p_skey cookie (iOS behavior), but
+            // say so loudly: QQ's playlist endpoints reject that
+            // session with code 1000, so "logged in but no playlists"
+            // must be diagnosable from the log alone.
+            RunLog.warn(
+                "qqmusic",
+                "QQ扫码登录：authorize/换证未成功，回退弱登录态" +
+                    "（歌单接口可能拒绝，需重新扫码）",
+                credentialResult.exceptionOrNull(),
+            )
         }
-        // else: fall back to the uin+p_skey cookie (iOS behavior).
 
         runCatching {
             QQHttp.request("GET", "https://y.qq.com/", cookieJar = jar, timeoutMs = 15_000)
         }
         val merged = wantedFields(jar).toMutableMap()
         for ((k, v) in fields) merged[k] = v
+        // Names only, never values (iOS parity).
+        RunLog.info(
+            "qqmusic",
+            "QQ扫码登录字段名：[${merged.keys.sorted().joinToString(",")}]",
+        )
         val header = QQHttp.cookieHeader(merged)
         if (!QQHttp.isPlausibleQQCookie(header)) {
             throw LoginException("扫码成功但登录未完成（卡在 cookie），请重试")
@@ -601,6 +619,10 @@ class QQQRLogin(
         )
         val fields = parseCredential(resp.body, loginType = "2", tmeLoginType = "1")
             ?: throw LoginException("扫码成功但登录未完成（卡在 wechat exchange），请重试")
+        RunLog.info(
+            "qqmusic",
+            "QQ微信扫码登录字段名：[${fields.keys.sorted().joinToString(",")}]",
+        )
         val header = QQHttp.cookieHeader(fields)
         if (!QQHttp.isPlausibleQQCookie(header)) {
             throw LoginException("扫码成功但登录未完成（卡在 wechat cookie），请重试")
@@ -685,6 +707,12 @@ class QQQRLogin(
         val stored = store.upsertLogin(
             cookie = cookie,
             nickname = nickname ?: "QQ音乐账号",
+        )
+        val fields = QQHttp.cookieFields(cookie)
+        RunLog.info(
+            "qqmusic",
+            "QQ登录态已保存：音乐凭证有=" +
+                "${fields["qm_keyst"] != null || fields["qqmusic_key"] != null}",
         )
         // Profile enrichment must not fail a completed login.
         tryOrNull { profileFetcher?.invoke() }

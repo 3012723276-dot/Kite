@@ -1,5 +1,6 @@
 package dev.yuxinqiao.kumone.data.soda
 
+import dev.yuxinqiao.kumone.data.RunLog
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -60,9 +61,13 @@ class SodaHttp(private val store: SodaSessionStore) {
 
         fun buildUrl(base: String, query: List<Pair<String, String>>): String {
             if (query.isEmpty()) return base
+            // URLEncoder is form encoding (space -> "+"); Luna's web
+            // player sends %20 (iOS URLComponents shape). A literal
+            // "+" in a keyword already encoded to %2B above, so
+            // rewriting the remaining "+" is safe.
             val encoded = query.joinToString("&") { (key, value) ->
                 "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
-            }
+            }.replace("+", "%20")
             return "$base?$encoded"
         }
     }
@@ -173,16 +178,35 @@ class SodaHttp(private val store: SodaSessionStore) {
             }
             val code = connection.responseCode
             if (code !in 200..299) {
-                throw SodaException("汽水音乐接口返回异常（HTTP $code）")
+                // Path only in the log: the query can carry ids, and
+                // the cookie must never reach it.
+                RunLog.warn(
+                    "qishui",
+                    "汽水请求返回 HTTP $code（${url.substringBefore('?')}）",
+                )
+                throw SodaException("汽水音乐接口返回异常（HTTP $code），请稍后重试")
             }
             val data = connection.inputStream.use { it.readBytes() }
             if (data.isEmpty()) {
+                // Empty body is Luna's signing/login gate (iOS
+                // emptyResponse), on search and elsewhere alike.
+                RunLog.warn(
+                    "qishui",
+                    "汽水请求返回空数据（${url.substringBefore('?')}，" +
+                        "带登录态=$attachCookie）",
+                )
                 throw SodaException(
-                    "汽水搜索暂不可用：接口未返回数据，可能需要先登录汽水音乐账号后重试",
+                    "汽水音乐接口未返回数据，可能需要签名或登录态已失效，" +
+                        "请重新扫码登录汽水音乐后重试",
                 )
             }
             return data
         } catch (e: IOException) {
+            RunLog.warn(
+                "qishui",
+                "汽水请求失败（${url.substringBefore('?')}）",
+                e,
+            )
             throw SodaException("汽水音乐请求失败，请检查网络后重试")
         } finally {
             connection.disconnect()
@@ -219,8 +243,15 @@ class SodaHttp(private val store: SodaSessionStore) {
      * across logins. Needed before the QR login page and for PC-identity
      * query params. Blocking; call off the main thread.
      */
-    fun pcDevice(): SodaSessionStore.PcDevice {
-        store.storedPcDevice()?.let { return it }
+    fun pcDevice(forceNew: Boolean = false): SodaSessionStore.PcDevice {
+        if (forceNew) {
+            // Explicit 2046 retry only: drop the persisted identity
+            // first so a failed re-register cannot resurrect a
+            // challenge-bound device_id on the next attempt.
+            store.clearPcDevice()
+        } else {
+            store.storedPcDevice()?.let { return it }
+        }
         val query = listOf(
             "aid" to "386088",
             "channel" to "official",

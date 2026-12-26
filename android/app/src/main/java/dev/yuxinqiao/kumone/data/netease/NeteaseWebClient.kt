@@ -263,6 +263,7 @@ object NeteaseTrackJson {
             },
             subtitle = subtitle,
             grey = grey,
+            vip = fee == 1,
         )
     }
 
@@ -289,6 +290,7 @@ internal object TrackJson {
         .put("durationMs", track.durationMs)
         .put("subtitle", track.subtitle ?: "")
         .put("grey", track.grey)
+        .put("vip", track.vip)
 
     fun decode(obj: JSONObject): Track? = runCatching {
         Track(
@@ -301,6 +303,7 @@ internal object TrackJson {
             durationMs = obj.optLong("durationMs"),
             subtitle = obj.optString("subtitle").takeIf { it.isNotBlank() },
             grey = obj.optBoolean("grey"),
+            vip = obj.optBoolean("vip"),
         )
     }.getOrNull()
 

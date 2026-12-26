@@ -170,8 +170,10 @@ private fun InCardCaption(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 1.dp, bottom = 9.dp),
     )
 }
 
@@ -201,6 +203,7 @@ private fun <T> OptionRow(
                     text = {
                         Text(
                             text = label,
+                            fontSize = 14.sp,
                             color = if (value == selected) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
@@ -213,7 +216,7 @@ private fun <T> OptionRow(
                             PinelyIcon(
                                 glyph = PinelyGlyph.Check,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                size = 18.dp,
+                                size = 14.dp,
                             )
                         }
                     } else {
@@ -288,13 +291,14 @@ private fun SettingsMainPage(
             // iOS settings sheet: 完成 capsule, top right.
             Text(
                 text = t("完成"),
-                fontSize = 16.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .clickable { onBack() }
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
             )
         },
     ) {
@@ -423,18 +427,20 @@ private fun SettingsMainPage(
                 if (settings.showMainWindowAmbientBackground) {
                     Column(
                         modifier = Modifier.padding(
-                            start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp,
+                            start = 14.dp, end = 14.dp, top = 6.dp, bottom = 9.dp,
                         ),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = t("背景色强度"),
-                                fontSize = 17.sp,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = "${(settings.mainWindowAmbientBackgroundIntensity * 100).toInt()}%",
+                                fontSize = 12.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -455,12 +461,14 @@ private fun SettingsMainPage(
                             Text(
                                 text = "50%",
                                 style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = "150%",
                                 style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -612,18 +620,21 @@ private fun ContactRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = 20.dp, vertical = 15.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
-                fontSize = 17.sp,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -752,7 +763,7 @@ private fun StorageSpacePage(settings: AppSettings, onBack: () -> Unit) {
         item {
             Spacer(Modifier.height(16.dp))
             PageCard {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     val snap = snapshot
                     if (snap == null) {
                         Text(
@@ -990,18 +1001,18 @@ private fun AboutPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 20.dp),
+                        .padding(vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PinelyIcon(
                         glyph = PinelyGlyph.MusicNote,
                         color = MaterialTheme.colorScheme.onSurface,
-                        size = 44.dp,
+                        size = 38.dp,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Pinely",
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1011,7 +1022,7 @@ private fun AboutPage(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 20.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             }
@@ -1110,7 +1121,7 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 20.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
             Spacer(Modifier.weight(1f))
@@ -1118,12 +1129,12 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
                 text = t("跳过"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable { finish() }
-                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             )
         }
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(24.dp))
         val current = pages[page]
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -1132,12 +1143,12 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
             PinelyIcon(
                 glyph = current.glyph,
                 color = MaterialTheme.colorScheme.onSurface,
-                size = 64.dp,
+                size = 54.dp,
             )
             Spacer(Modifier.height(20.dp))
             Text(
                 text = current.title,
-                fontSize = 22.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -1151,7 +1162,7 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(24.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1174,11 +1185,11 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
             }
             Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(24.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .background(MaterialTheme.colorScheme.onSurface)
                 .clickable {
                     if (page < pages.lastIndex) page += 1 else finish()
@@ -1188,12 +1199,12 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
         ) {
             Text(
                 text = if (page < pages.lastIndex) t("继续") else t("开始使用"),
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.surface,
             )
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -1248,8 +1259,6 @@ private fun SupportAuthorPage(
         FeedbackBackend.currentDeviceInfo(versionName)
     }
 
-    var pendingSave by remember { mutableStateOf<Pair<String, String>?>(null) }
-
     fun saveQrNow(assetName: String, fileName: String) {
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
@@ -1259,6 +1268,7 @@ private fun SupportAuthorPage(
         }
     }
 
+    var pendingSave by remember { mutableStateOf<Pair<String, String>?>(null) }
     val writePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -1305,7 +1315,7 @@ private fun SupportAuthorPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     channels.forEachIndexed { index, title ->
@@ -1368,7 +1378,7 @@ private fun SupportAuthorPage(
                     PageCard {
                         Text(
                             text = USDT_ADDRESS,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(
@@ -1396,7 +1406,7 @@ private fun SupportAuthorPage(
                     val fetched = currentCode
                     when {
                         fetched != null -> Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         ) {
                             Text(
                                 text = t("作者当前口令"),
@@ -1406,7 +1416,7 @@ private fun SupportAuthorPage(
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = fetched.code,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             if (fetched.note.isNotBlank()) {
@@ -1419,17 +1429,16 @@ private fun SupportAuthorPage(
                             }
                         }
                         currentCodeFailed -> Text(
-                            text = t("暂时取不到作者的当前口令（后端未部署、未设置或网络问题）。") +
-                                t("你仍可在下方提交自己的口令，提交失败时可用邮件发送。"),
+                            text = t("暂时取不到作者的当前口令，请稍后再试。"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                         else -> Text(
                             text = t("正在获取作者当前口令…"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                     if (currentCode != null) {
@@ -1447,7 +1456,7 @@ private fun SupportAuthorPage(
                 Spacer(Modifier.height(16.dp))
                 PageCard {
                     Column(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         OutlinedTextField(
                             value = alipayCode,
@@ -1469,7 +1478,7 @@ private fun SupportAuthorPage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (canSubmit) {
                                         MaterialTheme.colorScheme.onSurface
@@ -1501,7 +1510,7 @@ private fun SupportAuthorPage(
                                             message(
                                                 userFacingMessage(
                                                     error,
-                                                    t("提交失败，请稍后再试，或用邮件发送"),
+                                                    t("提交失败，请稍后再试"),
                                                 ),
                                             )
                                         }
@@ -1522,31 +1531,7 @@ private fun SupportAuthorPage(
                     }
                 }
                 PageCaption(t("口令会通过免费后端转发到作者邮箱，作者收到后自行领取。"))
-                if (showMailtoFallback) {
-                    Spacer(Modifier.height(16.dp))
-                    PageCard {
-                        PageRow(
-                            title = t("用邮件发送口令"),
-                            value = FeedbackBackend.MAILBOX,
-                            showDivider = false,
-                            onClick = {
-                                openMailtoFallback(
-                                    context = context,
-                                    subject = "Pinely 支付宝红包口令赞赏",
-                                    body = buildString {
-                                        appendLine("支付宝红包口令：${alipayCode.trim()}")
-                                        appendLine("备注：${alipayNote.trim().ifEmpty { "（无）" }}")
-                                        appendLine("手机型号：${deviceInfo.deviceLabel}")
-                                        appendLine("安卓版本：${deviceInfo.systemLabel}")
-                                        append("Pinely版本：$versionName")
-                                    },
-                                    message = message,
-                                )
-                            },
-                        )
                     }
-                }
-            }
         }
     }
 
@@ -1602,7 +1587,7 @@ private fun SupportQrCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Image(
@@ -1614,7 +1599,7 @@ private fun SupportQrCard(
                         .aspectRatio(
                             bitmap.width.toFloat() / bitmap.height.toFloat(),
                         )
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .combinedClickable(
                             onClick = {},
                             onLongClick = onLongPress,
@@ -1631,7 +1616,7 @@ private fun SupportQrCard(
             ) {
                 Text(
                     text = t("保存到相册"),
-                    fontSize = 17.sp,
+                    fontSize = 15.5.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -1640,7 +1625,7 @@ private fun SupportQrCard(
                 text = t("赞赏码图片加载失败，可通过支付宝口令或复制下方地址支持。"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
     }
@@ -1816,7 +1801,7 @@ private fun BugReportPage(
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 )
             }
         }
@@ -1830,7 +1815,7 @@ private fun BugReportPage(
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 )
             }
         }
@@ -1847,7 +1832,7 @@ private fun BugReportPage(
                     maxLines = 10,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 )
             }
         }
@@ -1862,7 +1847,7 @@ private fun BugReportPage(
                     maxLines = 8,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 )
             }
         }
@@ -1886,7 +1871,7 @@ private fun BugReportPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -1899,7 +1884,7 @@ private fun BugReportPage(
                         PinelyIcon(
                             glyph = PinelyGlyph.Trash,
                             color = Color(0xFFFF3B30),
-                            size = 20.dp,
+                            size = 18.dp,
                             modifier = Modifier.clickable {
                                 attachments = attachments.filterIndexed { i, _ ->
                                     i != index
@@ -1928,7 +1913,7 @@ private fun BugReportPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(
                         if (canSubmit) {
                             MaterialTheme.colorScheme.onSurface
@@ -1977,7 +1962,7 @@ private fun BugReportPage(
                                 message(
                                     userFacingMessage(
                                         error,
-                                        t("提交失败，请稍后再试，或用邮件发送"),
+                                        t("提交失败，请稍后再试"),
                                     ),
                                 )
                             }
@@ -1988,7 +1973,7 @@ private fun BugReportPage(
             ) {
                 Text(
                     text = t("提交反馈"),
-                    fontSize = 17.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (canSubmit) {
                         MaterialTheme.colorScheme.surface
@@ -1996,47 +1981,6 @@ private fun BugReportPage(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-            }
-        }
-        if (showMailtoFallback) {
-            item {
-                Spacer(Modifier.height(16.dp))
-                PageCard {
-                    PageRow(
-                        title = t("用邮件发送反馈"),
-                        value = FeedbackBackend.MAILBOX,
-                        showDivider = false,
-                        onClick = {
-                            openMailtoFallback(
-                                context = context,
-                                subject = "[Pinely 反馈] ${title.trim()}",
-                                body = buildString {
-                                    appendLine("内容：")
-                                    appendLine(detail.trim())
-                                    appendLine()
-                                    appendLine("手机型号：${deviceInfo.deviceLabel}")
-                                    appendLine("安卓版本：${deviceInfo.systemLabel}")
-                                    appendLine("Pinely版本：$versionName")
-                                    appendLine("联系方式：${contact.trim().ifEmpty { "（未填）" }}")
-                                    if (logText.isNotBlank()) {
-                                        appendLine()
-                                        appendLine("日志：")
-                                        appendLine(logText.trim())
-                                    }
-                                    if (attachments.isNotEmpty()) {
-                                        appendLine()
-                                        append(
-                                            "附件（邮件里请手动添加）：" +
-                                                attachments.joinToString("、") { it.filename },
-                                        )
-                                    }
-                                },
-                                message = message,
-                            )
-                        },
-                    )
-                }
-                PageCaption(t("邮件兜底带不了附件，已选的附件请在邮箱里手动添加。"))
             }
         }
     }

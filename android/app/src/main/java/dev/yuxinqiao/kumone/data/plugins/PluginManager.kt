@@ -41,7 +41,7 @@ class PluginManager private constructor(
         directory = File(context.applicationContext.filesDir, "Plugins"),
         prefs = context.applicationContext
             .getSharedPreferences("pinely-plugins", Context.MODE_PRIVATE),
-        assetReader = bundledAssetReader(context.applicationContext),
+        assetReader = bundledAssetReader(context),
         onPluginsChanged = onPluginsChanged,
         onInvalidate = onInvalidate,
         logger = logger,
@@ -288,7 +288,7 @@ class PluginManager private constructor(
         private fun bundledAssetReader(context: Context): (String) -> String? =
             { path ->
                 runCatching {
-                    context.assets.open(path)
+                    context.applicationContext.assets.open(path)
                         .bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }.getOrNull()
             }

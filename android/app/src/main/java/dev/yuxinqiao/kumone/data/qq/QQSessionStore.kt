@@ -98,7 +98,12 @@ class QQSessionStore(context: Context) {
             }
             array.put(o)
         }
-        prefs.edit().putString(KEY_SLOTS, array.toString()).apply()
+        // commit(), not apply(): the cookie is the login. apply() is
+        // async on disk, so a process kill right after QR login could
+        // lose the slot and the next launch would show no playlists
+        // for an account the user just signed in (iOS keychain is
+        // synchronous). The file is tiny.
+        prefs.edit().putString(KEY_SLOTS, array.toString()).commit()
     }
 
     fun accountSlots(): List<AccountSlot> {
@@ -147,7 +152,7 @@ class QQSessionStore(context: Context) {
             membership = membership ?: previous?.membership,
         )
         saveSlots(existing.filter { it.id != uin } + slot)
-        prefs.edit().putString(KEY_ACTIVE_ID, uin).apply()
+        prefs.edit().putString(KEY_ACTIVE_ID, uin).commit()
         return slot
     }
 
@@ -173,7 +178,7 @@ class QQSessionStore(context: Context) {
     @Synchronized
     fun setActive(id: String): Boolean {
         if (slots().none { it.id == id }) return false
-        prefs.edit().putString(KEY_ACTIVE_ID, id).apply()
+        prefs.edit().putString(KEY_ACTIVE_ID, id).commit()
         return true
     }
 
@@ -186,7 +191,7 @@ class QQSessionStore(context: Context) {
             val next = remaining.firstOrNull()?.id
             prefs.edit().apply {
                 if (next == null) remove(KEY_ACTIVE_ID) else putString(KEY_ACTIVE_ID, next)
-            }.apply()
+            }.commit()
         }
     }
 

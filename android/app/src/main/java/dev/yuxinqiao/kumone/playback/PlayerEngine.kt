@@ -127,6 +127,15 @@ class PlayerEngine(context: Context) {
     // the user already skipped past is discarded instead of hijacking playback.
     private var playGeneration = 0
 
+    /** Next-track stream prefetched while the current song plays, so
+     *  切歌 does not wait on resolve/matching. Keyed by track key,
+     *  valid 10 minutes (stream URLs expire). */
+    private val prefetchedUrls =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    @Volatile
+    var isPrefetching: Boolean = false
+        private set
+
     private var consecutiveFailures = 0
 
     private val playerListener = object : Player.Listener {
@@ -371,6 +380,13 @@ class PlayerEngine(context: Context) {
                 lyricsLines = emptyList()
             }
             pushedMetadataSignature = null
+            // 切歌立即停旧声：新歌解析/匹配期间上一首不能继续唱。
+            controller?.let { player ->
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
+            }
+            isPlayingState = false
         }
 
         val resolve = forcedResolver ?: resolver
@@ -383,7 +399,10 @@ class PlayerEngine(context: Context) {
         resolvingState = true
         resolvingSourceNameState = forcedSourceName
         val url = try {
-            withContext(Dispatchers.IO) { resolve(track) }
+            val cached = if (forced) null else prefetchedUrls.remove(track.key)
+                ?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }
+                ?.second
+            cached ?: withContext(Dispatchers.IO) { resolve(track) }
         } catch (e: CancellationException) {
             if (generation == playGeneration) {
                 resolvingState = false
@@ -436,8 +455,28 @@ class PlayerEngine(context: Context) {
             currentSourceNameState = forcedSourceName
         }
         onTrackStarted?.invoke(track)
+        prefetchNext(index)
         scheduleLockScreenLyricsFetch(track)
         refreshLockScreenLyrics()
+    }
+
+    private fun prefetchNext(currentIndex: Int) {
+        val resolve = resolver ?: return
+        val next = nextIndex() ?: return
+        if (next == currentIndex) return
+        val track = queueState.getOrNull(next) ?: return
+        if (prefetchedUrls.containsKey(track.key)) return
+        scope.launch {
+            isPrefetching = true
+            try {
+                val url = withContext(Dispatchers.IO) { resolve(track) }
+                prefetchedUrls[track.key] = System.currentTimeMillis() to url
+            } catch (e: Exception) {
+                // Prefetch failure is silent; the real play retries.
+            } finally {
+                isPrefetching = false
+            }
+        }
     }
 
     // ---- 锁屏歌词 metadata ----

@@ -52,6 +52,7 @@ import dev.yuxinqiao.kumone.data.netease.NeteaseExtras
 import dev.yuxinqiao.kumone.data.netease.NeteasePlaylistPage
 import dev.yuxinqiao.kumone.data.netease.NeteaseToplist
 import dev.yuxinqiao.kumone.data.netease.NeteaseWebClient
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.File
@@ -259,6 +260,59 @@ class NeteaseRepository(context: Context) {
             )
         }
         decoded.profile
+    }
+
+    /**
+     * 黑胶/SVIP membership with level from the membership-info endpoint
+     * the web client uses (iOS `NeteaseAPI.vipMembership`): `redVipLevel`
+     * carries the SVIP level (e.g. 黑胶SVIP Lv7). Best-effort — null when
+     * the endpoint answers nothing usable; caller falls back to the
+     * profile's `vipType` (badge without level). Never fabricates a level.
+     */
+    suspend fun vipMembership(): MembershipBadgeInfo? {
+        syncAccountSlot()
+        val client = NeteaseWebClient(appContext)
+        for (path in listOf("/music-vip-membership/front/vip/info", "/vip/info")) {
+            val info = runCatching { parseVipMembership(client.weapi(path)) }.getOrNull()
+            if (info != null) return info
+        }
+        return null
+    }
+
+    /** Tolerant parser mirroring iOS `parseVipMembership`. */
+    private fun parseVipMembership(root: JSONObject): MembershipBadgeInfo? {
+        val payload = root.optJSONObject("data") ?: root
+        fun intOf(dict: JSONObject?, vararg keys: String): Int? {
+            if (dict == null) return null
+            for (key in keys) {
+                if (!dict.has(key) || dict.isNull(key)) continue
+                dict.optString(key).toIntOrNull()?.let { return it }
+                val value = dict.optInt(key, Int.MIN_VALUE)
+                if (value != Int.MIN_VALUE) return value
+            }
+            return null
+        }
+        fun isActive(dict: JSONObject?): Boolean {
+            if (dict == null) return false
+            // expireTime is epoch ms; 0/absent means no package.
+            intOf(dict, "expireTime", "expire_time")?.let {
+                return it.toLong() > System.currentTimeMillis()
+            }
+            return intOf(dict, "vipCode", "vip_code") != null
+        }
+        val associator = payload.optJSONObject("associator")
+        val musicPackage = payload.optJSONObject("musicPackage")
+        val redVipLevel = intOf(payload, "redVipLevel", "red_vip_level")
+        if (redVipLevel != null && redVipLevel > 0) {
+            return MembershipBadgeInfo(MembershipKind.NETEASE_SVIP, redVipLevel)
+        }
+        if (isActive(associator) || isActive(musicPackage)) {
+            return MembershipBadgeInfo(
+                MembershipKind.NETEASE_VINYL,
+                intOf(associator, "vipLevel", "vip_level", "level"),
+            )
+        }
+        return null
     }
 
     suspend fun userPlaylists(uid: Long, limit: Long = 100, offset: Long = 0): List<FfiPlaylistSummary> =
