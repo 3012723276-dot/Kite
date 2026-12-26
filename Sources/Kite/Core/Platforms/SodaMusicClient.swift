@@ -324,6 +324,7 @@ enum SodaMusicClient {
                 let label = "\(path)\(anonymous ? "匿名" : "带网页登录")"
                 let attempt = await h5Attempt(
                     url: url, anonymous: anonymous,
+                    trackID: ref.trackID,
                     expectedDurationMS: ref.durationMS ?? 0)
                 reasons.append("\(label): \(attempt.reason)")
                 if let resolved = attempt.url {
@@ -373,7 +374,8 @@ enum SodaMusicClient {
     /// track_player.url_player_info to GetPlayInfo, and
     /// classify full vs preview by markers + duration.
     private static func h5Attempt(
-        url: URL, anonymous: Bool, expectedDurationMS: Int
+        url: URL, anonymous: Bool, trackID: String,
+        expectedDurationMS: Int
     ) async -> (url: URL?, isPreview: Bool, reason: String) {
         let data: Data
         do {
@@ -397,7 +399,8 @@ enum SodaMusicClient {
             let infoData = anonymous
                 ? try await fetchAnonymous(playerInfo)
                 : try await fetchWithWebFallback(playerInfo)
-            guard let resolved = parsePlayableURL(infoData) else {
+            guard let stream = parsePlayableStream(infoData)
+            else {
                 return (nil, false, "播放信息无音频地址")
             }
             let seconds = playInfoDurationSeconds(infoData)
@@ -406,9 +409,16 @@ enum SodaMusicClient {
                                   expectedDurationMS: expectedDurationMS)
             } ?? false)
             let detail = seconds.map { "\(Int($0))秒" } ?? "时长未知"
+            // Beta32: full-track PlayInfo streams are CENC
+            // ciphertext; materialize decrypts to a local
+            // file. Plain previews pass through as URLs.
+            let resolved = try await materialize(
+                stream, trackID: trackID, userAgent: nil)
             return (resolved, preview,
                     preview ? "只有试听片段（\(detail)）"
-                            : "整曲（\(detail)）")
+                            : "整曲（\(detail)"
+                            + (stream.playAuth == nil
+                               ? "）" : "，已解密）"))
         } catch {
             return (nil, false,
                     "player-info: \(error.localizedDescription)")
@@ -881,7 +891,7 @@ enum SodaMusicClient {
                         "LunaPC/\(pcClientVersion)(452316191)",
                         forHTTPHeaderField: "User-Agent")
                     let infoData = try await fetch(infoRequest)
-                    if let resolved = parsePlayableURL(infoData) {
+                    if let stream = parsePlayableStream(infoData) {
                         let seconds = playInfoDurationSeconds(
                             infoData)
                         let isPreview = marker || (seconds.map {
@@ -893,9 +903,19 @@ enum SodaMusicClient {
                         let detail = seconds.map {
                             "\(Int($0))秒"
                         } ?? "时长未知"
+                        // Beta32: the PC full-track stream is
+                        // CENC ciphertext (Beta31 handed it to
+                        // AVPlayer raw and it would not play);
+                        // decrypt to a local file first.
+                        let resolved = try await materialize(
+                            stream, trackID: ref.trackID,
+                            userAgent:
+                                "LunaPC/\(pcClientVersion)(452316191)")
                         if !isPreview {
                             return (resolved, false,
-                                    "\(label)整曲（\(detail)）")
+                                    "\(label)整曲（\(detail)"
+                                    + (stream.playAuth == nil
+                                       ? "）" : "，已解密）"))
                         }
                         if preview == nil { preview = resolved }
                         reasons.append(
@@ -3299,12 +3319,28 @@ enum SodaMusicClient {
     /// 登录状态已失效）, while pc/action answers 200 with no
     /// status_code even anonymous — a catch-all, not a counter,
     /// which is why Beta7-16 reports never moved anything and
-    /// try? swallowed the evidence. Now: one POST at finish
-    /// (start+finish would double-write), status_code checked
-    /// and logged, success verified by reading recently-played
-    /// back; failures stay in an outbox and retry next play.
+    /// try? swallowed the evidence.
+    ///
+    /// Beta32 shape fix (qishui-api measured docs +
+    /// CurrentMusicX #416, checked 2026-12-26): the write is
+    /// `AppendRecentPlayedTracks{track_ids:[id]}` — that body
+    /// only, sent at play start, verified landing at the head
+    /// of GetRecentPlayedTracks. Beta31 sent invented
+    /// track_id/play_duration/duration fields at finish with
+    /// the empty-device web query identity and got no
+    /// status_code and no readback row (device log
+    /// 2026-12-26). Now: start writes, finish only backfills
+    /// if start never landed, PC client identity on the wire,
+    /// native (non-web-bridge) readback, failures stay in an
+    /// outbox and retry next play. Listening-duration applog
+    /// and pc/action play counts need the official signer;
+    /// not faked here.
+    private static var lastSodaReport: (trackID: String,
+                                        at: Date)?
+    private static let sodaReportLock = NSLock()
+
     static func reportPlayStart(ref: PlatformTrackRef) async {
-        await flushSodaReportOutbox()
+        await enqueueSodaReport(trackID: ref.trackID, seconds: 0)
     }
 
     struct SodaReportEntry: Codable, Equatable {
@@ -3318,20 +3354,43 @@ enum SodaMusicClient {
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
         guard seconds >= 5, !ref.trackID.isEmpty else { return }
+        // Start already wrote this play; a finish write would
+        // just re-head the same row. Only backfill when the
+        // start write never happened (e.g. resumed session).
+        sodaReportLock.lock()
+        let last = lastSodaReport
+        sodaReportLock.unlock()
+        if let last, last.trackID == ref.trackID,
+           Date().timeIntervalSince(last.at) < 3600 {
+            await flushSodaReportOutbox()
+            return
+        }
+        await enqueueSodaReport(trackID: ref.trackID,
+                                seconds: seconds)
+    }
+
+    private static func enqueueSodaReport(
+        trackID: String, seconds: Int
+    ) async {
+        guard !trackID.isEmpty else { return }
         guard let cookie = PlatformAccountStore.storedQishuiCookie
         else {
-            await logFailure("汽水播放上报跳过：未登录 track=\(ref.trackID)")
+            await logFailure("汽水播放上报跳过：未登录 track=\(trackID)")
             return
         }
         let fields = PlatformAccountStore.cookieFields(cookie)
         if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
             await logFailure(
                 "汽水播放上报：无 sessionid（只有车机凭证），"
-                + "接口必回1000016，请网页登录重登")
+                + "接口必回1000016，请扫码登录重登")
         }
+        sodaReportLock.lock()
+        lastSodaReport = (trackID, Date())
+        sodaReportLock.unlock()
         sodaOutboxLock.lock()
         var entries = loadSodaOutbox()
-        entries.append(SodaReportEntry(trackID: ref.trackID,
+            .filter { $0.trackID != trackID }
+        entries.append(SodaReportEntry(trackID: trackID,
                                        seconds: seconds))
         if entries.count > 500 {
             entries.removeFirst(entries.count - 500)
@@ -3379,14 +3438,18 @@ enum SodaMusicClient {
                         + "status_code=\(code!)，待重试")
                     continue
                 }
-                // Verify it landed in recently-played.
-                let rows = (try? await recentPlays(week: false)) ?? []
-                guard rows.contains(where: {
-                    $0.ref.trackID == entry.trackID }) else {
+                // Verify it landed in recently-played, read
+                // back natively with the same PC identity
+                // (the web bridge can answer from a stale
+                // page session).
+                let rows = await recentPlayedTrackIDsNative()
+                guard rows.contains(entry.trackID) else {
                     await logFailure(
                         "汽水播放上报未生效 track=\(entry.trackID) "
                         + "status_code=\(code.map(String.init) ?? "无")"
-                        + " 回读无此曲，待重试")
+                        + " 响应\(data.count)字节"
+                        + " 字段[\(topLevelKeys(data))]"
+                        + " 回读\(rows.count)首无此曲，待重试")
                     continue
                 }
                 done.insert(entry.id)
@@ -3407,19 +3470,49 @@ enum SodaMusicClient {
         }
     }
 
-    /// Pure body builder (testable).
+    /// Pure body builder (testable). Measured shape is
+    /// exactly `{track_ids:[id]}` — invented duration fields
+    /// made Beta31's write land nowhere.
     static func recentlyPlayedBody(trackID: String,
                                    seconds: Int = 0) -> [String: Any] {
-        ["track_ids": [trackID], "track_id": trackID,
-         "play_duration": max(0, seconds),
-         "duration": max(0, seconds)]
+        ["track_ids": [trackID]]
+    }
+
+    /// Native readback of recently-played track ids with the
+    /// PC client identity (report verification only).
+    private static func recentPlayedTrackIDsNative() async
+        -> [String] {
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/me/recently-played")!
+        components.queryItems = pcClientQueryItems() + [
+            .init(name: "cursor", value: "0"),
+            .init(name: "count", value: "100"),
+        ]
+        guard let url = components.url else { return [] }
+        var request = URLRequest(url: url)
+        request.setValue(
+            "LunaPC/\(pcClientVersion)(452316191)",
+            forHTTPHeaderField: "User-Agent")
+        guard let data = try? await fetch(request) else {
+            return []
+        }
+        return parseRecentPlays(data).map(\.ref.trackID)
+    }
+
+    private static func topLevelKeys(_ data: Data) -> String {
+        guard let dict = (try? JSONSerialization.jsonObject(
+            with: data)) as? [String: Any] else { return "非JSON" }
+        return dict.keys.sorted().joined(separator: ",")
     }
 
     private static func post(path: String,
                              body: [String: Any]) async throws -> Data {
         var components = URLComponents(
             string: "https://api.qishui.com/luna/\(path)")!
-        components.queryItems = baseQueryItems()
+        // Beta32: PC client identity, not the empty-device
+        // web query — the session now comes from PC scan
+        // login and the write must present as that client.
+        components.queryItems = pcClientQueryItems()
         guard let url = components.url else { throw ClientError.badResponse }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -3427,6 +3520,9 @@ enum SodaMusicClient {
             withJSONObject: body)
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
+        request.setValue(
+            "LunaPC/\(pcClientVersion)(452316191)",
+            forHTTPHeaderField: "User-Agent")
         return try await fetch(request)
     }
 
@@ -4039,26 +4135,46 @@ enum SodaMusicClient {
         return marker
     }
 
-    /// Finds a playable audio URL. Beta17 真修： the GetPlayInfo
+    /// One resolved stream. `playAuth` non-nil means the
+    /// bytes at `url` are CENC ciphertext and must go through
+    /// `materialize` (download + decrypt to a local file)
+    /// before AVPlayer sees them — Beta31 skipped that and
+    /// full tracks would not play at all.
+    struct PlayableStream: Equatable {
+        var url: URL
+        var playAuth: String?
+    }
+
+    /// Finds a playable stream. Beta17 真修： the GetPlayInfo
     /// payload behind `url_player_info` carries
     /// `Result.Data.PlayInfoList[]` with `MainPlayUrl` per
     /// bitrate (verified live 2026-12-25 on a roaming track) —
     /// the old parser only looked for `main_url`, so every Soda
     /// track that reached this stage failed with no playable
-    /// URL. Highest unencrypted bitrate wins; then `main_url`
-    /// (plain or base64, as Douyin play-info payloads use); then
-    /// any https audio-looking URL.
-    static func parsePlayableURL(_ data: Data) -> URL? {
+    /// URL. Highest bitrate wins (encrypted entries included,
+    /// with their PlayAuth); then `main_url` (plain or
+    /// base64, as Douyin play-info payloads use) when the
+    /// payload carries no spade_a; then any https
+    /// audio-looking URL.
+    static func parsePlayableStream(_ data: Data)
+        -> PlayableStream? {
         guard let object = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
-        if let playInfo = bestPlayInfoURL(in: object) {
+        if let playInfo = bestPlayInfoStream(in: object) {
             return playInfo
         }
-        if let main = findString(in: object, keys: ["main_url", "mainUrl",
+        // A bare main_url beside a spade_a is ciphertext
+        // without its key in hand here — never hand it out
+        // as if plain.
+        let hasSpade = findString(
+            in: object, keys: ["spade_a", "PlayAuth",
+                               "play_auth"]) != nil
+        if !hasSpade,
+           let main = findString(in: object, keys: ["main_url", "mainUrl",
                                                      "MainPlayUrl",
                                                      "BackupPlayUrl"]) {
             if let url = decodePlayableURLString(main) {
-                return url
+                return PlayableStream(url: url, playAuth: nil)
             }
         }
         var found: URL?
@@ -4078,29 +4194,56 @@ enum SodaMusicClient {
                 found = URL(string: value)
             }
         }
-        return found
+        return found.map { PlayableStream(url: $0, playAuth: nil) }
     }
 
-    /// Highest-bitrate unencrypted `MainPlayUrl` in any
-    /// `PlayInfoList` in the payload.
-    private static func bestPlayInfoURL(in node: Any) -> URL? {
-        var best: (bitrate: Int, url: URL)?
+    /// Plain-URL view of `parsePlayableStream` for callers
+    /// that cannot decrypt (car channel): encrypted entries
+    /// answer nil instead of ciphertext AVPlayer chokes on.
+    static func parsePlayableURL(_ data: Data) -> URL? {
+        guard let stream = parsePlayableStream(data),
+              stream.playAuth == nil else { return nil }
+        return stream.url
+    }
+
+    /// Highest-bitrate `MainPlayUrl` in any `PlayInfoList`
+    /// (or snake_case `play_info_list`) in the payload, with
+    /// its PlayAuth when the entry is CENC-encrypted. An
+    /// entry with a non-empty EncryptionMethod but no
+    /// PlayAuth is unusable and skipped; a plain entry at
+    /// the same bitrate beats an encrypted one.
+    static func bestPlayInfoStream(in node: Any)
+        -> PlayableStream? {
+        var best: (bitrate: Int, stream: PlayableStream)?
+        func consider(_ entry: [String: Any]) {
+            let raw = (entry["MainPlayUrl"] as? String)
+                ?? (entry["main_play_url"] as? String)
+                ?? (entry["BackupPlayUrl"] as? String)
+                ?? (entry["backup_play_url"] as? String)
+            guard let raw, let url = URL(string: raw),
+                  url.scheme == "https" else { return }
+            let playAuth = ((entry["PlayAuth"] as? String)
+                ?? (entry["play_auth"] as? String))?
+                .trimmingCharacters(in: .whitespaces)
+            let encryption = (entry["EncryptionMethod"] as? String)
+                ?? (entry["encryption_method"] as? String) ?? ""
+            let auth = (playAuth?.isEmpty == false) ? playAuth : nil
+            guard auth != nil || encryption.isEmpty else { return }
+            let bitrate = ((entry["Bitrate"] as? NSNumber)
+                ?? (entry["bitrate"] as? NSNumber))?.intValue ?? 0
+            let stream = PlayableStream(url: url, playAuth: auth)
+            if let current = best {
+                if bitrate < current.bitrate { return }
+                if bitrate == current.bitrate,
+                   current.stream.playAuth == nil { return }
+            }
+            best = (bitrate, stream)
+        }
         func walk(_ node: Any) {
             if let dict = node as? [String: Any] {
-                if let list = dict["PlayInfoList"] as? [[String: Any]] {
-                    for entry in list {
-                        let encryption = entry["EncryptionMethod"]
-                            as? String ?? ""
-                        guard encryption.isEmpty,
-                              let raw = (entry["MainPlayUrl"] as? String)
-                                ?? (entry["BackupPlayUrl"] as? String),
-                              let url = URL(string: raw),
-                              url.scheme == "https" else { continue }
-                        let bitrate = (entry["Bitrate"] as? NSNumber)?
-                            .intValue ?? 0
-                        if best == nil || bitrate > best!.bitrate {
-                            best = (bitrate, url)
-                        }
+                for key in ["PlayInfoList", "play_info_list"] {
+                    if let list = dict[key] as? [[String: Any]] {
+                        list.forEach(consider)
                     }
                 }
                 dict.values.forEach(walk)
@@ -4109,7 +4252,83 @@ enum SodaMusicClient {
             }
         }
         walk(node)
-        return best?.url
+        return best?.stream
+    }
+
+    /// Turns a resolved stream into something AVPlayer can
+    /// play: plain streams pass through; CENC streams are
+    /// downloaded, decrypted with their PlayAuth, and cached
+    /// as a local .m4a (reused while the signed URL matches).
+    static func materialize(
+        _ stream: PlayableStream, trackID: String,
+        userAgent: String?
+    ) async throws -> URL {
+        guard let playAuth = stream.playAuth else {
+            return stream.url
+        }
+        let digest = SHA256.hash(
+            data: Data((stream.url.absoluteString + playAuth)
+                .utf8))
+        let stamp = digest.map { String(format: "%02x", $0) }
+            .joined().prefix(16)
+        let directory = FileManager.default.urls(
+            for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PinelySodaDecrypted",
+                                    isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(
+            "\(trackID)-\(stamp).m4a")
+        if let attributes = try? FileManager.default
+            .attributesOfItem(atPath: file.path),
+           let size = attributes[.size] as? NSNumber,
+           size.intValue > 0 {
+            return file
+        }
+        var request = URLRequest(url: stream.url)
+        request.timeoutInterval = 60
+        request.setValue("https://qishui.douyin.com/",
+                         forHTTPHeaderField: "Referer")
+        request.setValue(
+            userAgent ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X "
+                + "10_15_7) AppleWebKit/537.36 (KHTML, like "
+                + "Gecko) Chrome/120.0 Safari/537.36",
+            forHTTPHeaderField: "User-Agent")
+        let (encrypted, response) = try await URLSession.shared
+            .data(for: request)
+        if let http = response as? HTTPURLResponse,
+           !(200..<300).contains(http.statusCode) {
+            throw ClientError.badResponse
+        }
+        let plain = try SodaAudioDecryptor.decrypt(
+            encrypted, playAuth: playAuth)
+        try plain.write(to: file, options: .atomic)
+        await logFailure(
+            "汽水整曲已解密 track=\(trackID) "
+            + "\(plain.count) 字节")
+        pruneDecryptedCache(directory)
+        return file
+    }
+
+    private static func pruneDecryptedCache(_ directory: URL) {
+        let manager = FileManager.default
+        guard let files = try? manager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return }
+        guard files.count > 24 else { return }
+        let sorted = files.sorted {
+            let a = (try? $0.resourceValues(
+                forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            let b = (try? $1.resourceValues(
+                forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            return a < b
+        }
+        for file in sorted.prefix(files.count - 24) {
+            try? manager.removeItem(at: file)
+        }
     }
 
     private static func findString(in node: Any, keys: [String]) -> String? {

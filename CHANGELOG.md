@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta32 - 2026-12-26
+
+### Fixed
+- Soda Music full tracks actually play: the PC full-track stream is CENC-encrypted MP4, and Beta31 handed the ciphertext straight to the player after resolving it (log: pc/track整曲）, so nothing sounded while plain previews had always worked. The PlayInfo entry's PlayAuth is now decoded to the AES key, the stream is downloaded and CENC AES-CTR decrypted on device to a local file (enca patched back to mp4a/fLaC), and that file plays. Downloads of Soda tracks save the decrypted file too.
+- Soda Music play reporting shape: the recently-played write is exactly `{track_ids:[id]}` sent at play start with the PC client identity and verified by native readback. Beta31 sent invented duration fields at finish with an empty-device web identity and the write landed nowhere (no status_code, no readback row). Listening-duration applog / play-count pc/action still need the official signer and are not faked.
+
+---
+
+### 修复
+- 汽水音乐整曲能播了：PC 整曲流是 CENC 加密的 MP4，Beta31 取到链后把密文直接塞给播放器（日志显示 pc/track整曲），所以没声音，明文试听以前一直能播。现在把 PlayInfo 里的 PlayAuth 解成 AES 密钥，下载后在本机做 CENC AES-CTR 解密成本地文件（enca 改回 mp4a/fLaC）再播放。下载汽水歌曲存的也是解密后的文件。
+- 汽水音乐播放上报形状修正：最近播放写入就是 `{track_ids:[id]}`，开播时以 PC 客户端身份发送、原生回读验证。Beta31 在播完时塞自创的时长字段、用空设备网页身份发，写入没落地（无 status_code、回读无此曲）。听歌时长 applog 和播放次数 pc/action 还需要官方签名器，不假装已同步。
+
 ## iOS 0.1.7-Beta31 - 2026-12-26
 
 ### Fixed

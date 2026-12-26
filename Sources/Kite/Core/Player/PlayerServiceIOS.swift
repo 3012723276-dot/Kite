@@ -1628,7 +1628,10 @@ final class PlayerService: ObservableObject {
 
         var asset = AVURLAsset(url: remote)
         var resourceLoader: CachingAudioResourceLoader?
-        if SettingsManager.shared.enableAudioCache, !isTrial {
+        // Beta32: Soda full tracks arrive as a local decrypted
+        // file; the caching loader is for remote streams only.
+        if SettingsManager.shared.enableAudioCache, !isTrial,
+           !remote.isFileURL {
             let cacheLimitMB = await SettingsManager.shared.effectiveAudioCacheSizeMB()
             guard generation == resolveGeneration else { return .superseded }
             let source: AudioCacheSource = unblockSource.map(AudioCacheSource.unblock) ?? .netease

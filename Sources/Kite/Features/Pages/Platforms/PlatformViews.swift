@@ -233,16 +233,23 @@ struct PlatformTrackRow: View {
                 } else {
                     throw QQMusicClient.ClientError.badResponse
                 }
-                let (temp, _) = try await URLSession.shared
-                    .download(from: url)
+                // Beta32: Soda full tracks resolve to a local
+                // decrypted file; copy it instead of downloading.
                 let ext = url.pathExtension.isEmpty
                     ? "m4a" : url.pathExtension
                 let named = FileManager.default.temporaryDirectory
                     .appendingPathComponent(
                         "\(ref.title) - \(ref.artist).\(ext)")
                 try? FileManager.default.removeItem(at: named)
-                try FileManager.default.moveItem(at: temp,
-                                                 to: named)
+                if url.isFileURL {
+                    try FileManager.default.copyItem(
+                        at: url, to: named)
+                } else {
+                    let (temp, _) = try await URLSession.shared
+                        .download(from: url)
+                    try FileManager.default.moveItem(at: temp,
+                                                     to: named)
+                }
                 _ = try await LocalMusicStore.shared
                     .importFiles([named])
                 ToastCenter.shared.show(

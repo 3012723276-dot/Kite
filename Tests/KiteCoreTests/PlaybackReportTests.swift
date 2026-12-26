@@ -121,13 +121,15 @@ struct PlaybackReportTests {
         #expect(QQMusicClient.musicuCode(Data("nope".utf8)) == nil)
     }
 
-    @Test("Soda report bodies carry track id and actual seconds")
+    @Test("Soda report body is exactly track_ids")
     func sodaBodies() {
+        // Beta32: measured AppendRecentPlayedTracks shape is
+        // {track_ids:[id]} only; invented duration fields
+        // made the write land nowhere on device.
         let recent = SodaMusicClient.recentlyPlayedBody(
             trackID: "t1", seconds: 61)
+        #expect(recent.count == 1)
         #expect(recent["track_ids"] as? [String] == ["t1"])
-        #expect(recent["track_id"] as? String == "t1")
-        #expect(recent["play_duration"] as? Int == 61)
         // status_code gate: 1000016 = session invalid (probed
         // anonymous 2026-12-25), must not count as reported.
         #expect(SodaMusicClient.statusCode(
