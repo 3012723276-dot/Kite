@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -46,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.yuxinqiao.kumone.data.AppSettings
 import dev.yuxinqiao.kumone.data.AudioSourceItem
-import dev.yuxinqiao.kumone.data.PluginSourcePriority
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import dev.yuxinqiao.kumone.ui.t
 import dev.yuxinqiao.kumone.data.LocalStore
@@ -75,12 +73,13 @@ import kotlinx.coroutines.withContext
  * 查看音源 row flag are kept in sync from both pages (the scheduler
  * requires both on), so toggling in either place flips both.
  *
- * 顶部「启用插件音源」/「音源优先级」与自定义音源声明行（第三阶段 D）：
+ * 顶部「启用插件音源」与自定义音源声明行（第三阶段 D）：
  * 入口签名未传 AppSettings / PluginRuntime 时，本页用同一份
  * SharedPreferences 自建 AppSettings、用 pluginManager.scriptSource
  * 自建 PluginRuntime 读取声明；协调者传入共享实例后自动改用共享的。
  * 注意：自建 AppSettings 写入会落盘，但 MainActivity 那份实例的内存
- * 状态要下次启动才刷新；音源优先级目前调度器尚未读取（只落盘）。
+ * 状态要下次启动才刷新。音源播放顺序只按设置「查看音源」排序，
+ * 没有单独的音源优先级设置。
  */
 
 private fun audioSourceStoreAdapter(store: LocalStore): AudioSourceStore =
@@ -169,9 +168,9 @@ fun PluginsPage(
     val pluginRuntime = remember(runtime, pluginManager) {
         runtime ?: PluginRuntime(
             scriptProvider = { pluginManager.scriptSource(it) },
+            logger = { level, message -> RunLog.log(level, "plugin", message) },
         )
     }
-    var priorityMenuOpen by remember { mutableStateOf(false) }
     // lx 声明 (iOS CustomSourcesSection.declarations), keyed by plugin id.
     var declarations by remember {
         mutableStateOf<Map<String, Map<String, LXSourceDeclaration>>>(emptyMap())
@@ -312,9 +311,9 @@ fun PluginsPage(
         item { PageSectionHeader(t("插件音源")) }
         item {
             PageCard {
-                // iOS PluginsView top section: Toggle + Picker, verbatim
-                // labels. Picker options use the iOS displayNames
-                // （内置音源优先 / 插件音源优先）.
+                // iOS PluginsView top section toggle. The iOS 音源优先级
+                // picker is removed on Android by user decision: playback
+                // order follows 设置 → 查看音源 sorting only.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -334,53 +333,10 @@ fun PluginsPage(
                         },
                     )
                 }
-                PageDivider()
-                Box {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { priorityMenuOpen = true }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = t("音源优先级"),
-                            fontSize = 15.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = priorityDisplayName(
-                                appSettings.pluginSourcePriority,
-                            ),
-                            fontSize = 15.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        PinelyIcon(
-                            glyph = PinelyGlyph.ChevronRight,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 16.dp,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = priorityMenuOpen,
-                        onDismissRequest = { priorityMenuOpen = false },
-                    ) {
-                        PluginSourcePriority.entries.forEach { priority ->
-                            DropdownMenuItem(
-                                text = { Text(priorityDisplayName(priority)) },
-                                onClick = {
-                                    appSettings.updatePluginSourcePriority(priority)
-                                    priorityMenuOpen = false
-                                },
-                            )
-                        }
-                    }
-                }
             }
-            // iOS PluginsView caption, verbatim.
-            PageCaption(t("官方音源始终优先；灰色歌曲再按此顺序尝试内置音源与已启用的插件音源。插件脚本在沙箱中运行，只能通过受限的 HTTPS 请求联网，无法访问账号凭据与本地文件。"))
+            // iOS PluginsView caption, with the priority clause replaced
+            // per user decision (order = 查看音源 sorting).
+            PageCaption(t("官方音源始终优先；灰色歌曲再按设置「查看音源」里的排序依次尝试各音源。插件脚本在沙箱中运行，只能通过受限的 HTTPS 请求联网，无法访问账号凭据与本地文件。"))
         }
 
         if (displayPlugins.isEmpty()) {
@@ -515,14 +471,6 @@ fun PluginsPage(
         )
     }
 }
-
-/** iOS PluginSourcePriority.displayName 原文（AppSettings 枚举的
- *  displayName 与 iOS 不一致，此处按 iOS 显示）。 */
-private fun priorityDisplayName(priority: PluginSourcePriority): String =
-    when (priority) {
-        PluginSourcePriority.AFTER_BUILTIN -> t("内置音源优先")
-        PluginSourcePriority.BEFORE_BUILTIN -> t("插件音源优先")
-    }
 
 /** iOS CustomSourcesSection.declarationText, verbatim states. */
 private fun declarationText(

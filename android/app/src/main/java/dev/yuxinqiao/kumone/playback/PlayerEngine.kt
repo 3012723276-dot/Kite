@@ -18,6 +18,7 @@ import dev.yuxinqiao.kumone.data.AppSettings
 import dev.yuxinqiao.kumone.data.LyricLine
 import dev.yuxinqiao.kumone.data.NeteaseRepository
 import dev.yuxinqiao.kumone.data.PlatformClients
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +97,36 @@ class PlayerEngine(context: Context) {
     /** Called on the main thread each time a track actually starts. */
     var onTrackStarted: ((Track) -> Unit)? = null
 
+    /**
+     * Called on the main thread when a play session ends (track
+     * finished, user skipped, queue replaced): the track and the
+     * ACTUAL seconds listened. This is what QQ/Soda duration+count
+     * reporting settles on — without it reportPlayFinish never ran
+     * and QQ counts/duration never moved.
+     */
+    var onTrackFinished: ((Track, Int) -> Unit)? = null
+
+    // Listened-time accounting for the current session: accumulate
+    // wall-clock only while actually playing (poll ticks), so pauses
+    // and buffering do not inflate reported duration.
+    private var sessionTrack: Track? = null
+    private var sessionListenedMs = 0L
+    private var sessionLastTickMs = 0L
+
+    private fun beginSession(track: Track) {
+        sessionTrack = track
+        sessionListenedMs = 0L
+        sessionLastTickMs = System.currentTimeMillis()
+    }
+
+    private fun settleSession() {
+        val track = sessionTrack ?: return
+        sessionTrack = null
+        val seconds = (sessionListenedMs / 1000L).toInt()
+        sessionListenedMs = 0L
+        if (seconds > 0) onTrackFinished?.invoke(track, seconds)
+    }
+
     /** Called on the main thread with a user-facing error message. */
     var onError: ((String) -> Unit)? = null
 
@@ -138,6 +169,11 @@ class PlayerEngine(context: Context) {
 
     private var consecutiveFailures = 0
 
+    // Buffering-stall detection: when the player entered STATE_BUFFERING
+    // and whether this episode already produced its one warn.
+    private var bufferingSinceMs = 0L
+    private var bufferingStallLogged = false
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             syncPlayingState()
@@ -148,9 +184,21 @@ class PlayerEngine(context: Context) {
             when (playbackState) {
                 Player.STATE_READY -> {
                     consecutiveFailures = 0
+                    bufferingSinceMs = 0L
+                    bufferingStallLogged = false
                     syncPositionAndDuration()
                 }
-                Player.STATE_ENDED -> onTrackEnded()
+                Player.STATE_BUFFERING -> {
+                    if (bufferingSinceMs == 0L) {
+                        bufferingSinceMs = System.currentTimeMillis()
+                        bufferingStallLogged = false
+                    }
+                }
+                Player.STATE_ENDED -> {
+                    bufferingSinceMs = 0L
+                    onTrackEnded()
+                }
+                Player.STATE_IDLE -> bufferingSinceMs = 0L
                 else -> Unit
             }
         }
@@ -158,6 +206,14 @@ class PlayerEngine(context: Context) {
         override fun onPlayerError(error: PlaybackException) {
             val index = currentIndexState
             if (index < 0) return
+            // The stream itself died (403/expired URL, network, decoder):
+            // record code + cause before handleFailure logs the skip.
+            // Never the URL — it carries signed query parameters.
+            RunLog.error(
+                "player",
+                "播放器错误（code=${error.errorCode}）：《${currentTrack?.title}》",
+                error.cause ?: error,
+            )
             scope.launch {
                 // Ignore a stale error if the user already moved to another track.
                 if (index == currentIndexState) {
@@ -186,6 +242,7 @@ class PlayerEngine(context: Context) {
                         syncPositionAndDuration()
                     }
                     .onFailure { error ->
+                        RunLog.error("player", "播放服务连接失败", error)
                         onError?.invoke("播放服务连接失败：${error.message ?: "未知错误"}")
                     }
             },
@@ -202,6 +259,7 @@ class PlayerEngine(context: Context) {
      */
     suspend fun playQueue(tracks: List<Track>, index: Int) {
         if (tracks.isEmpty()) {
+            RunLog.warn("player", "播放队列为空，无法播放")
             onError?.invoke("播放队列为空")
             return
         }
@@ -215,6 +273,10 @@ class PlayerEngine(context: Context) {
     fun toggle() {
         val player = controller
         if (player == null) {
+            RunLog.logThrottled(
+                RunLog.Level.WARN, "player", "toggle-no-controller",
+                "播放服务未连接，播放/暂停被忽略",
+            )
             onError?.invoke("播放服务连接中，请稍后再试")
             return
         }
@@ -337,6 +399,7 @@ class PlayerEngine(context: Context) {
     ) {
         val index = currentIndexState
         if (index !in queueState.indices) {
+            RunLog.warn("player", "手动切换音源失败：当前没有正在播放的歌曲")
             onError?.invoke("当前没有正在播放的歌曲")
             return
         }
@@ -369,6 +432,9 @@ class PlayerEngine(context: Context) {
         val forced = forcedResolver != null
         currentIndexState = index
         if (!forced) {
+            // Switching away ends the previous session: settle its
+            // listened seconds for platform reporting first.
+            settleSession()
             // A manual source switch keeps the old stream (and its
             // position) until the new one is ready, so a failed switch
             // does not interrupt the song.
@@ -389,8 +455,21 @@ class PlayerEngine(context: Context) {
             isPlayingState = false
         }
 
+        if (forced) {
+            RunLog.info(
+                "player",
+                "手动切换音源解析（${forcedSourceName ?: "未知音源"}）：《${track.title}》",
+            )
+        } else {
+            RunLog.info(
+                "player",
+                "开始解析播放地址：《${track.title}》- ${track.artists}" +
+                    "（${track.platform.displayName}，队列 ${index + 1}/${queueState.size}）",
+            )
+        }
         val resolve = forcedResolver ?: resolver
         if (resolve == null) {
+            RunLog.error("player", "音源未就绪，无法播放《${track.title}》")
             isPlayingState = false
             onError?.invoke("音源未就绪，无法播放《${track.title}》")
             return
@@ -398,10 +477,13 @@ class PlayerEngine(context: Context) {
 
         resolvingState = true
         resolvingSourceNameState = forcedSourceName
+        val resolveStartMs = System.currentTimeMillis()
+        var fromPrefetch = false
         val url = try {
             val cached = if (forced) null else prefetchedUrls.remove(track.key)
                 ?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }
                 ?.second
+            if (cached != null) fromPrefetch = true
             cached ?: withContext(Dispatchers.IO) { resolve(track) }
         } catch (e: CancellationException) {
             if (generation == playGeneration) {
@@ -414,6 +496,13 @@ class PlayerEngine(context: Context) {
                 resolvingState = false
                 resolvingSourceNameState = null
                 if (forced) {
+                    RunLog.warn(
+                        "player",
+                        "手动切换音源失败（${forcedSourceName ?: "未知音源"}）：" +
+                            "《${track.title}》，继续用原来的音源" +
+                            "（耗时 ${System.currentTimeMillis() - resolveStartMs}ms）",
+                        e,
+                    )
                     onError?.invoke(
                         "${forcedSourceName ?: "这个音源"}没能播这首歌，还在用原来的音源",
                     )
@@ -429,10 +518,17 @@ class PlayerEngine(context: Context) {
         if (generation != playGeneration) return
         resolvingState = false
         resolvingSourceNameState = null
+        RunLog.info(
+            "player",
+            "播放地址解析成功：《${track.title}》" +
+                (if (fromPrefetch) "（预取命中）" else "") +
+                "，耗时 ${System.currentTimeMillis() - resolveStartMs}ms",
+        )
 
         val player = awaitController()
         if (generation != playGeneration) return
         if (player == null) {
+            RunLog.error("player", "播放服务连接超时：《${track.title}》未开始播放")
             isPlayingState = false
             onError?.invoke("播放服务连接超时，请重试")
             return
@@ -454,6 +550,7 @@ class PlayerEngine(context: Context) {
         if (forced) {
             currentSourceNameState = forcedSourceName
         }
+        if (!forced) beginSession(track)
         onTrackStarted?.invoke(track)
         prefetchNext(index)
         scheduleLockScreenLyricsFetch(track)
@@ -472,7 +569,13 @@ class PlayerEngine(context: Context) {
                 val url = withContext(Dispatchers.IO) { resolve(track) }
                 prefetchedUrls[track.key] = System.currentTimeMillis() to url
             } catch (e: Exception) {
-                // Prefetch failure is silent; the real play retries.
+                // Prefetch failure stays off-screen (the real play
+                // retries and logs then), but it belongs in the log:
+                // it is often the first sign a source chain is dead.
+                RunLog.logThrottled(
+                    RunLog.Level.WARN, "player", "prefetch",
+                    "下一首预取解析失败：《${track.title}》，切歌时重试", e,
+                )
             } finally {
                 isPrefetching = false
             }
@@ -604,12 +707,15 @@ class PlayerEngine(context: Context) {
             player.play()
             positionMsState = 0L
             isPlayingState = true
-            currentTrack?.let { onTrackStarted?.invoke(it) }
+            settleSession()
+            currentTrack?.let { beginSession(it); onTrackStarted?.invoke(it) }
             return
         }
         val target = nextIndex()
         if (target == null) {
             // End of queue with repeat off: stop on the last track.
+            RunLog.info("player", "队列播放完毕")
+            settleSession()
             isPlayingState = false
             positionMsState = durationMsState
             return
@@ -651,6 +757,10 @@ class PlayerEngine(context: Context) {
         onError?.invoke(message)
         consecutiveFailures++
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            RunLog.error(
+                "player",
+                "连续 $consecutiveFailures 首歌曲播放失败，已停止播放。最后一首：$message",
+            )
             isPlayingState = false
             controller?.pause()
             onError?.invoke("连续多首歌曲播放失败，已停止")
@@ -668,9 +778,19 @@ class PlayerEngine(context: Context) {
             else -> null
         }
         if (target == null) {
+            RunLog.error(
+                "player",
+                "播放失败且队列已无下一首，停止播放：$message" +
+                    "（连续失败 $consecutiveFailures/$MAX_CONSECUTIVE_FAILURES）",
+            )
             isPlayingState = false
             return
         }
+        RunLog.error(
+            "player",
+            "播放失败，跳到下一首《${queueState.getOrNull(target)?.title}》：$message" +
+                "（连续失败 $consecutiveFailures/$MAX_CONSECUTIVE_FAILURES）",
+        )
         playAt(target)
     }
 
@@ -700,6 +820,35 @@ class PlayerEngine(context: Context) {
                 if (controller != null) {
                     syncPositionAndDuration()
                     syncPlayingState()
+                    // One warn per buffering episode past the stall
+                    // threshold: a stream that keeps rebuffering is
+                    // usually a dying CDN link or a throttled source.
+                    val bufferingForMs = if (bufferingSinceMs > 0L) {
+                        System.currentTimeMillis() - bufferingSinceMs
+                    } else {
+                        0L
+                    }
+                    if (bufferingForMs >= BUFFERING_STALL_MS &&
+                        !bufferingStallLogged
+                    ) {
+                        bufferingStallLogged = true
+                        RunLog.warn(
+                            "player",
+                            "缓冲卡顿：《${currentTrack?.title}》已缓冲 " +
+                                "${bufferingForMs / 1000}s 仍未就绪",
+                        )
+                    }
+                    // Listened-time tick: only while really playing.
+                    val nowMs = System.currentTimeMillis()
+                    if (sessionTrack != null) {
+                        if (controller?.isPlaying == true &&
+                            sessionLastTickMs > 0L
+                        ) {
+                            sessionListenedMs +=
+                                (nowMs - sessionLastTickMs).coerceIn(0L, 1000L)
+                        }
+                        sessionLastTickMs = nowMs
+                    }
                     // 锁屏歌词 line follows the playhead (signature-gated,
                     // and reads the settings switch live each poll).
                     refreshLockScreenLyrics()
@@ -723,6 +872,7 @@ class PlayerEngine(context: Context) {
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val MAX_CONSECUTIVE_FAILURES = 5
         private const val RESTART_THRESHOLD_MS = 3_000L
+        private const val BUFFERING_STALL_MS = 5_000L
 
         // Slight lead so the lock-screen line flips just before it is
         // sung, absorbing system render latency (iOS uses 0.35 s).

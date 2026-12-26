@@ -87,15 +87,6 @@ enum class NowPlayingMode(val displayName: String) {
     }
 }
 
-enum class PluginSourcePriority(val displayName: String) {
-    AFTER_BUILTIN("内置音源之后"), BEFORE_BUILTIN("内置音源之前"),
-    ;
-
-    companion object {
-        fun fromRaw(raw: String?): PluginSourcePriority =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: AFTER_BUILTIN
-    }
-}
 
 class AppSettings(context: Context) {
     private val prefs: SharedPreferences =
@@ -154,15 +145,6 @@ class AppSettings(context: Context) {
         prefs.edit().putString(KEY_ANNOTATION, value.name.lowercase()).apply()
     }
 
-    var pluginSourcePriority: PluginSourcePriority by mutableStateOf(
-        PluginSourcePriority.fromRaw(prefs.getString(KEY_PLUGIN_PRIORITY, null)),
-    )
-        private set
-
-    fun updatePluginSourcePriority(value: PluginSourcePriority) {
-        pluginSourcePriority = value
-        prefs.edit().putString(KEY_PLUGIN_PRIORITY, value.name.lowercase()).apply()
-    }
 
     // Boolean switches, defaults copied from iOS SettingsManager.init.
     var enableUnblock: Boolean by boolState(KEY_UNBLOCK, true); private set
@@ -230,6 +212,21 @@ class AppSettings(context: Context) {
         prefs.edit().putFloat(KEY_AMBIENT_INTENSITY, bounded).apply()
     }
 
+    /**
+     * Android-only (no iOS counterpart): overall UI scale, applied globally
+     * via LocalDensity in PinelyTheme. 0.5–2.0 in 5% steps, default 1.
+     */
+    var uiScale: Float by mutableStateOf(
+        normalizedUiScale(prefs.getFloat(KEY_UI_SCALE, 1f)),
+    )
+        private set
+
+    fun updateUiScale(value: Float) {
+        val normalized = normalizedUiScale(value)
+        uiScale = normalized
+        prefs.edit().putFloat(KEY_UI_SCALE, normalized).apply()
+    }
+
     var audioCacheSizeMB: Int by mutableStateOf(
         normalizedAudioCacheSizeMB(prefs.getInt(KEY_AUDIO_CACHE_SIZE, DEFAULT_CACHE_MB)),
     )
@@ -275,9 +272,18 @@ class AppSettings(context: Context) {
         const val KEY_MEMBERSHIP_BADGE = "settings.showMembershipBadge"
         const val KEY_AUDIO_CACHE = "settings.enableAudioCache"
         const val KEY_PLUGIN_SOURCES = "settings.enablePluginAudioSources"
-        const val KEY_PLUGIN_PRIORITY = "settings.pluginSourcePriority"
         const val KEY_AUDIO_CACHE_SIZE = "settings.audioCacheSizeMB"
         const val KEY_AUDIO_CACHE_AUTO = "settings.audioCacheAutomatic"
+        // Android-only key (iOS has no UI-scale setting).
+        const val KEY_UI_SCALE = "settings.uiScale"
+
+        const val UI_SCALE_MIN = 0.5f
+        const val UI_SCALE_MAX = 2f
+
+        /** Snap to the 5% ladder (0.50, 0.55, …, 2.00). */
+        fun normalizedUiScale(value: Float): Float =
+            (Math.round(value.coerceIn(UI_SCALE_MIN, UI_SCALE_MAX) * 20f) / 20f)
+                .coerceIn(UI_SCALE_MIN, UI_SCALE_MAX)
 
         fun normalizedAudioCacheSizeMB(value: Int): Int {
             val bounded = value.coerceIn(CACHE_MIN_MB, CACHE_MAX_MB)

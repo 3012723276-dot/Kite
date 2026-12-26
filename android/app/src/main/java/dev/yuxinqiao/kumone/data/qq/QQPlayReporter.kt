@@ -1,5 +1,6 @@
 package dev.yuxinqiao.kumone.data.qq
 
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -77,8 +78,14 @@ class QQPlayReporter(
     /** Play finished (or skipped after [seconds] listened; <5s ignored). */
     suspend fun reportPlayFinish(track: Track, seconds: Int) {
         if (seconds < 5) return
-        val uin = store.activeUin() ?: return
-        if (store.activeCookie() == null) return
+        val uin = store.activeUin() ?: run {
+            RunLog.warn("qq", "QQ播放上报跳过：未登录QQ音乐")
+            return
+        }
+        if (store.activeCookie() == null) {
+            RunLog.warn("qq", "QQ播放上报跳过：QQ登录态缺失")
+            return
+        }
         val meta = api.meta(track.id)
         synchronized(lock) {
             val entries = loadOutbox().toMutableList()
@@ -165,7 +172,14 @@ class QQPlayReporter(
                 if (coSinger == null && full.artists.isNotEmpty()) coSinger = full.artists
             }
         }
-        if (songId.isEmpty()) return false
+        if (songId.isEmpty()) {
+            RunLog.warn(
+                "qq",
+                "QQ播放上报跳过：拿不到 songid（mid=${merged.songMid}），" +
+                    "已留重试队列",
+            )
+            return false
+        }
 
         var progressed = false
         var countOk = !merged.countPending
@@ -191,6 +205,19 @@ class QQPlayReporter(
                 markStage(merged.entryIds, count = false, songId = songId)
                 progressed = true
             }
+        }
+        if (!countOk || !durationOk) {
+            RunLog.warn(
+                "qq",
+                "QQ播放上报未完成：次数=${if (countOk) "成功" else "失败"}，" +
+                    "时长=${if (durationOk) "成功" else "失败"}" +
+                    "（${merged.plays}次/${merged.seconds}秒），失败部分留重试队列",
+            )
+        } else {
+            RunLog.info(
+                "qq",
+                "QQ播放上报成功：${merged.plays}次，时长${merged.seconds}秒",
+            )
         }
         if (countOk && durationOk) {
             synchronized(lock) {

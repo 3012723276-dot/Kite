@@ -33,7 +33,7 @@ import org.json.JSONObject
 object FeedbackBackend {
 
     /** 部署后改成真实地址；占位域名会被识别并直接走失败兜底，不发无谓请求。 */
-    const val DEFAULT_BASE_URL = "https://pinely-feedback.example.workers.dev"
+    const val DEFAULT_BASE_URL = "https://pinely-feedback.pages.dev"
 
     /** 反馈 / 口令上报的收件人，与后端 MAIL_TO 默认值一致（mailto 兜底也发这里）。 */
     const val MAILBOX = "zzh3012723276@gmail.com"
@@ -139,7 +139,7 @@ object FeedbackBackend {
         contact: String? = null,
         log: String? = null,
         attachments: List<Attachment> = emptyList(),
-    ): Result<Unit> = runCatchingBackend {
+    ): Result<Unit> = runCatchingBackend("反馈提交") {
         if (attachments.size > MAX_ATTACHMENTS) {
             throw FeedbackException(
                 "too_many_attachments",
@@ -188,7 +188,7 @@ object FeedbackBackend {
     }
 
     suspend fun fetchAlipayCode(context: Context): Result<AlipayCodeInfo> =
-        runCatchingBackend {
+        runCatchingBackend("支付宝口令获取") {
             val json = request(context, "GET", "/alipay-code", null)
             val code = json.optString("code").trim()
             if (code.isEmpty()) {
@@ -211,7 +211,7 @@ object FeedbackBackend {
         version: String,
         device: String,
         deviceInfo: DeviceInfo? = null,
-    ): Result<Unit> = runCatchingBackend {
+    ): Result<Unit> = runCatchingBackend("支付宝口令上报") {
         val payload = JSONObject()
             .put("code", code)
             .put("note", note)
@@ -227,34 +227,62 @@ object FeedbackBackend {
     // HTTP + 错误映射
     // -----------------------------------------------------------------------
 
-    private suspend fun <T> runCatchingBackend(block: () -> T): Result<T> =
-        withContext(Dispatchers.IO) {
-            try {
-                Result.success(block())
-            } catch (error: FeedbackException) {
-                Result.failure(error)
-            } catch (error: SocketTimeoutException) {
-                Result.failure(
-                    FeedbackException("timeout", "连接超时了，请检查网络后重试，或用邮件直接发送"),
+    /**
+     * Every outcome lands in RunLog with its reason: the placeholder
+     * address (backend not deployed yet) is an ERROR naming that fact,
+     * server/network/validation failures are WARN with the error code.
+     * Without this the user only saw 提交失败 and the log they attach
+     * to the next attempt could not explain the previous one.
+     */
+    private suspend fun <T> runCatchingBackend(
+        operation: String,
+        block: () -> T,
+    ): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            val value = block()
+            RunLog.info("feedback", "$operation 成功")
+            Result.success(value)
+        } catch (error: FeedbackException) {
+            if (error.code == "backend_not_deployed") {
+                RunLog.error(
+                    "feedback",
+                    "$operation 失败：反馈后端未部署（占位地址未替换），" +
+                        "本次内容没有发出去，请走邮件/分享日志文件兜底",
                 )
-            } catch (error: UnknownHostException) {
-                Result.failure(
-                    FeedbackException("network", "连不上反馈服务，请检查网络后重试，或用邮件直接发送"),
-                )
-            } catch (error: ConnectException) {
-                Result.failure(
-                    FeedbackException("network", "连不上反馈服务，请检查网络后重试，或用邮件直接发送"),
-                )
-            } catch (error: SSLException) {
-                Result.failure(
-                    FeedbackException("network", "安全连接失败，请稍后再试，或用邮件直接发送"),
-                )
-            } catch (error: IOException) {
-                Result.failure(
-                    FeedbackException("network", "网络出错了，请稍后再试，或用邮件直接发送"),
+            } else {
+                RunLog.warn(
+                    "feedback",
+                    "$operation 失败（${error.code}）：${error.message}",
                 )
             }
+            Result.failure(error)
+        } catch (error: SocketTimeoutException) {
+            backendFailure(operation, "timeout",
+                "连接超时了，请检查网络后重试，或用邮件直接发送", error)
+        } catch (error: UnknownHostException) {
+            backendFailure(operation, "network",
+                "连不上反馈服务，请检查网络后重试，或用邮件直接发送", error)
+        } catch (error: ConnectException) {
+            backendFailure(operation, "network",
+                "连不上反馈服务，请检查网络后重试，或用邮件直接发送", error)
+        } catch (error: SSLException) {
+            backendFailure(operation, "network",
+                "安全连接失败，请稍后再试，或用邮件直接发送", error)
+        } catch (error: IOException) {
+            backendFailure(operation, "network",
+                "网络出错了，请稍后再试，或用邮件直接发送", error)
         }
+    }
+
+    private fun <T> backendFailure(
+        operation: String,
+        code: String,
+        message: String,
+        error: Throwable,
+    ): Result<T> {
+        RunLog.warn("feedback", "$operation 失败（$code）", error)
+        return Result.failure(FeedbackException(code, message))
+    }
 
     /** 同步请求（调用方已在 IO 线程）；成功返回响应 JSON，失败抛 [FeedbackException]。 */
     private fun request(

@@ -3,6 +3,7 @@ package dev.yuxinqiao.kumone.data.netease
 import android.content.Context
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.NotConnectedException
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import kotlinx.coroutines.CancellationException
@@ -23,9 +24,7 @@ import kotlinx.coroutines.sync.withLock
  * iOS roaming has exactly two sources — 网易云音乐 and 汽水音乐 — each with
  * its own native modes, remembered separately. The roaming page top bar is
  * [模式下拉胶囊] + [平台切换胶囊], defaulting to 网易云 / 默认模式.
- * QQ音乐 has no iOS roaming mode set; [RoamingEngine] still accepts it via
- * an injected provider so subtask B can wire QQ取歌 without changing this
- * file, but [RoamingPreferences] only persists the iOS two-source state.
+ * QQ音乐 has no roaming (removed 2026-12-27 per user, matching iOS).
  */
 
 /** NetEase 私人漫游 modes: sent as `mode` of `/v1/radio/get`.
@@ -91,14 +90,6 @@ sealed interface RoamingMode {
         override val title: String = mode.title
     }
 
-    /** QQ漫游 (Android extension beyond iOS's 网易云/汽水 two sources):
-     *  wired in PinelyApp to QQPlatformClientImpl.roamingTracks
-     *  （默认=推荐 / 熟悉=最近 / 探索=场景）. Without a provider the
-     *  engine throws [NotConnectedException] instead of faking a batch. */
-    data class Qq(val rawValue: String = "default", override val title: String = "默认模式") :
-        RoamingMode {
-        override val platform: MusicPlatform = MusicPlatform.QQ
-    }
 }
 
 /** Roaming source as shown on the platform switch capsule (iOS two-source). */
@@ -279,6 +270,7 @@ class RoamingEngine(
         require(mode.platform == platform) {
             "漫游模式 ${mode.title} 不属于平台 ${platform.displayName}"
         }
+        RunLog.info("roaming", "漫游开始（${platform.displayName} · ${mode.title}）")
         mutex.withLock {
             generation += 1
             recentKeys.clear()
@@ -356,6 +348,11 @@ class RoamingEngine(
     }
 
     fun stop() {
+        RunLog.info(
+            "roaming",
+            "漫游停止（${_state.value.platform.displayName} · " +
+                "${_state.value.mode.title}）",
+        )
         generation += 1
         _state.update {
             it.copy(
@@ -378,6 +375,9 @@ class RoamingEngine(
         if (platform == MusicPlatform.NETEASE && current != null) {
             current.id.toLongOrNull()?.let { id ->
                 runCatching { neteaseTrash?.invoke(id) }
+                    .onFailure {
+                        RunLog.warn("roaming", "漫游不喜欢上报失败：《${current.title}》", it)
+                    }
             }
         }
         return next
@@ -392,6 +392,11 @@ class RoamingEngine(
             val batch = fetchBatchWithRetry(snapshot.platform, snapshot.mode)
             if (ticket != generation) return null
             if (batch.isNullOrEmpty()) {
+                RunLog.error(
+                    "roaming",
+                    "漫游取歌失败（${snapshot.platform.displayName} · " +
+                        "${snapshot.mode.title}）：重试后仍无歌曲，漫游停止",
+                )
                 _state.update {
                     it.copy(
                         playback = RoamingPlaybackState.FAILED,
@@ -433,16 +438,40 @@ class RoamingEngine(
         mode: RoamingMode,
     ): List<Track>? {
         val provider = providers[platform]
-            ?: throw NotConnectedException("${platform.displayName}漫游未接通")
+        if (provider == null) {
+            RunLog.error(
+                "roaming",
+                "漫游取歌失败：${platform.displayName}漫游未接通（${mode.title}）",
+            )
+            throw NotConnectedException("${platform.displayName}漫游未接通")
+        }
         var lastError: Throwable? = null
         repeat(3) { attempt ->
             try {
                 val batch = provider.fetchBatch(mode)
-                if (batch.isNotEmpty()) return batch
+                if (batch.isNotEmpty()) {
+                    RunLog.info(
+                        "roaming",
+                        "漫游取歌成功（${platform.displayName} · ${mode.title}）：" +
+                            "${batch.size} 首",
+                    )
+                    return batch
+                }
+                RunLog.warn(
+                    "roaming",
+                    "漫游取歌返回空（${platform.displayName} · ${mode.title}，" +
+                        "第 ${attempt + 1}/3 次）",
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 lastError = error
+                RunLog.warn(
+                    "roaming",
+                    "漫游取歌失败（${platform.displayName} · ${mode.title}，" +
+                        "第 ${attempt + 1}/3 次）",
+                    error,
+                )
                 // A not-connected provider will not heal by retrying.
                 if (error is NotConnectedException) throw error
             }

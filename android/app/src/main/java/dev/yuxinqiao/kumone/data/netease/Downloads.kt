@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import dev.yuxinqiao.kumone.data.AppSettings
 import dev.yuxinqiao.kumone.data.AudioCacheLimit
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import java.io.File
@@ -153,6 +154,12 @@ class DownloadManager(
             errorMessage = null,
         )
         upsert(record)
+        // Throttled: 下载全部 enqueues a whole playlist at once.
+        RunLog.logThrottled(
+            RunLog.Level.INFO, "download", "download-start",
+            "下载开始：《${track.title}》（${track.platform.displayName}）",
+            intervalMs = 3_000L,
+        )
         startJob(record)
         return record
     }
@@ -207,6 +214,12 @@ class DownloadManager(
                 // pause()/delete() already updated the record.
                 throw error
             } catch (error: Throwable) {
+                RunLog.error(
+                    "download",
+                    "下载失败：《${record.track.title}》" +
+                        "（${record.track.platform.displayName}）",
+                    error,
+                )
                 recordFor(record.track)?.let { current ->
                     upsert(
                         current.copy(
@@ -279,6 +292,12 @@ class DownloadManager(
             val target = fileFor(record)
             if (target.exists()) target.delete()
             check(partFile.renameTo(target)) { "下载文件保存失败" }
+            RunLog.logThrottled(
+                RunLog.Level.INFO, "download", "download-complete",
+                "下载完成：《${record.track.title}》" +
+                    "（${target.length() / 1024} KB）",
+                intervalMs = 3_000L,
+            )
             upsert(
                 record.copy(
                     status = DownloadStatus.COMPLETE,

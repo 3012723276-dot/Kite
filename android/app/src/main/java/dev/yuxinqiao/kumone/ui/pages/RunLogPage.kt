@@ -257,15 +257,18 @@ fun RunLogPage(onBack: () -> Unit, message: (String) -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Counts on the chips: 筛选本身一直能用，但没有警告时
+                // 看起来像筛选坏了；数字直接说明每级各有多少条。
                 LevelFilterChip(
-                    label = t("全部"),
+                    label = "${t("全部")} ${entries.size}",
                     selected = levelFilter == null,
                     onClick = { levelFilter = null },
                 )
                 RunLog.Level.entries.forEach { level ->
                     Spacer(Modifier.width(8.dp))
                     LevelFilterChip(
-                        label = level.displayName,
+                        label = "${level.displayName} " +
+                            "${entries.count { it.level == level }}",
                         selected = levelFilter == level,
                         onClick = { levelFilter = level },
                     )
@@ -302,7 +305,7 @@ fun RunLogPage(onBack: () -> Unit, message: (String) -> Unit) {
             }
             filtered.isEmpty() -> item {
                 Text(
-                    text = t("暂无运行日志"),
+                    text = t("这个筛选下暂无日志"),
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -374,7 +377,9 @@ private fun RunLogEntryRow(entry: RunLog.Entry) {
                 fontWeight = FontWeight.SemiBold,
                 color = when (entry.level) {
                     RunLog.Level.INFO -> MaterialTheme.colorScheme.onSurface
-                    RunLog.Level.WARN -> MaterialTheme.colorScheme.onSurfaceVariant
+                    // Orange, not muted grey: a warning must not look
+                    // weaker than an info line.
+                    RunLog.Level.WARN -> Color(0xFFFF9500)
                     RunLog.Level.ERROR -> Color(0xFFFF3B30)
                 },
             )

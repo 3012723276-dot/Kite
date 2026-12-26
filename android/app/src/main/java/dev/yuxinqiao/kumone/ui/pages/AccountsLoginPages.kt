@@ -4,7 +4,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.annotation.SuppressLint
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1049,6 +1051,11 @@ fun SodaLoginPage(
     // retry instead of leaving a scannable-looking dead code up.
     var challenge2046 by remember { mutableStateOf(false) }
     var pendingResetDevice by remember { mutableStateOf(false) }
+    // 2046 verify page (when passport offered one): shown in a
+    // second WebView sharing the same cookie jar, while the hidden
+    // login WebView keeps polling check_qrconnect — verification
+    // flips it to confirmed on the same token.
+    var challengeUrl by remember { mutableStateOf<String?>(null) }
 
     val qrBitmap = remember(qrUrl) {
         qrUrl?.let { runCatching { qrCodeBitmap(it) }.getOrNull() }
@@ -1060,6 +1067,7 @@ fun SodaLoginPage(
         statusIsError = false
         finished = false
         challenge2046 = false
+        challengeUrl = null
         pendingResetDevice = resetDevice
         session += 1
     }
@@ -1155,15 +1163,24 @@ fun SodaLoginPage(
                                 override fun onChallenge2046(
                                     stage: String,
                                     description: String?,
+                                    verifyUrl: String?,
+                                    shape: String?,
                                 ) {
                                     mainHandler.post {
-                                        // Dead QR: take it down so it
-                                        // cannot be rescanned, and
-                                        // surface the retry path.
+                                        // QR taken down (cannot be
+                                        // rescanned); polling continues
+                                        // in the hidden WebView while
+                                        // the user verifies.
                                         qrUrl = null
                                         challenge2046 = true
-                                        status = SodaPcLoginHelper
-                                            .challenge2046Message(stage)
+                                        challengeUrl = verifyUrl
+                                        status = if (verifyUrl != null) {
+                                            "汽水要求身份验证，请在下方完成验证，" +
+                                                "完成后会自动继续登录"
+                                        } else {
+                                            SodaPcLoginHelper
+                                                .challenge2046Message(stage)
+                                        }
                                         statusIsError = true
                                     }
                                 }
@@ -1207,14 +1224,30 @@ fun SodaLoginPage(
                         modifier = Modifier.size(220.dp),
                     )
                 }
+            } else if (challengeUrl != null) {
+                // Challenge page replaces the QR box; no spinner —
+                // the user is verifying, polling runs behind it.
+                ChallengeWebView(
+                    url = challengeUrl!!,
+                    onDone = { challengeUrl = null },
+                )
             } else {
                 Box(
                     modifier = Modifier.size(220.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    if (challenge2046 || statusIsError) {
+                        // Terminal/challenge state: stop spinning.
+                        Text(
+                            text = "⚠",
+                            fontSize = 44.sp,
+                            color = PinelyColors.FavoriteRed,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
             Text(
@@ -1269,5 +1302,45 @@ fun SodaLoginPage(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+    }
+}
+
+
+/**
+ * 2046 identity-verification page. Shares the process cookie jar
+ * with the hidden login WebView (never wiped here), so completing
+ * verification is visible to the still-polling check_qrconnect.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ChallengeWebView(url: String, onDone: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.userAgentString =
+                        dev.yuxinqiao.kumone.data.soda.SodaHttp.PC_USER_AGENT
+                    webViewClient = WebViewClient()
+                    loadUrl(url)
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(420.dp)
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(14.dp)),
+        )
+        Text(
+            text = t("已完成验证"),
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onDone() }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
 }

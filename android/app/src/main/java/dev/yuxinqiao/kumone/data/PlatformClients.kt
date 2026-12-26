@@ -49,9 +49,10 @@ fun FfiLyricLine.toLyricLine(): LyricLine = LyricLine(
 
 /**
  * 网易云音乐 client backed by the existing Rust-core repository.
- * Playback keeps the repository's full chain: NetEase song URL first
- * (level fallback), then pyncmd / 酷我 / 酷狗 unblock providers — the same
- * grey-track rule as iOS (never play the preview, walk the source order).
+ * Playback is original-platform only here: NetEase song URL with
+ * quality downgrade; pyncmd / 酷狗酷我 are grey-source legs the
+ * coordinator runs through AudioSourceScheduler in parallel when
+ * the repository confirms no full stream (NoFullStreamException).
  */
 class NeteasePlatformClient(
     private val repository: NeteaseRepository,
@@ -63,7 +64,10 @@ class NeteasePlatformClient(
         repository.searchSongs(keyword).songs.map { it.toTrack() }
 
     override suspend fun resolvePlayableUrl(track: Track): String =
-        repository.resolvePlayback(track.id.toLong()).url
+        // Track overload: keeps duration for the trial guard and lets
+        // the repository apply the settings quality (the id-only call
+        // silently forced standard, then upgraded tier by tier).
+        repository.resolvePlayback(track).url
 
     /**
      * Original-platform lyrics with real word timing: `/song/lyric/v1`

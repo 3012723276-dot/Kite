@@ -78,6 +78,7 @@ import dev.yuxinqiao.kumone.data.AudioQuality
 import dev.yuxinqiao.kumone.data.LocalStore
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.NowPlayingMode
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import dev.yuxinqiao.kumone.data.plugins.InstalledPlugin
 import dev.yuxinqiao.kumone.data.plugins.PluginAudioSources
@@ -180,7 +181,12 @@ fun PlayerMoreMenu(
     // Enabled plugin audio sources. Both switches must be on (the
     // plugin's own and its 查看音源 row), plus the master 设置 switch —
     // the same gate AudioSourceScheduler applies on the grey chain.
-    val pluginManager = remember(context) { PluginManager(context) }
+    val pluginManager = remember(context) {
+        PluginManager(
+            context,
+            logger = { level, message -> RunLog.log(level, "plugin", message) },
+        )
+    }
     val enabledPlugins: List<InstalledPlugin> = remember(
         context,
         settings.enablePluginAudioSources,
@@ -516,6 +522,7 @@ private fun switchToPluginSource(
     }
     val runtime = PluginRuntime(
         scriptProvider = { pluginManager.scriptSource(it) },
+        logger = { level, message -> RunLog.log(level, "plugin", message) },
     )
     val quality = when (settings.audioQuality) {
         AudioQuality.STANDARD, AudioQuality.NAC -> PluginQuality.STANDARD
@@ -529,10 +536,16 @@ private fun switchToPluginSource(
     engine.replayCurrentWith(option.name) { track ->
         val resolved = runtime.resolveAudioSource(plugin, track, quality)
             ?: error("no stream")
-        val url = resolved.url
-        if (!url.startsWith("https://", ignoreCase = true) ||
-            PreviewDetector.isPreviewUrl(url)
-        ) {
+        // http -> https upgrade (cleartext is blocked app-wide);
+        // rejecting http outright discarded playable CDN links.
+        val raw = resolved.url.trim()
+        val url = when {
+            raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.startsWith("http://", ignoreCase = true) ->
+                "https://" + raw.substring("http://".length)
+            else -> error("preview stream")
+        }
+        if (PreviewDetector.isPreviewUrl(url)) {
             error("preview stream")
         }
         url

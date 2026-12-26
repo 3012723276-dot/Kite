@@ -144,9 +144,10 @@ object AudioSources {
         AudioSourceItem(KUGOU_KUWO_ID, "酷狗 / 酷我"),
         // Plugin rows (plugin:<id>) are owned by data/plugins
         // PluginAudioSources.sync, which slots them in before
-        // 酷狗/酷我 in seed order （全豆要/星澜/星海/念心/墨澜/长青）;
+        // 酷狗/酷我 (bundled Pinely aggregate first, then imports);
         // do not hardcode them here or deleted bundled plugins would
-        // resurrect as zombie rows.
+        // resurrect as zombie rows. Default order: QQ / 汽水 / pyncmd /
+        // Pinely / 酷狗·酷我.
     )
 }
 

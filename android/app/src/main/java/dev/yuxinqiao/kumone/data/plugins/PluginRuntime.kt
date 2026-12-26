@@ -4,6 +4,7 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import dev.yuxinqiao.kumone.data.MusicPlatform
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
@@ -22,7 +23,7 @@ import org.json.JSONObject
  *
  * Engine choice: QuickJS via `io.github.dokar3:quickjs-kt` (see the
  * coordinator report). Rhino was rejected: even Rhino 1.9 has no
- * async/await syntax, and all six bundled scripts use it. QuickJS runs
+ * async/await syntax, and lx source scripts use it. QuickJS runs
  * full ES2023, ships as a Maven Central AAR with prebuilt `.so` per ABI
  * (no NDK/CMake needed in CI), and its coroutine integration gives us
  * async host functions plus interrupt-on-cancel for the watchdog.
@@ -43,8 +44,10 @@ import org.json.JSONObject
 class PluginRuntime(
     /** Reads the stored script text for a plugin (PluginManager). */
     private val scriptProvider: (InstalledPlugin) -> String?,
-    /** Run-log sink; defaults to silent. Never receives credentials. */
-    private val logger: (String) -> Unit = {},
+    /** Run-log sink with level; defaults to silent. Never receives
+     *  credentials. Script failures/timeouts are WARN; a script's own
+     *  log call keeps the level it asked for. */
+    private val logger: (RunLog.Level, String) -> Unit = { _, _ -> },
 ) {
     class RuntimeException(message: String) : Exception(message)
 
@@ -166,7 +169,7 @@ class PluginRuntime(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger("插件音源失败（${plugin.manifest.name}）：${e.message}")
+            logger(RunLog.Level.WARN, "插件音源失败（${plugin.manifest.name}）：${e.message}")
             null
         }
     }
@@ -226,7 +229,7 @@ class PluginRuntime(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        logger("插件加载失败（${plugin.manifest.name}）：${e.message}")
+        logger(RunLog.Level.WARN, "插件加载失败（${plugin.manifest.name}）：${e.message}")
         emptyMap()
     }
 
@@ -284,6 +287,7 @@ class PluginRuntime(
             if (session.activeCall === token || session.activeCall == null) {
                 invalidate(plugin.id)
             }
+            logger(RunLog.Level.WARN, "插件响应超时（${plugin.manifest.name}）")
             throw RuntimeException("插件响应超时")
         }
         return result
@@ -356,7 +360,7 @@ class PluginRuntime(
         } catch (e: Exception) {
             val message = e.message ?: "插件加载失败"
             session.loadError = message
-            logger("插件脚本异常（${session.plugin.manifest.name}）：$message")
+            logger(RunLog.Level.WARN, "插件脚本异常（${session.plugin.manifest.name}）：$message")
             throw RuntimeException(message)
         }
     }
@@ -366,7 +370,14 @@ class PluginRuntime(
         quickJs.function<Any?>("__pinelyHostLog") { args ->
             val level = args.getOrNull(0) as? String ?: "info"
             val message = args.getOrNull(1) as? String ?: ""
-            logger("插件（$pluginName）[$level]：$message")
+            logger(
+                when (level.lowercase()) {
+                    "error" -> RunLog.Level.ERROR
+                    "warn", "warning" -> RunLog.Level.WARN
+                    else -> RunLog.Level.INFO
+                },
+                "插件（$pluginName）[$level]：$message",
+            )
             null
         }
         quickJs.asyncFunction<String>("__pinelyHostFetch") { args ->

@@ -57,7 +57,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /**
@@ -72,6 +75,11 @@ class NeteaseRepository(context: Context) {
     private val session = SessionStore(appContext)
     private val diagnostics = DiagnosticsStore(appContext)
     private val trackCache = ConcurrentHashMap<Long, FfiSearchTrack>()
+
+    /** Resolved original-platform stream URLs (10 min; they expire).
+     *  Replay / repeat-one / prefetch overlap no longer re-requests. */
+    private val playbackUrlCache =
+        ConcurrentHashMap<String, Pair<Long, String>>()
 
     // Multi-account slots: LocalStore holds the UI list (no credentials),
     // NeteaseAccountStore holds each slot's cookie jar. The Rust core is
@@ -209,22 +217,41 @@ class NeteaseRepository(context: Context) {
         return file.absolutePath
     }
 
-    suspend fun beginQrLogin(): QrLoginSession = withContext(Dispatchers.IO) {
-        syncAccountSlot()
-        // Adding another account overwrites the shared jar during QR
-        // check; make sure the current account's jar is saved first so
-        // it stays switchable instead of being evicted (iOS rule).
-        accountStore.refreshActiveCookies(session.snapshot())
-        val requestResult = buildQrKeyRequest(session.snapshot())
-        val request = requestResult.request
-            ?: error(requestResult.error ?: "Unable to create QR login request")
-        val decoded = decodeQrKeyResponse(execute(request))
-        decoded.error?.let(::error)
-        QrLoginSession(
-            key = decoded.key ?: error("网易云未返回登录二维码，请重试"),
-            url = decoded.url ?: error("网易云未返回登录二维码，请重试"),
-        )
-    }
+    /**
+     * Failure logging for the NetEase calls the UI does not already
+     * report with context （登录二维码/歌单/搜索）: one WARN naming the
+     * step, then the error propagates unchanged. Cancellation is not
+     * a failure and is never logged.
+     */
+    private suspend fun <T> loggedNetease(what: String, block: suspend () -> T): T =
+        try {
+            block()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            RunLog.warn("netease", "网易云${what}失败", error)
+            throw error
+        }
+
+    suspend fun beginQrLogin(): QrLoginSession =
+        loggedNetease("登录二维码生成") {
+            withContext(Dispatchers.IO) {
+                syncAccountSlot()
+                // Adding another account overwrites the shared jar during QR
+                // check; make sure the current account's jar is saved first so
+                // it stays switchable instead of being evicted (iOS rule).
+                accountStore.refreshActiveCookies(session.snapshot())
+                val requestResult = buildQrKeyRequest(session.snapshot())
+                val request = requestResult.request
+                    ?: error(requestResult.error ?: "Unable to create QR login request")
+                val decoded = decodeQrKeyResponse(execute(request))
+                decoded.error?.let(::error)
+                QrLoginSession(
+                    key = decoded.key ?: error("网易云未返回登录二维码，请重试"),
+                    url = decoded.url ?: error("网易云未返回登录二维码，请重试"),
+                )
+            }
+        }
 
     suspend fun checkQrLogin(key: String): QrLoginStatus = withContext(Dispatchers.IO) {
         val requestResult = buildQrCheckRequest(key, session.snapshot())
@@ -315,15 +342,17 @@ class NeteaseRepository(context: Context) {
         return null
     }
 
-    suspend fun userPlaylists(uid: Long, limit: Long = 100, offset: Long = 0): List<FfiPlaylistSummary> =
-        withContext(Dispatchers.IO) {
-            syncAccountSlot()
-            val requestResult = buildUserPlaylistsRequest(uid, limit, offset, session.snapshot())
-            val request = requestResult.request
-                ?: error(requestResult.error ?: "Unable to build library request")
-            val decoded = decodeUserPlaylistsResponse(execute(request))
-            decoded.error?.let(::error)
-            decoded.playlists
+    suspend fun userPlaylists(uid: Long, limit: Long = 100, offset: Long = 0):
+        List<FfiPlaylistSummary> = loggedNetease("我的歌单加载") {
+            withContext(Dispatchers.IO) {
+                syncAccountSlot()
+                val requestResult = buildUserPlaylistsRequest(uid, limit, offset, session.snapshot())
+                val request = requestResult.request
+                    ?: error(requestResult.error ?: "Unable to build library request")
+                val decoded = decodeUserPlaylistsResponse(execute(request))
+                decoded.error?.let(::error)
+                decoded.playlists
+            }
         }
 
     suspend fun personalizedPlaylists(limit: Long = 12): List<FfiPlaylistSummary> =
@@ -357,34 +386,39 @@ class NeteaseRepository(context: Context) {
         rememberTracks(decoded.tracks)
     }
 
-    suspend fun playlistDetail(id: Long): FfiPlaylistDetail = withContext(Dispatchers.IO) {
-        syncAccountSlot()
-        val requestResult = buildPlaylistDetailRequest(id, session.snapshot())
-        val request = requestResult.request
-            ?: error(requestResult.error ?: "Unable to build playlist request")
-        val decoded = decodePlaylistDetailResponse(execute(request))
-        decoded.error?.let(::error)
-        val detail = decoded.detail ?: error("网易云未返回歌单详情，请重试")
-        rememberTracks(detail.tracks)
-        detail
-    }
+    suspend fun playlistDetail(id: Long): FfiPlaylistDetail =
+        loggedNetease("歌单详情加载 id=$id") {
+            withContext(Dispatchers.IO) {
+                syncAccountSlot()
+                val requestResult = buildPlaylistDetailRequest(id, session.snapshot())
+                val request = requestResult.request
+                    ?: error(requestResult.error ?: "Unable to build playlist request")
+                val decoded = decodePlaylistDetailResponse(execute(request))
+                decoded.error?.let(::error)
+                val detail = decoded.detail ?: error("网易云未返回歌单详情，请重试")
+                rememberTracks(detail.tracks)
+                detail
+            }
+        }
 
-    suspend fun searchSongs(query: String, limit: Long = 30, offset: Long = 0): SearchPage =
-        withContext(Dispatchers.IO) {
-            syncAccountSlot()
-            val requestResult = buildSongSearchRequest(
-                keywords = query.trim(),
-                limit = limit,
-                offset = offset,
-                cookies = session.snapshot(),
-                requestId = requestId(),
-                buildVersion = buildVersion(),
-            )
-            val request = requestResult.request
-                ?: error(requestResult.error ?: "Unable to build search request")
-            val decoded = decodeSongSearchResponse(execute(request))
-            decoded.error?.let(::error)
-            SearchPage(rememberTracks(decoded.songs), decoded.total)
+    suspend fun searchSongs(query: String, limit: Long = 30, offset: Long = 0):
+        SearchPage = loggedNetease("搜索「${query.trim()}」") {
+            withContext(Dispatchers.IO) {
+                syncAccountSlot()
+                val requestResult = buildSongSearchRequest(
+                    keywords = query.trim(),
+                    limit = limit,
+                    offset = offset,
+                    cookies = session.snapshot(),
+                    requestId = requestId(),
+                    buildVersion = buildVersion(),
+                )
+                val request = requestResult.request
+                    ?: error(requestResult.error ?: "Unable to build search request")
+                val decoded = decodeSongSearchResponse(execute(request))
+                decoded.error?.let(::error)
+                SearchPage(rememberTracks(decoded.songs), decoded.total)
+            }
         }
 
     /**
@@ -392,40 +426,131 @@ class NeteaseRepository(context: Context) {
      * search/home/playlist APIs are cached so provider fallbacks retain title,
      * artist and duration without duplicating those fields in UI callbacks.
      */
-    suspend fun resolvePlayback(trackId: Long, level: String = "standard"): PlaybackResolution =
+    suspend fun resolvePlayback(trackId: Long, level: String? = null): PlaybackResolution =
         withContext(Dispatchers.IO) {
             syncAccountSlot()
             val track = trackCache[trackId]
             if (track != null) {
-                return@withContext resolvePlaybackInternal(track, level)
+                return@withContext resolvePlaybackInternal(track, level ?: preferredLevel())
             }
-
-            runCatching { resolveNeteasePlayback(trackId, level) }
-                .map { PlaybackResolution(url = it.url, source = "netease") }
-                .getOrElse { neteaseError ->
-                    val pyncmdOnlyTarget = FfiUnblockTrack(
-                        id = trackId,
-                        name = "",
-                        artistName = "",
-                        durationMs = 0,
-                    )
-                    runCatching {
-                        unblockDecodePyncmdResponse(
-                            executeUnblock(unblockPyncmdRequest(pyncmdOnlyTarget)),
-                        )
-                    }.getOrNull()?.let { url ->
-                        return@withContext PlaybackResolution(url = url, source = "pyncmd")
-                    }
-                    error(neteaseError.message ?: "没有可播放的音源")
-                }
+            // Unknown track metadata: original platform only. The
+            // grey-source walk (pyncmd included) is the scheduler's
+            // job in the coordinator, running in parallel — the old
+            // serial pyncmd detour here delayed every other source.
+            resolvePlaybackInternal(
+                FfiSearchTrack(
+                    id = trackId, name = "", artistNames = "",
+                    albumName = "", albumPicUrl = null,
+                    durationMs = 0, subtitle = null,
+                ),
+                level ?: preferredLevel(),
+            )
         }
 
-    suspend fun resolvePlayback(track: FfiSearchTrack, level: String = "standard"): PlaybackResolution =
+    suspend fun resolvePlayback(track: FfiSearchTrack, level: String? = null): PlaybackResolution =
         withContext(Dispatchers.IO) {
             syncAccountSlot()
             trackCache[track.id] = track
-            resolvePlaybackInternal(track, level)
+            resolvePlaybackInternal(track, level ?: preferredLevel())
         }
+
+    /** UI-track entry: keeps title/artist/duration for the trial
+     *  duration guard even when the track never passed through a
+     *  cached search/playlist response (extras/cloud/roaming). */
+    suspend fun resolvePlayback(track: Track, level: String? = null): PlaybackResolution =
+        resolvePlayback(
+            FfiSearchTrack(
+                id = track.id.toLong(),
+                name = track.title,
+                artistNames = track.artists,
+                albumName = track.album,
+                albumPicUrl = track.coverUrl,
+                durationMs = track.durationMs,
+                subtitle = track.subtitle,
+            ),
+            level,
+        )
+
+    /** Settings → 音质 for playback. The platform client used to call
+     *  resolvePlayback(id) with the hard-coded "standard" default, so
+     *  the quality setting never applied and the fallback chain then
+     *  *upgraded* standard→lossless→exhigh serially. */
+    private fun preferredLevel(): String = AudioQuality.fromRaw(
+        appContext.getSharedPreferences(AppSettings.PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(AppSettings.KEY_QUALITY, null),
+    ).neteaseLevel
+
+    /**
+     * pyncmd leg for the grey-track scheduler (查看音源 row
+     * `builtin:pyncmd`): NetEase-id based, so only NetEase tracks.
+     * Runs inside the scheduler in parallel with QQ/汽水/plugins —
+     * it used to run serially inside the original-platform resolve,
+     * before the scheduler even started. Null = cannot serve.
+     */
+    suspend fun pyncmdUrl(track: Track): String? = withContext(Dispatchers.IO) {
+        if (track.platform != MusicPlatform.NETEASE) return@withContext null
+        val target = FfiUnblockTrack(
+            id = track.id.toLongOrNull() ?: return@withContext null,
+            name = track.title,
+            artistName = track.artists.substringBefore(" / "),
+            durationMs = track.durationMs,
+        )
+        runCatching {
+            unblockDecodePyncmdResponse(
+                executeUnblock(unblockPyncmdRequest(target)),
+            )?.let(::httpsUpgrade)
+        }.onFailure {
+            RunLog.warn("netease", "pyncmd 解灰失败：《${track.title}》", it)
+        }.getOrNull()
+    }
+
+    /**
+     * 酷狗/酷我 leg for the scheduler (row `builtin:kugouKuwo`).
+     * Both providers are asked concurrently (the old chain ran
+     * pyncmd→酷我 search+convert→酷狗 search+track strictly serially,
+     * up to five 10 s requests before the scheduler started); 酷我
+     * still wins when both answer.
+     */
+    suspend fun kugouKuwoUrl(track: Track): String? = withContext(Dispatchers.IO) {
+        val target = FfiUnblockTrack(
+            id = track.id.toLongOrNull() ?: 0L,
+            name = track.title,
+            artistName = track.artists.substringBefore(" / "),
+            durationMs = track.durationMs,
+        )
+        coroutineScope {
+            val kuwo = async {
+                runCatching {
+                    val searchBody = executeUnblock(unblockKuwoSearchRequest(target))
+                    val match = unblockDecodeKuwoSearchResponse(searchBody, target.durationMs)
+                        ?: return@runCatching null
+                    val convertBody = executeUnblock(unblockKuwoConvertRequest(match.rid))
+                    unblockDecodeKuwoConvertResponse(convertBody)?.let(::httpsUpgrade)
+                }.onFailure {
+                    RunLog.warn("netease", "酷我解灰失败：《${track.title}》", it)
+                }.getOrNull()
+            }
+            val kugou = async {
+                runCatching {
+                    val searchBody = executeUnblock(unblockKugouSearchRequest(target))
+                    val match: FfiKugouMatch =
+                        unblockDecodeKugouSearchResponse(searchBody, target.durationMs)
+                            ?: return@runCatching null
+                    val trackBody = executeUnblock(unblockKugouTrackRequest(match))
+                    unblockDecodeKugouTrackResponse(trackBody)?.let(::httpsUpgrade)
+                }.onFailure {
+                    RunLog.warn("netease", "酷狗解灰失败：《${track.title}》", it)
+                }.getOrNull()
+            }
+            val kuwoUrl = kuwo.await()
+            if (kuwoUrl != null) {
+                kugou.cancel()
+                kuwoUrl
+            } else {
+                kugou.await()
+            }
+        }
+    }
 
     suspend fun lyrics(trackId: Long): LyricsPage = withContext(Dispatchers.IO) {
         syncAccountSlot()
@@ -505,20 +630,139 @@ class NeteaseRepository(context: Context) {
         }
     }
 
+    /**
+     * Original-platform resolve, downgrade-only: requested tier →
+     * exhigh → standard (mirrors Rust `quality_fallbacks`). A tier
+     * that answers trial/empty （确认无整曲 at that tier) drops to the
+     * next; a network/login/business failure does NOT walk other
+     * sources — it retries standard once (a high tier can be refused
+     * while standard works) and then throws as-is, so the caller
+     * keeps the track on its own platform instead of乱切音源.
+     * Only [NoFullStreamException] (every tier confirmed no full
+     * stream) authorises the grey-source walk.
+     */
     private fun resolvePlaybackInternal(track: FfiSearchTrack, level: String): PlaybackResolution {
-        var lastError: Throwable? = null
-        listOf(level, "lossless", "exhigh", "standard").distinct().forEach { candidate ->
-            runCatching { resolveNeteasePlayback(track.id, candidate) }
-                .onSuccess { resolved ->
-                    return PlaybackResolution(url = resolved.url, source = "netease")
-                }
-                .onFailure { lastError = it }
+        val cacheKey = playbackCacheKey(track.id, level)
+        playbackUrlCache[cacheKey]?.let { (at, url) ->
+            if (System.currentTimeMillis() - at < 10 * 60_000L) {
+                RunLog.info("netease", "网易取流缓存命中：《${track.name}》音质=$level")
+                return PlaybackResolution(url = url, source = "netease")
+            }
+            playbackUrlCache.remove(cacheKey)
         }
-        return resolveUnblocked(track)
-            ?: error(lastError?.message ?: "没有可播放的音源")
+        var lastError: Throwable? = null
+        var confirmedNoFull = false
+        val levels = downgradeLevels(level)
+        for ((index, candidate) in levels.withIndex()) {
+            val startedMs = System.currentTimeMillis()
+            try {
+                val resolved = resolveNeteasePlayback(track.id, candidate, track.name)
+                // Duration guard: a clean-looking trial with no marker
+                // fields still betrays itself by length. Only a
+                // preview-sized stream is condemned; full-length
+                // streams are never rejected here.
+                if (isPreviewDuration(track.durationMs, resolved.durationMs)) {
+                    throw NoFullStreamException(
+                        "网易云只返回试听片段（${resolved.durationMs / 1000}s / " +
+                            "原曲 ${track.durationMs / 1000}s）",
+                    )
+                }
+                // NetEase CDN URLs commonly arrive as http:// and
+                // cleartext is blocked app-wide — without the upgrade
+                // (iOS does it in resolveSource) ExoPlayer failed
+                // every NetEase track after a successful resolve.
+                val url = httpsUpgrade(resolved.url)
+                playbackUrlCache[cacheKey] = System.currentTimeMillis() to url
+                return PlaybackResolution(url = url, source = "netease")
+            } catch (error: Exception) {
+                lastError = error
+                val elapsedMs = System.currentTimeMillis() - startedMs
+                if (error is NoFullStreamException ||
+                    error.message?.startsWith(NO_PLAYABLE_MESSAGE) == true
+                ) {
+                    confirmedNoFull = true
+                    RunLog.warn(
+                        "netease",
+                        "网易取流音质 $candidate 无整曲（耗时 ${elapsedMs}ms）" +
+                            if (index < levels.lastIndex) {
+                                "，降档 ${levels[index + 1]}：《${track.name}》"
+                            } else {
+                                "，原平台确认无整曲：《${track.name}》"
+                            },
+                        error,
+                    )
+                    continue
+                }
+                // Network / login / business failure: not proof the
+                // platform has no full stream. One standard retry if
+                // we have not tried it, then surface the failure.
+                if (candidate != "standard" && "standard" in levels.drop(index + 1)) {
+                    RunLog.warn(
+                        "netease",
+                        "网易取流失败（音质 $candidate，耗时 ${elapsedMs}ms），" +
+                            "改试 standard：《${track.name}》",
+                        error,
+                    )
+                    continue
+                }
+                RunLog.warn(
+                    "netease",
+                    "网易取流失败（网络/登录/接口，耗时 ${elapsedMs}ms），" +
+                        "不切换音源：《${track.name}》",
+                    error,
+                )
+                throw error
+            }
+        }
+        if (confirmedNoFull) {
+            throw NoFullStreamException(
+                lastError?.message ?: "网易云没有可播放的完整音源",
+            )
+        }
+        error(lastError?.message ?: "没有可播放的音源")
     }
 
-    private fun resolveNeteasePlayback(trackId: Long, level: String): FfiPlaybackData {
+    /** Requested tier then lower rungs only — never upgrade. */
+    private fun downgradeLevels(requested: String): List<String> {
+        val ladder = listOf("standard", "higher", "exhigh", "lossless", "hires", "sky")
+        val rank = ladder.indexOf(requested)
+        val levels = mutableListOf(requested)
+        for (level in listOf("lossless", "exhigh", "standard")) {
+            val below = rank < 0 || ladder.indexOf(level) < rank
+            if (below && level !in levels) levels += level
+        }
+        return levels
+    }
+
+    private fun isPreviewDuration(trackDurationMs: Long, streamDurationMs: Long): Boolean {
+        if (trackDurationMs <= 0 || streamDurationMs <= 0) return false
+        if (trackDurationMs - streamDurationMs <= 12_000) return false
+        return streamDurationMs < trackDurationMs * 85 / 100
+    }
+
+    private fun httpsUpgrade(url: String): String =
+        if (url.startsWith("http://", ignoreCase = true)) {
+            "https://" + url.substring("http://".length)
+        } else {
+            url
+        }
+
+    /** Cache key includes the login fingerprint: a VIP stream URL
+     *  must not be replayed after switching to a non-VIP account. */
+    private fun playbackCacheKey(trackId: Long, level: String): String =
+        "$trackId|$level|${session.snapshot()["MUSIC_U"]?.hashCode() ?: 0}"
+
+    private fun resolveNeteasePlayback(
+        trackId: Long,
+        level: String,
+        trackName: String? = null,
+    ): FfiPlaybackData {
+        val label = trackName?.let { "《$it》" } ?: "id=$trackId"
+        RunLog.info(
+            "netease",
+            "网易取流请求：$label 音质=$level " +
+                "登录态=${if (coreIsLoggedIn(session.snapshot())) "已登录" else "未登录"}",
+        )
         val requestResult = buildSongUrlRequest(
             trackId = trackId,
             level = level,
@@ -527,48 +771,109 @@ class NeteaseRepository(context: Context) {
             buildVersion = buildVersion(),
         )
         val request = requestResult.request
-            ?: error(requestResult.error ?: "播放请求失败，请重试")
-        val decoded = decodeSongUrlResponse(execute(request), trackId)
-        decoded.error?.let(::error)
-        return decoded.data ?: error("网易云未返回播放地址")
+        if (request == null) {
+            RunLog.warn(
+                "netease",
+                "网易取流请求构建失败：$label 音质=$level",
+                IllegalStateException(requestResult.error ?: "播放请求失败，请重试"),
+            )
+            error(requestResult.error ?: "播放请求失败，请重试")
+        }
+        val body = execute(request)
+        logSongUrlVerdict(trackId, level, label, body)
+        val decoded = decodeSongUrlResponse(body, trackId)
+        decoded.error?.let { decodeError ->
+            RunLog.warn(
+                "netease",
+                "网易取流判定不可播：$label 音质=$level，$decodeError",
+            )
+            error(decodeError)
+        }
+        val data = decoded.data
+        if (data == null) {
+            RunLog.warn("netease", "网易取流未返回播放地址：$label 音质=$level")
+            error("网易云未返回播放地址")
+        }
+        RunLog.info(
+            "netease",
+            "网易取流成功：$label 实际音质=${data.level ?: level} " +
+                "码率=${data.bitrate / 1000}kbps 格式=${data.format ?: "未知"} " +
+                "时长=${data.durationMs / 1000}s fee=${data.fee}",
+        )
+        return data
     }
 
-    private fun resolveUnblocked(track: FfiSearchTrack): PlaybackResolution? {
-        val target = FfiUnblockTrack(
-            id = track.id,
-            name = track.name,
-            artistName = track.artistNames.substringBefore(" / "),
-            durationMs = track.durationMs,
-        )
-
-        runCatching {
-            val response = executeUnblock(unblockPyncmdRequest(target))
-            unblockDecodePyncmdResponse(response)
-        }.getOrNull()?.let { url ->
-            return PlaybackResolution(url = url, source = "pyncmd")
+    /**
+     * The trial/restricted verdict lives in the Rust decoder and only
+     * a plain sentence crosses the FFI, so re-read the envelope here
+     * for the log: envelope code, per-item code, fee, and exactly
+     * which trial marker （试听） condemned the URL. Never logs the URL.
+     */
+    private fun logSongUrlVerdict(
+        trackId: Long,
+        level: String,
+        label: String,
+        body: String,
+    ) {
+        val root = runCatching { JSONObject(body) }.getOrNull()
+        if (root == null) {
+            RunLog.warn(
+                "netease",
+                "网易取流响应不是 JSON：$label 音质=$level（${body.length} 字符）",
+            )
+            return
         }
-
-        runCatching {
-            val searchBody = executeUnblock(unblockKuwoSearchRequest(target))
-            val match = unblockDecodeKuwoSearchResponse(searchBody, target.durationMs)
-                ?: return@runCatching null
-            val convertBody = executeUnblock(unblockKuwoConvertRequest(match.rid))
-            unblockDecodeKuwoConvertResponse(convertBody)
-        }.getOrNull()?.let { url ->
-            return PlaybackResolution(url = url, source = "kuwo")
+        val envelopeCode = root.optLong("code", -1L)
+        val data = root.optJSONArray("data")
+        var item: JSONObject? = null
+        if (data != null) {
+            for (i in 0 until data.length()) {
+                val candidate = data.optJSONObject(i) ?: continue
+                if (candidate.optLong("id", -1L) == trackId) {
+                    item = candidate
+                    break
+                }
+            }
         }
-
-        runCatching {
-            val searchBody = executeUnblock(unblockKugouSearchRequest(target))
-            val match: FfiKugouMatch = unblockDecodeKugouSearchResponse(searchBody, target.durationMs)
-                ?: return@runCatching null
-            val trackBody = executeUnblock(unblockKugouTrackRequest(match))
-            unblockDecodeKugouTrackResponse(trackBody)
-        }.getOrNull()?.let { url ->
-            return PlaybackResolution(url = url, source = "kugou")
+        if (item == null) {
+            RunLog.warn(
+                "netease",
+                "网易取流响应无匹配条目：$label 音质=$level " +
+                    "返回码=$envelopeCode data条数=${data?.length() ?: 0}",
+            )
+            return
         }
-
-        return null
+        val reasons = mutableListOf<String>()
+        if (item.optLong("code", 0L) == 404L) reasons += "条目code=404（不可播）"
+        val trialInfo = item.optJSONObject("freeTrialInfo")
+        if (trialInfo != null &&
+            (!trialInfo.isNull("start") || !trialInfo.isNull("end"))
+        ) {
+            reasons += "freeTrialInfo试听标记"
+        }
+        val remainTime = item.optJSONObject("freeTimeTrialPrivilege")
+            ?.optLong("remainTime", 0L) ?: 0L
+        if (remainTime > 0) reasons += "限时试听remainTime=${remainTime}s"
+        val cannotListen = item.optJSONObject("freeTrialPrivilege")
+            ?.optLong("cannotListenReason", 0L) ?: 0L
+        if (cannotListen == 1L) reasons += "cannotListenReason=1（无权限）"
+        val hasUrl = item.optString("url").isNotBlank()
+        if (!hasUrl) reasons += "url为空"
+        val summary = "返回码=$envelopeCode 条目code=${item.optLong("code", 0L)} " +
+            "fee=${item.optLong("fee", 0L)} 实际音质=${item.optString("level").ifBlank { "未知" }} " +
+            "码率=${item.optLong("br", 0L) / 1000}kbps 时长=${item.optLong("time", 0L) / 1000}s"
+        if (reasons.isEmpty() && envelopeCode == 200L) {
+            RunLog.info(
+                "netease",
+                "网易取流响应可播：$label 音质=$level $summary",
+            )
+        } else {
+            RunLog.warn(
+                "netease",
+                "网易取流响应不可播：$label 音质=$level $summary " +
+                    "判定=${reasons.ifEmpty { listOf("返回码非200") }.joinToString("、")}",
+            )
+        }
     }
 
     private fun rememberTracks(tracks: List<FfiSearchTrack>): List<FfiSearchTrack> {
@@ -584,11 +889,19 @@ class NeteaseRepository(context: Context) {
             } catch (error: Throwable) {
                 diagnostics.record(error.message.orEmpty())
                 val message = error.message.orEmpty()
+                // No retry on timeout: retrying a timed-out request
+                // just doubles the stall before anything else runs.
                 val retryable = message.contains("HTTP 408") || message.contains("HTTP 429") ||
                     message.contains("HTTP 500") || message.contains("HTTP 502") ||
-                    message.contains("HTTP 503") || message.contains("timed out", ignoreCase = true)
+                    message.contains("HTTP 503")
                 if (!retryable || attempt >= 1) throw error
                 attempt += 1
+                RunLog.logThrottled(
+                    RunLog.Level.WARN, "netease", "netease-retry",
+                    "网易云接口请求失败，正在重试（" +
+                        "${runCatching { URL(request.url).path }.getOrDefault("未知接口")}）",
+                    error,
+                )
                 Thread.sleep(350L)
             }
         }
@@ -597,8 +910,8 @@ class NeteaseRepository(context: Context) {
     private fun executeOnce(request: FfiRequestSpec): String {
         val connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
             requestMethod = request.method
-            connectTimeout = 15_000
-            readTimeout = 20_000
+            connectTimeout = 8_000
+            readTimeout = 10_000
             instanceFollowRedirects = true
             request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
             if (request.body.isNotEmpty()) {
@@ -626,8 +939,8 @@ class NeteaseRepository(context: Context) {
     private fun executeUnblock(request: FfiUnblockRequest): String {
         val connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 10_000
+            connectTimeout = 6_000
+            readTimeout = 6_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", request.userAgent)
         }
@@ -678,6 +991,19 @@ data class PlaybackResolution(
     val url: String,
     val source: String,
 )
+
+/**
+ * The original platform confirmed it has no full stream for this
+ * track (grey / trial-only at every quality tier). This — and only
+ * this — authorises walking the 查看音源 grey-source chain; network,
+ * login and business failures propagate as their own errors so the
+ * track is never乱切 to another platform on a transient failure.
+ */
+class NoFullStreamException(message: String) : Exception(message)
+
+/** Rust `PlaybackDecodeError::NoPlayableUrl` display text; the FFI
+ *  only carries a sentence, so classification keys off this prefix. */
+private const val NO_PLAYABLE_MESSAGE = "没有可播放的完整音源"
 
 data class SearchPage(
     val songs: List<FfiSearchTrack>,

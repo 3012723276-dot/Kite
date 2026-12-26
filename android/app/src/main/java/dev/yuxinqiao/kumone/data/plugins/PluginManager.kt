@@ -2,6 +2,7 @@ package dev.yuxinqiao.kumone.data.plugins
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.yuxinqiao.kumone.data.RunLog
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,8 +14,9 @@ import org.json.JSONArray
  *
  * Scripts live as `<id>.js` under `filesDir/Plugins` with an `index.json`
  * describing them. Plugins are account-independent and user imports start
- * disabled; the six bundled lx sources ship in `assets/plugins/` and
- * default ON (iOS Beta28 rule: a one-time migration flips them on, a
+ * disabled; the bundled Pinely aggregate lx source ships in
+ * `assets/plugins/pinely.js` and defaults ON (one-time migration
+ * flips it on, a
  * later manual off sticks and is never overridden).
  *
  * Wiring (coordinator): construct once, pass [scriptSource] into
@@ -30,13 +32,13 @@ class PluginManager private constructor(
     private val assetReader: ((String) -> String?)?,
     private val onPluginsChanged: (List<InstalledPlugin>) -> Unit,
     private val onInvalidate: (String) -> Unit,
-    private val logger: (String) -> Unit,
+    private val logger: (RunLog.Level, String) -> Unit,
 ) {
     constructor(
         context: Context,
         onPluginsChanged: (List<InstalledPlugin>) -> Unit = {},
         onInvalidate: (String) -> Unit = {},
-        logger: (String) -> Unit = {},
+        logger: (RunLog.Level, String) -> Unit = { _, _ -> },
     ) : this(
         directory = File(context.applicationContext.filesDir, "Plugins"),
         prefs = context.applicationContext
@@ -135,7 +137,10 @@ class PluginManager private constructor(
         persistIndex()
         onInvalidate(manifest.id)
         notifyChanged()
-        logger("插件已安装：${manifest.name} ${manifest.version}（${origin.displayName}）")
+        logger(
+            RunLog.Level.INFO,
+            "插件已安装：${manifest.name} ${manifest.version}（${origin.displayName}）",
+        )
         return installed
     }
 
@@ -162,7 +167,10 @@ class PluginManager private constructor(
         persistIndex()
         if (!enabled) onInvalidate(pluginID)
         notifyChanged()
-        logger("插件${if (enabled) "已启用" else "已停用"}：${current.manifest.name}")
+        logger(
+            RunLog.Level.INFO,
+            "插件${if (enabled) "已启用" else "已停用"}：${current.manifest.name}",
+        )
     }
 
     fun remove(pluginID: String) {
@@ -172,7 +180,7 @@ class PluginManager private constructor(
         persistIndex()
         onInvalidate(pluginID)
         notifyChanged()
-        logger("插件已删除：${current.manifest.name}")
+        logger(RunLog.Level.INFO, "插件已删除：${current.manifest.name}")
     }
 
     /** The stored script text, or null when the file vanished. */
@@ -184,10 +192,18 @@ class PluginManager private constructor(
 
     // MARK: - Bundled sources
 
-    /** Beta32 (iOS): 洛雪独家音源 / 独家音源V5 threw on load and are
-     *  deleted, not just unseeded, if an old install still has them. */
+    /** Retired bundled sources are deleted, not just unseeded, if an
+     *  old install still has them: Beta32 (iOS) 洛雪独家音源 /
+     *  独家音源V5 threw on load, and the six former bundled lx sources
+     *  （全豆要/星澜/星海/念心/墨澜/长青） were replaced by the single
+     *  Pinely aggregate plugin. Removing the plugins also drops their
+     *  查看音源 rows via [PluginAudioSources.reconcile]. */
     private fun removeRetiredBundledAudioSources() {
-        for (id in listOf("bundled-luoxue-dujia", "bundled-dujia-v5")) {
+        for (id in listOf(
+            "bundled-luoxue-dujia", "bundled-dujia-v5",
+            "quandouyao", "xinglan", "xinghai",
+            "nianxin", "molan", "changqing",
+        )) {
             if (plugin(id) != null) remove(id)
         }
     }
@@ -207,7 +223,9 @@ class PluginManager private constructor(
                     enabledByDefault = true,
                     isBundled = true,
                 )
-            }.onFailure { logger("内置音源播种失败（${entry.name}）：${it.message}") }
+            }.onFailure {
+                logger(RunLog.Level.WARN, "内置音源播种失败（${entry.name}）：${it.message}")
+            }
         }
         prefs?.edit()?.putBoolean(KEY_BUNDLED_SEEDED, true)?.apply()
     }
@@ -233,7 +251,9 @@ class PluginManager private constructor(
                     nameOverride = entry.name,
                     isBundled = true,
                 )
-            }.onFailure { logger("内置音源更新失败（${entry.name}）：${it.message}") }
+            }.onFailure {
+                logger(RunLog.Level.WARN, "内置音源更新失败（${entry.name}）：${it.message}")
+            }
         }
     }
 
@@ -279,7 +299,7 @@ class PluginManager private constructor(
                 temp.copyTo(indexFile, overwrite = true)
                 temp.delete()
             }
-        }.onFailure { logger("插件索引保存失败：${it.message}") }
+        }.onFailure { logger(RunLog.Level.ERROR, "插件索引保存失败：${it.message}") }
     }
 
     private fun notifyChanged() = onPluginsChanged(_plugins.value)
@@ -296,15 +316,16 @@ class PluginManager private constructor(
         /** Hard cap on script size; anything bigger is not a music plugin. */
         const val MAXIMUM_SCRIPT_BYTES = 2 * 1024 * 1024
 
-        private const val KEY_BUNDLED_SEEDED = "bundledAudioSourcesSeeded"
-        private const val KEY_BUNDLED_DEFAULT_ON = "bundledAudioSourcesDefaultOnBeta28"
+        private const val KEY_BUNDLED_SEEDED = "bundledAudioSourcesSeededPinely"
+        private const val KEY_BUNDLED_DEFAULT_ON = "bundledAudioSourcesDefaultOnPinely"
     }
 }
 
 /**
- * The six bundled lx sources. Ids match the `plugin:<id>` rows already in
- * `data/Models.kt` `AudioSources.defaults`; scripts live in
- * `assets/plugins/<id>.js` (copied verbatim from the iOS bundle).
+ * The bundled lx source: Pinely, an aggregate of the MusicFree plugin
+ * hub sources, replacing the former six bundled sources. The script
+ * lives in `assets/plugins/pinely.js`; its 查看音源 row (`plugin:pinely`)
+ * slots in before 酷狗/酷我 via [PluginAudioSources.reconcile].
  */
 object BundledAudioSources {
     data class Entry(val id: String, val name: String) {
@@ -312,11 +333,6 @@ object BundledAudioSources {
     }
 
     val all: List<Entry> = listOf(
-        Entry("quandouyao", "全豆要聚合"),
-        Entry("xinglan", "星澜聚合"),
-        Entry("xinghai", "星海"),
-        Entry("nianxin", "念心"),
-        Entry("molan", "墨澜"),
-        Entry("changqing", "长青SVIP"),
+        Entry("pinely", "Pinely"),
     )
 }

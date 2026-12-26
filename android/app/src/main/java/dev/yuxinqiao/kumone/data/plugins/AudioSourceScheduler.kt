@@ -1,7 +1,7 @@
 package dev.yuxinqiao.kumone.data.plugins
 
 import dev.yuxinqiao.kumone.data.AudioSourceItem
-import dev.yuxinqiao.kumone.data.PluginSourcePriority
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -100,18 +100,18 @@ class AudioSourceScheduler(
      *  [PluginRuntime]'s 15 s watchdog: a plugin still running at 8 s
      *  is abandoned (its session dropped) rather than allowed to hold
      *  the walk; builtin legs are bounded by the same budget. */
-    private val perSourceTimeoutMs: Long = 8_000,
+    private val perSourceTimeoutMs: Long = 6_000,
     /** Budget for the whole walk; past it the best ready candidate (if
      *  any) wins and the rest are abandoned. */
-    private val totalBudgetMs: Long = 12_000,
+    private val totalBudgetMs: Long = 9_000,
     /** How long earlier pending sources may still beat an already
      *  validated later source before the later source wins anyway. */
-    private val headGraceMs: Long = 2_000,
+    private val headGraceMs: Long = 700,
     /** How long to keep waiting for a validated source when only an
      *  unvalidated candidate is ready, before taking it as fallback. */
-    private val unvalidatedWaitMs: Long = 6_000,
+    private val unvalidatedWaitMs: Long = 3_000,
     /** Budget for one stream probe. */
-    private val probeTimeoutMs: Long = 2_500,
+    private val probeTimeoutMs: Long = 1_800,
     /**
      * Optional duration probe (milliseconds) replacing the built-in
      * [StreamProbe]. A returned duration is checked like the built-in
@@ -119,13 +119,14 @@ class AudioSourceScheduler(
      * unvalidated last-resort instead of the old fail-open acceptance.
      */
     private val durationProbe: (suspend (String) -> Long?)? = null,
-    private val logger: (String) -> Unit = {},
+    /** Run-log sink with level: source failures / preview skips /
+     *  timeouts are WARN, the whole chain failing is ERROR. */
+    private val logger: (RunLog.Level, String) -> Unit = { _, _ -> },
 ) {
-    /** Successful validated matches, keyed by track+quality; streams
-     *  expire, so entries live 10 minutes. Unvalidated fallbacks are
-     *  never cached — a replay re-walks and may find a validated one. */
-    private val matchCache =
-        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ResolvedStream>>()
+    /** Validated matches live in the companion object (process-wide):
+     *  this scheduler is remember{}ed by the UI, and an instance cache
+     *  was dropped on every Activity recreation, forcing a full
+     *  re-walk. See companion [matchCache]. */
 
     private enum class Verdict { VALIDATED, UNVALIDATED }
 
@@ -157,17 +158,31 @@ class AudioSourceScheduler(
         order: List<AudioSourceItem>,
         providers: Map<String, GreySourceProvider>,
         onSourceSwitch: (AudioSourceItem) -> Unit = {},
-        pluginSourcePriority: PluginSourcePriority =
-            PluginSourcePriority.AFTER_BUILTIN,
     ): ResolvedStream? {
-        val rows = attemptOrder(order, pluginSourcePriority)
+        // Order is exactly the 设置 → 查看音源 list order; there is no
+        // separate plugin/builtin priority setting.
+        val rows = order
             .filter { (it.enabled || it.locked) && providers[it.id] != null }
-        if (rows.isEmpty()) return null
+        if (rows.isEmpty()) {
+            logger(
+                RunLog.Level.WARN,
+                "没有可用的音源（查看音源全关或无对应插件），跳过歌曲（${track.title}）",
+            )
+            return null
+        }
 
-        val cacheKey = "${track.key}|$quality"
+        // Source order is part of the key: reordering 查看音源 must
+        // not resurrect the old order's winner from cache.
+        val cacheKey = "${track.key}|$quality|" +
+            rows.joinToString(",") { it.id }
         matchCache[cacheKey]?.let { (at, cached) ->
             val row = rows.firstOrNull { it.id == cached.sourceToken }
             if (row != null && System.currentTimeMillis() - at < 10 * 60_000L) {
+                logger(
+                    RunLog.Level.INFO,
+                    "音源匹配缓存命中（${row.name}，" +
+                        "${(System.currentTimeMillis() - at) / 1000}s 前验证）：${track.title}",
+                )
                 onSourceSwitch(row)
                 return cached
             }
@@ -177,6 +192,11 @@ class AudioSourceScheduler(
         }
 
         onSourceSwitch(rows.first())
+        logger(
+            RunLog.Level.INFO,
+            "音源匹配开始：《${track.title}》共 ${rows.size} 个音源" +
+                "（${rows.joinToString("→") { it.name }}）",
+        )
         val startMs = System.currentTimeMillis()
         val deadlineMs = startMs + totalBudgetMs
         // Detached supervisor scope: attempts are abandoned without
@@ -195,7 +215,7 @@ class AudioSourceScheduler(
                 } catch (e: CancellationException) {
                     // Abandoned after selection; nothing to record.
                 } catch (e: Exception) {
-                    logger("音源失败（${row.name}）：${e.message}")
+                    logger(RunLog.Level.WARN, "音源失败（${row.name}）：${e.message}")
                 } finally {
                     states[index].done = true
                 }
@@ -208,15 +228,40 @@ class AudioSourceScheduler(
             throw e
         }
         jobs.forEach { it.cancel() }
+        // Sources still pending when selection settled were abandoned,
+        // not failed — say so, or the log shows a source that was
+        // tried and then never heard from again.
+        states.forEachIndexed { index, state ->
+            if (!state.done) {
+                logger(
+                    RunLog.Level.INFO,
+                    "音源未在预算内返回，已放弃（${rows[index].name}，" +
+                        "已等 ${System.currentTimeMillis() - startMs}ms）",
+                )
+            }
+        }
+        val walkMs = System.currentTimeMillis() - startMs
         if (winner == null) {
-            logger("灰歌音源链全部失败，跳过歌曲（${track.title}）")
+            logger(
+                RunLog.Level.ERROR,
+                "灰歌音源链全部失败，跳过歌曲（${track.title}，整链耗时 ${walkMs}ms）",
+            )
             return null
         }
         val resolved = ResolvedStream(winner.url, winner.row.id, winner.row.name)
         if (winner.verdict == Verdict.VALIDATED) {
+            logger(
+                RunLog.Level.INFO,
+                "音源匹配成功（${winner.row.name}，该源耗时 " +
+                    "${winner.readyAtMs - startMs}ms，整链 ${walkMs}ms）：" +
+                    "${track.title} - ${track.artists}",
+            )
             matchCache[cacheKey] = System.currentTimeMillis() to resolved
         } else {
-            logger("音源未经验证兜底播放（${winner.row.name}）")
+            logger(
+                RunLog.Level.WARN,
+                "音源未经验证兜底播放（${winner.row.name}，整链耗时 ${walkMs}ms）",
+            )
         }
         if (winner.row.id != rows.first().id) {
             onSourceSwitch(winner.row)
@@ -236,6 +281,8 @@ class AudioSourceScheduler(
         quality: PluginQuality,
         providers: Map<String, GreySourceProvider>,
     ): Candidate? {
+        val attemptStartMs = System.currentTimeMillis()
+        fun elapsedMs(): Long = System.currentTimeMillis() - attemptStartMs
         val resolveDeferred = detached.async {
             providers.getValue(row.id).resolve(track, quality)
         }
@@ -245,31 +292,68 @@ class AudioSourceScheduler(
             resolveDeferred.cancel()
             throw e
         } catch (e: Exception) {
-            logger("音源失败（${row.name}）：${e.message}")
+            logger(
+                RunLog.Level.WARN,
+                "音源失败（${row.name}，耗时 ${elapsedMs()}ms）：${e.message}",
+            )
             return null
         }
         if (rawUrl == null) {
             if (!resolveDeferred.isCompleted) {
                 resolveDeferred.cancel()
-                logger("音源超时跳过（${row.name}）")
+                logger(
+                    RunLog.Level.WARN,
+                    "音源超时跳过（${row.name}，超过 ${perSourceTimeoutMs}ms 未返回）",
+                )
             } else {
-                logger("音源无可用结果，跳过（${row.name}）")
+                logger(
+                    RunLog.Level.WARN,
+                    "音源无可用结果，跳过（${row.name}，耗时 ${elapsedMs()}ms）",
+                )
             }
             return null
         }
-        val url = rawUrl.trim()
-        if (url.isEmpty()) return null
-        if (!url.startsWith("https://", ignoreCase = true)) {
-            logger("音源返回非 https 链接，跳过（${row.name}）")
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            logger(
+                RunLog.Level.WARN,
+                "音源返回空链接，跳过（${row.name}，耗时 ${elapsedMs()}ms）",
+            )
             return null
+        }
+        // Upgrade http -> https instead of discarding (iOS does the
+        // same for NetEase CDN links; cleartext is blocked app-wide,
+        // so an http stream could never play as-is). A source that
+        // only spoke http was rejected outright before, so this can
+        // only rescue; the probe still validates the https result.
+        val url = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) ->
+                "https://" + trimmed.substring("http://".length)
+            else -> {
+                logger(
+                    RunLog.Level.WARN,
+                    "音源返回非 http(s) 链接，跳过（${row.name}，耗时 ${elapsedMs()}ms）",
+                )
+                return null
+            }
         }
         if (PreviewDetector.isPreviewUrl(url)) {
-            logger("音源返回试听链接，跳过（${row.name}）")
+            logger(
+                RunLog.Level.WARN,
+                "音源返回试听链接，跳过（${row.name}，耗时 ${elapsedMs()}ms）",
+            )
             return null
         }
-        val verdict = probeSemaphore.withPermit {
-            probeCandidate(detached, row, track, url)
+        val (verdict, reason) = probeSemaphore.withPermit {
+            probeCandidate(detached, row, track, url, attemptStartMs)
         } ?: return null
+        logger(
+            RunLog.Level.INFO,
+            "音源可用（${row.name}，" +
+                (if (verdict == Verdict.VALIDATED) "验证通过" else "未验证兜底") +
+                "，耗时 ${elapsedMs()}ms）：$reason",
+        )
         return Candidate(index, row, url, verdict, System.currentTimeMillis())
     }
 
@@ -281,7 +365,9 @@ class AudioSourceScheduler(
         row: AudioSourceItem,
         track: Track,
         url: String,
-    ): Verdict? {
+        attemptStartMs: Long,
+    ): Pair<Verdict, String>? {
+        fun elapsedMs(): Long = System.currentTimeMillis() - attemptStartMs
         val customProbe = durationProbe
         if (customProbe != null) {
             val probeDeferred = detached.async { customProbe(url) }
@@ -291,25 +377,40 @@ class AudioSourceScheduler(
                 probeDeferred.cancel()
                 throw e
             } catch (e: Exception) {
-                logger("流探测异常，降为兜底（${row.name}）：${e.message}")
-                return Verdict.UNVALIDATED
+                logger(
+                    RunLog.Level.WARN,
+                    "流探测异常，降为兜底（${row.name}，耗时 ${elapsedMs()}ms）：${e.message}",
+                )
+                return Verdict.UNVALIDATED to "流探测异常：${e.message}"
             }
             if (durationMs == null) {
                 probeDeferred.cancel()
-                return Verdict.UNVALIDATED
+                logger(
+                    RunLog.Level.WARN,
+                    "流探测无时长结果，降为兜底（${row.name}，耗时 ${elapsedMs()}ms）",
+                )
+                return Verdict.UNVALIDATED to "流探测无时长结果"
             }
             if (PreviewDetector.isPreviewDuration(track.durationMs, durationMs)) {
-                logger("音源返回试听时长，跳过（${row.name}）")
+                logger(
+                    RunLog.Level.WARN,
+                    "音源返回试听时长，跳过（${row.name}，流时长 ${durationMs / 1000}s / " +
+                        "原曲 ${track.durationMs / 1000}s，耗时 ${elapsedMs()}ms）",
+                )
                 return null
             }
             if (PreviewDetector.isDurationMismatch(track.durationMs, durationMs)) {
-                logger("音源时长与原曲不符，跳过（${row.name}）")
+                logger(
+                    RunLog.Level.WARN,
+                    "音源时长与原曲不符，跳过（${row.name}，流时长 ${durationMs / 1000}s / " +
+                        "原曲 ${track.durationMs / 1000}s，耗时 ${elapsedMs()}ms）",
+                )
                 return null
             }
             return if (track.durationMs <= 0 && durationMs <= 65_000) {
-                Verdict.UNVALIDATED
+                Verdict.UNVALIDATED to "原曲时长未知，流时长 ${durationMs / 1000}s 无法确认整曲"
             } else {
-                Verdict.VALIDATED
+                Verdict.VALIDATED to "流时长 ${durationMs / 1000}s 与原曲相符"
             }
         }
         val probeDeferred = detached.async { StreamProbe.probe(url, track.durationMs) }
@@ -319,23 +420,35 @@ class AudioSourceScheduler(
             probeDeferred.cancel()
             throw e
         } catch (e: Exception) {
-            logger("流探测异常，降为兜底（${row.name}）：${e.message}")
-            return Verdict.UNVALIDATED
+            logger(
+                RunLog.Level.WARN,
+                "流探测异常，降为兜底（${row.name}，耗时 ${elapsedMs()}ms）：${e.message}",
+            )
+            return Verdict.UNVALIDATED to "流探测异常：${e.message}"
         }
         if (result == null) {
             probeDeferred.cancel()
-            logger("流探测超时，降为兜底（${row.name}）")
-            return Verdict.UNVALIDATED
+            logger(
+                RunLog.Level.WARN,
+                "流探测超时，降为兜底（${row.name}，超过 ${probeTimeoutMs}ms）",
+            )
+            return Verdict.UNVALIDATED to "流探测超时"
         }
         return when (result.verdict) {
             StreamProbe.Verdict.REJECTED -> {
-                logger("音源流不可用，跳过（${row.name}）：${result.reason}")
+                logger(
+                    RunLog.Level.WARN,
+                    "音源流不可用，跳过（${row.name}，耗时 ${elapsedMs()}ms）：${result.reason}",
+                )
                 null
             }
-            StreamProbe.Verdict.VALIDATED -> Verdict.VALIDATED
+            StreamProbe.Verdict.VALIDATED -> Verdict.VALIDATED to result.reason
             StreamProbe.Verdict.UNVALIDATED -> {
-                logger("音源流未验证，降为兜底（${row.name}）：${result.reason}")
-                Verdict.UNVALIDATED
+                logger(
+                    RunLog.Level.WARN,
+                    "音源流未验证，降为兜底（${row.name}，耗时 ${elapsedMs()}ms）：${result.reason}",
+                )
+                Verdict.UNVALIDATED to result.reason
             }
         }
     }
@@ -381,31 +494,15 @@ class AudioSourceScheduler(
     }
 
     companion object {
+        /** Validated matches, keyed by track+quality+source order;
+         *  streams expire, so entries live 10 minutes. Unvalidated
+         *  fallbacks are never cached — a replay re-walks and may
+         *  find a validated one. Process-wide (see class note). */
+        private val matchCache =
+            java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ResolvedStream>>()
+
         private const val MAX_CONCURRENT_PROBES = 6
         private const val SELECT_POLL_MS = 50L
-
-        /**
-         * iOS PluginSourcePriority.attemptOrder applied to the 查看音源
-         * rows: plugin rows and builtin rows each keep their relative
-         * (user-sorted) order, but the two groups swap as a whole —
-         * BEFORE_BUILTIN tries every plugin source before any builtin,
-         * AFTER_BUILTIN (default) the reverse. The official platform
-         * stream is attempted by the caller before this walk either way.
-         */
-        fun attemptOrder(
-            order: List<AudioSourceItem>,
-            priority: PluginSourcePriority,
-        ): List<AudioSourceItem> {
-            val (plugins, builtins) = order.partition {
-                PluginAudioSources.isPluginToken(it.id)
-            }
-            if (plugins.isEmpty() || builtins.isEmpty()) return order
-            return if (priority == PluginSourcePriority.BEFORE_BUILTIN) {
-                plugins + builtins
-            } else {
-                builtins + plugins
-            }
-        }
 
         /**
          * Builds the provider map for the plugin leg from the manager's

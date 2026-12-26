@@ -6,9 +6,13 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 
 /**
@@ -184,11 +188,14 @@ private val PinelyTypography = Typography(
 /**
  * Pinely theme: monochrome emphasis. Appearance follows the in-app setting
  * （设置 → 外观 → 主题）: auto follows the system, light/dark pin the mode.
+ * [uiScale] （设置 → 外观 → 界面大小， Android-only) scales the whole UI
+ * through LocalDensity.
  */
 @Composable
 fun PinelyTheme(
     appearance: dev.yuxinqiao.kumone.data.AppAppearance =
         dev.yuxinqiao.kumone.data.AppAppearance.AUTO,
+    uiScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (appearance) {
@@ -204,9 +211,22 @@ fun PinelyTheme(
         base = baseColors.background,
         darkTheme = darkTheme,
     )
-    MaterialTheme(
-        colorScheme = baseColors.copy(background = ambientBackground),
-        typography = PinelyTypography,
-        content = content,
-    )
+    // Overall UI scale: multiply density only, keep fontScale untouched.
+    // sp already resolves as sp * density * fontScale, so scaling density
+    // alone grows text and controls by the same factor; scaling fontScale
+    // as well would square the effect on text (200% -> 400% type).
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity, uiScale) {
+        Density(
+            density = baseDensity.density * uiScale.coerceIn(0.5f, 2f),
+            fontScale = baseDensity.fontScale,
+        )
+    }
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        MaterialTheme(
+            colorScheme = baseColors.copy(background = ambientBackground),
+            typography = PinelyTypography,
+            content = content,
+        )
+    }
 }

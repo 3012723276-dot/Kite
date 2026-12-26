@@ -488,14 +488,20 @@ async function handleFeedback(request: Request, env: Env): Promise<Response> {
     );
   }
 
-  const mail = await sendMail(
-    env,
-    `[Pinely 反馈] ${title}`,
-    lines.join("\n"),
-    parsedAttachments.attachments,
-  );
-  if (!mail.ok) return errorResponse(env, mail.status, mail.error, mail.message);
-  return jsonResponse(env, 200, { ok: true });
+  const ts = Date.now();
+  let stored = false;
+  if (env.FEEDBACK_KV) {
+    await env.FEEDBACK_KV.put(`feedback:${ts}`, JSON.stringify({title,content,version,device,contact,log,deviceInfo,attachments:parsedAttachments.attachments.map(a=>({filename:a.filename,contentType:a.contentType,decodedBytes:a.decodedBytes})),receivedAt:new Date(ts).toISOString()}));
+    stored = true;
+  }
+  let mailed = false;
+  if (env.RESEND_API_KEY?.trim()) {
+    const mail = await sendMail(env, `[Pinely 反馈] ${title}`, lines.join("\n"), parsedAttachments.attachments);
+    mailed = mail.ok;
+    if (!mail.ok && !stored) return errorResponse(env, mail.status, mail.error, mail.message);
+  }
+  if (!stored && !mailed) return errorResponse(env,503,"mail_not_configured","邮件服务还没配置好，请先用邮件直接发送");
+  return jsonResponse(env, 200, { ok: true, stored, mailed });
 }
 
 interface StoredAlipayCode {
@@ -534,12 +540,7 @@ async function readAlipayCode(env: Env): Promise<StoredAlipayCode | null> {
 async function handleGetAlipayCode(env: Env): Promise<Response> {
   const stored = await readAlipayCode(env);
   if (!stored) {
-    return errorResponse(
-      env,
-      404,
-      "alipay_code_not_configured",
-      "作者还没设置当前口令",
-    );
+    return jsonResponse(env,200,{ok:true,code:"",note:"作者还没设置当前口令",updatedAt:null});
   }
   return jsonResponse(
     env,
@@ -592,9 +593,13 @@ async function handleReportAlipayCode(
   ];
   if (version && !deviceInfo.appVersion) lines.push(`App 版本：${version}`);
 
-  const mail = await sendMail(env, "Pinely 支付宝红包口令赞赏", lines.join("\n"));
-  if (!mail.ok) return errorResponse(env, mail.status, mail.error, mail.message);
-  return jsonResponse(env, 200, { ok: true });
+  const ts = Date.now();
+  let stored = false;
+  if (env.FEEDBACK_KV) { await env.FEEDBACK_KV.put(`alipay-report:${ts}`, JSON.stringify({code,note,version,device,deviceInfo,receivedAt:new Date(ts).toISOString()})); stored=true; }
+  let mailed=false;
+  if (env.RESEND_API_KEY?.trim()) { const mail=await sendMail(env,"Pinely 支付宝红包口令赞赏",lines.join("\n")); mailed=mail.ok; if(!mail.ok&&!stored) return errorResponse(env,mail.status,mail.error,mail.message); }
+  if(!stored&&!mailed) return errorResponse(env,503,"mail_not_configured","邮件服务还没配置好，请先用邮件直接发送");
+  return jsonResponse(env,200,{ok:true,stored,mailed});
 }
 
 /** 常量时间比较：先各自 SHA-256 再逐字节比，避免长度/前缀时序泄漏。 */

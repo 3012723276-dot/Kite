@@ -59,16 +59,31 @@ pub struct SongUrlData {
 impl SongUrlData {
     #[must_use]
     pub fn is_trial_or_restricted(&self) -> bool {
-        self.code == 404
-            || self.free_trial_info.is_some()
-            || self
-                .free_time_trial_privilege
-                .as_ref()
-                .is_some_and(|privilege| privilege.remain_time > 0)
-            || self
-                .free_trial_privilege
-                .as_ref()
-                .is_some_and(|privilege| privilege.cannot_listen_reason == 1)
+        // `time` is the served stream length. A full-length stream is
+        // not a trial whatever privilege bookkeeping rides along:
+        // VIP/full responses can still carry freeTimeTrialPrivilege /
+        // freeTrialPrivilege fields, and rejecting on those alone
+        // misjudged whole songs as previews (forced unblock/source
+        // walk, or an outright skip). Privilege flags therefore only
+        // condemn a preview-sized (or unknown-length) stream.
+        // `freeTrialInfo` with an actual start/end window stays a
+        // hard trial marker (iOS parity); an empty object does not.
+        let preview_sized_or_unknown = self.time <= 65_000;
+        let trial_window = self.free_trial_info.as_ref().is_some_and(|info| {
+            info.get("start").is_some_and(|value| !value.is_null())
+                || info.get("end").is_some_and(|value| !value.is_null())
+        });
+        trial_window
+            || (preview_sized_or_unknown
+                && (self.code == 404
+                    || self
+                        .free_time_trial_privilege
+                        .as_ref()
+                        .is_some_and(|privilege| privilege.remain_time > 0)
+                    || self
+                        .free_trial_privilege
+                        .as_ref()
+                        .is_some_and(|privilege| privilege.cannot_listen_reason == 1)))
     }
 }
 
@@ -154,9 +169,21 @@ pub fn build_song_url_request(
 /// qualities before invoking an external unblock provider.
 #[must_use]
 pub fn quality_fallbacks(requested: &str) -> Vec<&str> {
-    let mut levels = Vec::with_capacity(4);
-    for level in [requested, "lossless", "exhigh", "standard"] {
-        if !levels.contains(&level) {
+    // Downgrade only: a trial/empty answer at the requested tier is
+    // retried at lower tiers (no-VIP accounts often get the full
+    // song at standard), but never *upgraded* — the old chain asked
+    // standard -> lossless -> exhigh serially, three requests before
+    // any fallback source was even tried.
+    const LADDER: [&str; 6] = ["standard", "higher", "exhigh", "lossless", "hires", "sky"];
+    let rank = LADDER.iter().position(|level| *level == requested);
+    let mut levels = vec![requested];
+    for level in ["lossless", "exhigh", "standard"] {
+        let below_requested = match (rank, LADDER.iter().position(|l| *l == level)) {
+            (Some(requested_rank), Some(level_rank)) => level_rank < requested_rank,
+            // Unknown tier (jymaster etc.): allow the full downgrade.
+            _ => true,
+        };
+        if below_requested && !levels.contains(&level) {
             levels.push(level);
         }
     }
@@ -258,14 +285,31 @@ mod tests {
     }
 
     #[test]
+    fn full_length_stream_with_privilege_fields_is_not_a_trial() {
+        // Privilege bookkeeping on a full-length stream must not
+        // misjudge the whole song as a preview.
+        let body = r#"{"code":200,"data":[{"id":42,"url":"https://full","time":243000,"code":200,"freeTrialInfo":{},"freeTimeTrialPrivilege":{"remainTime":30},"freeTrialPrivilege":{"cannotListenReason":1}}]}"#;
+        let data = first_playable_url(body, 42).expect("full stream stays playable");
+        assert_eq!(data.url.as_deref(), Some("https://full"));
+    }
+
+    #[test]
+    fn preview_sized_privilege_stream_is_still_a_trial() {
+        let body = r#"{"code":200,"data":[{"id":42,"url":"https://trial","time":30000,"freeTrialPrivilege":{"cannotListenReason":1}}]}"#;
+        let error = first_playable_url(body, 42).expect_err("preview stays rejected");
+        assert_eq!(error, PlaybackDecodeError::NoPlayableUrl(42));
+    }
+
+    #[test]
     fn quality_fallbacks_are_deterministic_and_deduplicated() {
         assert_eq!(
             quality_fallbacks("lossless"),
             vec!["lossless", "exhigh", "standard"]
         );
+        assert_eq!(quality_fallbacks("standard"), vec!["standard"]);
         assert_eq!(
-            quality_fallbacks("standard"),
-            vec!["standard", "lossless", "exhigh"]
+            quality_fallbacks("hires"),
+            vec!["hires", "lossless", "exhigh", "standard"]
         );
     }
 }

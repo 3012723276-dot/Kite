@@ -4,8 +4,10 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.yuxinqiao.kumone.MainActivity
@@ -28,7 +30,21 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Browser-like UA + cross-protocol redirects: several music
+        // CDNs 403 the default ExoPlayer UA or bounce http->https,
+        // which surfaced as 网易云的歌播不了 while resolve succeeded.
+        // (Cleartext itself stays blocked by network_security_config;
+        // resolvers https-upgrade stream URLs before handing them over.)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(
+                "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+            )
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(8_000)
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     // Bigger buffer than the 50s default max: music

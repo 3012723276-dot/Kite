@@ -71,7 +71,12 @@ interface SodaLoginCallback {
      * in the Soda app if it prompts, then retry from a clean isolation
      * (the UI's retry also rotates the PC device).
      */
-    fun onChallenge2046(stage: String, description: String?) {
+    fun onChallenge2046(
+        stage: String,
+        description: String?,
+        verifyUrl: String?,
+        shape: String?,
+    ) {
         onError(SodaPcLoginHelper.challenge2046Message(stage))
     }
 }
@@ -345,6 +350,14 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                     val stage = message.optString("stage").ifEmpty { "扫码轮询" }
                     val description = message.optString("description")
                         .takeIf { it.isNotEmpty() }
+                    val verifyUrl = message.optString("verifyUrl")
+                        .takeIf { SodaPcLoginHelper.isAllowedVerifyUrl(it) }
+                    // Response SHAPE only (key paths + types + verify
+                    // ways, values stripped in-page): this is the
+                    // evidence needed to pin the challenge contract
+                    // next round if no verify URL was offered.
+                    val shape = message.optString("shape")
+                        .takeIf { it.isNotEmpty() }?.take(600)
                     // Stage + server description are the only evidence
                     // distinguishing 取码风控 from 扫码后账号风控 in a
                     // user-exported log; RunLog redacts token-shaped
@@ -352,10 +365,18 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                     RunLog.warn(
                         "qishui",
                         "汽水PC客户端登录被要求额外安全验证（2046，阶段=$stage" +
-                            (description?.let { "，服务端描述=$it" } ?: "") + "）",
+                            (description?.let { "，服务端描述=$it" } ?: "") +
+                            (verifyUrl?.let {
+                                "，验证页=" + SodaPcLoginHelper.verifyUrlForLog(it)
+                            } ?: "，响应无验证链接") +
+                            (shape?.let { "，响应形状=$it" } ?: "") + "）",
                     )
                     mainHandler.post {
-                        if (!cancelled) callback.onChallenge2046(stage, description)
+                        if (!cancelled) {
+                            callback.onChallenge2046(
+                                stage, description, verifyUrl, shape,
+                            )
+                        }
                     }
                 }
                 "error" -> {
@@ -420,6 +441,34 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
          * either) — so say what actually helps instead of implying
          * the Soda app is necessarily showing a verification prompt.
          */
+        /**
+         * A 2046 verify URL is only ever opened in the challenge
+         * WebView when it is https on a ByteDance passport host —
+         * the response is server-controlled, never trust it blindly.
+         */
+        fun isAllowedVerifyUrl(url: String): Boolean {
+            val uri = runCatching { java.net.URI(url) }.getOrNull()
+                ?: return false
+            if (uri.scheme != "https") return false
+            val host = uri.host?.lowercase() ?: return false
+            return VERIFY_HOST_SUFFIXES.any {
+                host == it || host.endsWith(".$it")
+            }
+        }
+
+        /** Host+path only for logs; query carries the ticket. */
+        fun verifyUrlForLog(url: String): String {
+            val uri = runCatching { java.net.URI(url) }.getOrNull()
+                ?: return "(无法解析)"
+            return "https://${uri.host}${uri.path}"
+        }
+
+        private val VERIFY_HOST_SUFFIXES = listOf(
+            "douyin.com", "qishui.com", "iesdouyin.com",
+            "snssdk.com", "bytedance.com", "byteoversea.com",
+            "zijieapi.com",
+        )
+
         fun challenge2046Message(stage: String): String =
             "汽水在${stage}环节要求额外安全验证（2046），这张二维码已失效。" +
                 "先打开汽水音乐 App 看有没有安全验证提示，有就完成它；" +
@@ -521,6 +570,44 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                   return JSON.parse(text);
                 }).finally(function () { clearTimeout(timer); });
               }
+              // 2046 challenge extraction: passport's identity-
+              // verification step may carry a verify URL / ways /
+              // auth ticket in the response (official dialog turns
+              // into 身份验证 and polls verify_auth_ticket until
+              // check_qrconnect confirms). We surface any https URL
+              // on a passport-ish field for the native challenge
+              // WebView, plus a value-free SHAPE (key paths + types)
+              // for the run log so the contract can be pinned from a
+              // user log when no URL is offered.
+              function challengeInfo(value) {
+                var urlFields = ['verify_url', 'verification_url',
+                  'verifyUrl', 'redirect_url', 'jump_url', 'auth_url',
+                  'captcha_url', 'url'];
+                var found = '', ways = '', hasTicket = false;
+                var shape = [];
+                function walk(node, path, depth) {
+                  if (!node || typeof node !== 'object' || depth > 4) return;
+                  Object.keys(node).slice(0, 40).forEach(function (k) {
+                    var v = node[k];
+                    var p = path ? path + '.' + k : k;
+                    shape.push(p + ':' + (Array.isArray(v) ? 'array'
+                      : typeof v));
+                    if (!found && urlFields.indexOf(k) >= 0 &&
+                        typeof v === 'string' &&
+                        v.indexOf('https://') === 0) found = v;
+                    if ((k === 'verify_way_name_list' ||
+                         k === 'verify_ways' || k === 'verify_way') &&
+                        typeof v === 'string') ways = v.slice(0, 120);
+                    if (k.indexOf('auth_ticket') >= 0 && v) hasTicket = true;
+                    walk(v, p, depth + 1);
+                  });
+                }
+                walk(value, '', 0);
+                return { url: found,
+                  shape: shape.slice(0, 60).join(',') +
+                    (ways ? ' ways=' + ways : '') +
+                    ' authTicket=' + hasTicket };
+              }
               function checked(value, stage) {
                 var codes = [value && value.data && value.data.error_code,
                   value && value.error_code, value && value.status_code];
@@ -539,6 +626,9 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                         value.data.description) ||
                       (value && value.description) || '';
                     err.sodaDescription = String(desc).slice(0, 200);
+                    var info = challengeInfo(value);
+                    err.sodaVerifyUrl = info.url;
+                    err.sodaShape = info.shape;
                   } else if (code === 2 || code === 7) {
                     err = new Error('汽水二维码已失效，请刷新二维码重试');
                     err.sodaCode = code;
@@ -661,6 +751,7 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                         { is_frontier: 'true', token: data.token })));
                     var deadline = Date.now() + 210000;
                     var disconnects = 0;
+                    var challengePosted = false;
                     function poll() {
                       if (Date.now() >= deadline) {
                         throw new Error('汽水二维码已过期，请刷新二维码重试');
@@ -683,7 +774,23 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                         }
                         if (state === 'new' || state === '1') return poll();
                         throw new Error('汽水二维码已失效，请刷新二维码重试');
-                      }, function (error) {
+                      }).catch(function (error) {
+                        if (error && error.sodaCode === 2046) {
+                          // Identity verification pending: surface
+                          // the challenge once, then KEEP polling —
+                          // once the user verifies (challenge page
+                          // or Soda app), check_qrconnect flips to
+                          // confirmed on this same token.
+                          if (!challengePosted) {
+                            challengePosted = true;
+                            post({ type: 'challenge2046',
+                              stage: error.sodaStage || '扫码轮询',
+                              description: error.sodaDescription || '',
+                              verifyUrl: error.sodaVerifyUrl || '',
+                              shape: error.sodaShape || '' });
+                          }
+                          return delay(3000).then(poll);
+                        }
                         if ((error instanceof TypeError ||
                              error.name === 'AbortError') &&
                             ++disconnects <= 2) {
@@ -700,7 +807,9 @@ class SodaPcLoginHelper(private val http: SodaHttp) {
                 if (error && error.sodaCode === 2046) {
                   post({ type: 'challenge2046',
                     stage: error.sodaStage || '',
-                    description: error.sodaDescription || '' });
+                    description: error.sodaDescription || '',
+                    verifyUrl: error.sodaVerifyUrl || '',
+                    shape: error.sodaShape || '' });
                   return;
                 }
                 var message = /^汽水/.test(error.message || '')

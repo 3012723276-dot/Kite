@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.yuxinqiao.kumone.data.MembershipBadgeInfo
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.MembershipKind
 import dev.yuxinqiao.kumone.data.MusicPlatform
 import dev.yuxinqiao.kumone.data.Playlist
@@ -594,10 +595,19 @@ private fun loadCoverBitmap(url: String): ImageBitmap? {
     // Custom account avatars live in app-private files; decode them locally.
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
         val path = url.removePrefix("file://")
-        return runCatching {
+        val decoded = runCatching {
             BitmapFactory.decodeFile(path)?.asImageBitmap()
         }.getOrNull()
+        if (decoded == null) {
+            // Throttled: a shelf recomposing can retry this in a loop.
+            RunLog.logThrottled(
+                RunLog.Level.WARN, "cover", "cover-file", "本地封面/头像文件解码失败",
+            )
+        }
+        return decoded
     }
+    // Host only in the log — never the full cover URL.
+    val host = runCatching { URL(url).host }.getOrNull() ?: "未知域名"
     var connection: HttpURLConnection? = null
     return try {
         connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -607,7 +617,14 @@ private fun loadCoverBitmap(url: String): ImageBitmap? {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Pinely Android")
         }
-        if (connection.responseCode !in 200..299) return null
+        val status = connection.responseCode
+        if (status !in 200..299) {
+            RunLog.logThrottled(
+                RunLog.Level.WARN, "cover", "cover-http",
+                "封面加载失败（$host）：HTTP $status",
+            )
+            return null
+        }
         val bytes = connection.inputStream.use { it.readBytes() }
         // Downsample big covers so list scrolling stays cheap.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -619,8 +636,20 @@ private fun loadCoverBitmap(url: String): ImageBitmap? {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+        val decoded =
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+        if (decoded == null) {
+            RunLog.logThrottled(
+                RunLog.Level.WARN, "cover", "cover-decode",
+                "封面解码失败（$host，${bytes.size} 字节）",
+            )
+        }
+        decoded
     } catch (error: Exception) {
+        RunLog.logThrottled(
+            RunLog.Level.WARN, "cover", "cover-error",
+            "封面加载失败（$host）", error,
+        )
         null
     } finally {
         connection?.disconnect()

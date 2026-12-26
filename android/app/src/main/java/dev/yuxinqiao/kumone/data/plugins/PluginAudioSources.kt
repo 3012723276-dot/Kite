@@ -34,8 +34,8 @@ import dev.yuxinqiao.kumone.data.AudioSources
  *
  * Default order mirrors iOS `SettingsManager.defaultAudioSourceOrder`:
  * QQ音乐 / 汽水音乐 / pyncmd (locked on), then the plugin sources
- * (bundled 全豆要/星澜/星海/念心/墨澜/长青 in seed order, then
- * user-imported in install order), and 酷狗/酷我 last — so a newly
+ * (bundled Pinely aggregate, then user-imported in install order),
+ * and 酷狗/酷我 last — so a newly
  * appearing plugin row slots in before `builtin:kugouKuwo`, never
  * after it. Rows the user already sorted are never moved.
  */

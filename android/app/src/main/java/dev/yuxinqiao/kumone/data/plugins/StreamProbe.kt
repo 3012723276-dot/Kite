@@ -45,9 +45,9 @@ internal object StreamProbe {
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Pinely/0.1.1"
-    private const val CONNECT_TIMEOUT_MS = 1_500
-    private const val READ_TIMEOUT_MS = 2_000
-    private const val MAX_PROBE_BYTES = 256 * 1024
+    private const val CONNECT_TIMEOUT_MS = 1_000
+    private const val READ_TIMEOUT_MS = 1_200
+    private const val MAX_PROBE_BYTES = 64 * 1024
     /** A full song is never this small; below it the body is empty/truncated. */
     private const val MIN_STREAM_BYTES = 32L * 1024
     /** ~40 kbps floor: below it, for a known long track, the file is a

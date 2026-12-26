@@ -167,20 +167,60 @@ object RunLog {
     }
 
     fun warn(tag: String, message: String, throwable: Throwable?) {
-        if (throwable == null) {
-            log(Level.WARN, tag, message)
+        log(Level.WARN, tag, withThrowable(message, throwable))
+    }
+
+    private fun withThrowable(message: String, throwable: Throwable?): String {
+        if (throwable == null) return message
+        val detail = throwable.message?.takeIf { it.isNotBlank() }
+        return if (detail == null) {
+            "$message（${throwable.javaClass.simpleName}）"
         } else {
-            val detail = throwable.message?.takeIf { it.isNotBlank() }
-            log(
-                Level.WARN,
-                tag,
-                if (detail == null) {
-                    "$message（${throwable.javaClass.simpleName}）"
-                } else {
-                    "$message（${throwable.javaClass.simpleName}: $detail）"
-                },
-            )
+            "$message（${throwable.javaClass.simpleName}: $detail）"
         }
+    }
+
+    // Throttle state for logThrottled: key -> [lastLoggedMs, suppressed].
+    private val throttleLock = Any()
+    private val throttleState = HashMap<String, LongArray>()
+
+    /**
+     * Like [log], but identical [key]s inside [intervalMs] collapse into
+     * one entry; the next entry that does get through notes how many
+     * were merged. For failure paths that can repeat in a loop and
+     * would otherwise flush the 500-entry ring on their own: cover
+     * loads retrying while a shelf scrolls, QR-login status polls
+     * failing every 1.5 s during an outage, buffering stalls.
+     */
+    fun logThrottled(
+        level: Level,
+        tag: String,
+        key: String,
+        message: String,
+        throwable: Throwable? = null,
+        intervalMs: Long = 30_000L,
+    ) {
+        val now = System.currentTimeMillis()
+        var suppressed = 0L
+        val shouldLog = synchronized(throttleLock) {
+            val state = throttleState.getOrPut("$tag|$key") { longArrayOf(0L, 0L) }
+            if (now - state[0] >= intervalMs) {
+                suppressed = state[1]
+                state[0] = now
+                state[1] = 0L
+                true
+            } else {
+                state[1] += 1
+                false
+            }
+        }
+        if (!shouldLog) return
+        val merged = if (suppressed > 0) {
+            "（另有 $suppressed 条同类日志已合并）"
+        } else {
+            ""
+        }
+        log(level, tag, withThrowable(message, throwable) + merged)
     }
 
     /** Oldest-first copy of the current ring. */

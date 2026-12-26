@@ -45,6 +45,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +72,7 @@ import dev.yuxinqiao.kumone.data.AudioCacheLimit
 import dev.yuxinqiao.kumone.data.FeedbackBackend
 import dev.yuxinqiao.kumone.data.LocalStore
 import dev.yuxinqiao.kumone.data.MusicPlatform
+import dev.yuxinqiao.kumone.data.RunLog
 import dev.yuxinqiao.kumone.data.userFacingMessage
 import dev.yuxinqiao.kumone.data.plugins.PluginManager
 import dev.yuxinqiao.kumone.ui.I18n
@@ -367,6 +369,57 @@ private fun SettingsMainPage(
                     selected = effectiveLanguage,
                     onSelect = { settings.updateAppLanguage(it); I18n.setLanguage(it) },
                 )
+                // Android-only (user-requested, no iOS counterpart):
+                // overall UI scale, same slider shape as 背景色强度 below.
+                Column(
+                    modifier = Modifier.padding(
+                        start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp,
+                    ),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = t("界面大小"),
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${Math.round(settings.uiScale * 100)}%",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Slider(
+                        value = settings.uiScale,
+                        onValueChange = { settings.updateUiScale(it) },
+                        valueRange = AppSettings.UI_SCALE_MIN..AppSettings.UI_SCALE_MAX,
+                        // 50%–200% in 5% stops (29 intermediate ticks).
+                        steps = 29,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.onSurface,
+                            activeTrackColor = MaterialTheme.colorScheme.onSurface,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    )
+                    Row {
+                        Text(
+                            text = "50%",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "200%",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                InCardCaption(t("调整界面文字与控件的整体大小"))
+                PageDivider()
                 PageSwitchRow(
                     title = t("显示会员标识"),
                     checked = settings.showMembershipBadge,
@@ -531,12 +584,12 @@ private fun SettingsMainPage(
         item { PageSectionHeader(t("关于")) }
         item {
             PageCard {
-                // Version only, no caption (user rule).
                 PageRow(
                     title = "Pinely",
                     value = versionName,
                     showChevron = false,
                 )
+                InCardCaption(t("安卓版，基于iOSv1.0.7 "))
                 PageRow(
                     title = t("关于 Pinely"),
                     glyph = PinelyGlyph.MusicNote,
@@ -1724,6 +1777,36 @@ private fun BugReportPage(
     val deviceInfo = remember(versionName) {
         FeedbackBackend.currentDeviceInfo(versionName)
     }
+    // Live count for the 附带运行日志 row, so the user can see the log
+    // that will ride along is the current full ring, not a stale copy.
+    val logEntries by RunLog.entriesFlow.collectAsState()
+
+    /**
+     * The log attached to a submission, built at click time from the
+     * live ring (never a copy captured when the page opened): header
+     * with counts, any manually pasted log, then the full export.
+     * [tailOnly] caps it for mailto, whose URI cannot carry 500
+     * entries; the 分享完整日志文件 fallback always sends everything.
+     */
+    fun buildAttachedLog(tailOnly: Boolean): String {
+        val entries = RunLog.entries()
+        val warnCount = entries.count { it.level == RunLog.Level.WARN }
+        val errorCount = entries.count { it.level == RunLog.Level.ERROR }
+        val shown = if (tailOnly) entries.takeLast(200) else entries
+        val header = "Pinely 运行日志（共 ${entries.size} 条，警告 $warnCount / " +
+            "错误 $errorCount" +
+            (if (shown.size < entries.size) {
+                "，此处附最近 ${shown.size} 条，完整日志见分享的日志文件"
+            } else {
+                ""
+            }) + "）"
+        return listOf(
+            header,
+            logText.trim().takeIf { it.isNotEmpty() }
+                ?.let { "手动粘贴的日志：\n$it" } ?: "",
+            shown.joinToString("\n") { it.exportLine() },
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
 
     fun loadUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -1900,7 +1983,12 @@ private fun BugReportPage(
             Spacer(Modifier.height(20.dp))
             PageCard {
                 PageSwitchRow(
-                    title = t("附带运行日志"),
+                    // Live count in the title: what will be attached
+                    // is the current full ring at submit time.
+                    title = t("附带运行日志") +
+                        "（${logEntries.size} 条，警告 " +
+                        "${logEntries.count { it.level == RunLog.Level.WARN }} / 错误 " +
+                        "${logEntries.count { it.level == RunLog.Level.ERROR }}）",
                     checked = attachRunLog,
                     showDivider = false,
                     onCheckedChange = { attachRunLog = it },
@@ -1926,14 +2014,13 @@ private fun BugReportPage(
                         val submittedTitle = title.trim()
                         val submittedDetail = detail.trim()
                         val submittedContact = contact.trim()
-                        val submittedLog = listOf(
-                            logText.trim(),
-                            if (attachRunLog) {
-                                dev.yuxinqiao.kumone.data.RunLog.exportText()
-                            } else {
-                                ""
-                            },
-                        ).filter { it.isNotBlank() }.joinToString("\n\n")
+                        // Built at click time: the latest full ring,
+                        // including whatever just failed.
+                        val submittedLog = if (attachRunLog) {
+                            buildAttachedLog(tailOnly = false)
+                        } else {
+                            logText.trim()
+                        }
                         val files = attachments
                         scope.launch {
                             val result = FeedbackBackend.submitFeedback(
@@ -1960,10 +2047,16 @@ private fun BugReportPage(
                                 // 表单内容保留，用户可改走邮件兜底，不用重填。
                                 showMailtoFallback = true
                                 message(
-                                    userFacingMessage(
-                                        error,
-                                        t("提交失败，请稍后再试"),
-                                    ),
+                                    if ((error as? FeedbackBackend.FeedbackException)
+                                            ?.code == "backend_not_deployed"
+                                    ) {
+                                        t("反馈服务还没开通，请用下面的邮箱或分享日志文件发送")
+                                    } else {
+                                        userFacingMessage(
+                                            error,
+                                            t("提交失败，请稍后再试"),
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -1981,6 +2074,112 @@ private fun BugReportPage(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+            }
+        }
+        // Backend unreachable / not deployed: this fallback used to be
+        // a state flag nothing rendered, so a failed submit was a dead
+        // end and the log could not be sent at all. Mail carries the
+        // form plus the recent log tail; the file share carries the
+        // complete latest log. Both re-export at click time, so the
+        // submit-failure entry itself is included.
+        if (showMailtoFallback) {
+            item {
+                Spacer(Modifier.height(20.dp))
+                PageSectionHeader(t("提交没发出去，换个方式发"))
+                PageCard {
+                    PageRow(
+                        title = t("用邮箱发送反馈（附带最近日志）"),
+                        showChevron = false,
+                        onClick = {
+                            val body = buildString {
+                                appendLine(detail.trim())
+                                appendLine()
+                                appendLine("手机型号：${deviceInfo.deviceLabel}")
+                                appendLine("安卓版本：${deviceInfo.systemLabel}")
+                                appendLine("Pinely 版本：$versionName")
+                                if (contact.isNotBlank()) {
+                                    appendLine("联系方式：${contact.trim()}")
+                                }
+                                if (attachments.isNotEmpty()) {
+                                    appendLine(
+                                        "（另有 ${attachments.size} 个附件，" +
+                                            "邮件兜底带不了，请另行发送）",
+                                    )
+                                }
+                                if (attachRunLog) {
+                                    appendLine()
+                                    append(buildAttachedLog(tailOnly = true))
+                                }
+                            }
+                            RunLog.info("feedback", "反馈改走邮件兜底发送")
+                            openMailtoFallback(
+                                context,
+                                "[Pinely反馈] ${title.trim()}",
+                                body,
+                                message,
+                            )
+                        },
+                    )
+                    PageRow(
+                        title = t("分享完整日志文件"),
+                        showChevron = false,
+                        onClick = {
+                            scope.launch {
+                                val uri = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val file = File(
+                                            context.cacheDir,
+                                            "pinely-log-" +
+                                                "${System.currentTimeMillis()}.log",
+                                        )
+                                        file.writeText(
+                                            buildAttachedLog(tailOnly = false),
+                                            Charsets.UTF_8,
+                                        )
+                                        FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file,
+                                        )
+                                    }.getOrNull()
+                                }
+                                if (uri == null) {
+                                    message(t("无法分享日志"))
+                                    return@launch
+                                }
+                                RunLog.info("feedback", "反馈改走分享完整日志文件")
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Pinely-运行日志")
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent.createChooser(intent, t("分享日志")),
+                                    )
+                                }.onFailure { message(t("无法分享日志")) }
+                            }
+                        },
+                    )
+                    PageRow(
+                        title = t("复制完整日志"),
+                        showChevron = false,
+                        showDivider = false,
+                        onClick = {
+                            val clipboard = context.getSystemService(
+                                Context.CLIPBOARD_SERVICE,
+                            ) as? ClipboardManager
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    "Pinely",
+                                    buildAttachedLog(tailOnly = false),
+                                ),
+                            )
+                            message(t("日志已复制"))
+                        },
+                    )
+                }
             }
         }
     }

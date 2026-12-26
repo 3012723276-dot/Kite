@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         val settings = AppSettings(applicationContext)
         I18n.sync(settings)
         setContent {
-            PinelyTheme(appearance = settings.appearance) {
+            PinelyTheme(appearance = settings.appearance, uiScale = settings.uiScale) {
                 PinelyApp(settings = settings)
             }
         }
