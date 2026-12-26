@@ -128,6 +128,350 @@ enum SodaMusicClient {
         }
     }
 
+    // MARK: - Lyrics (Beta36 原平台)
+
+    /// Lyrics from 汽水音乐 itself. Until Beta36 this client
+    /// had no lyric path at all, so `platformLyrics` returned
+    /// nil for every Soda track and the player fell through
+    /// to the cross-platform fallback, which searched
+    /// QQ音乐 by title — device logs literally read
+    /// 「歌词来自QQ音乐」 under a Soda song (user
+    /// 2026-12-26: 不要从QQ音乐里面取歌词，要从对应的
+    /// 软件里提取歌词）. The PC track detail carries the
+    /// lyric inline: `GET /luna/pc/track_v2` answers
+    /// `lyric.content` (plus `lyric.lang_translations`),
+    /// checked 2026-12-26 against public protocol notes
+    /// (music-lib Soda lyrics, lyrix soda_music fetcher;
+    /// shapes only, reimplemented). Content is Soda's
+    /// word-timed format `[startMs,durMs]<offMs,durMs,0>字…`
+    /// (or plain LRC on some tracks); `parseLyrics`
+    /// converts it to LRC + `yrc`-shaped verbatim so the
+    /// karaoke wipe keeps Soda's own per-word timing.
+    /// Nil means Soda has no lyric for this track — the
+    /// player shows none rather than another platform's.
+    static func lyrics(ref: PlatformTrackRef) async
+        -> PlatformLyricsResult? {
+        let mediaType = ref.extra?["mediaType"] ?? "track"
+        func url(_ base: String, _ query: [URLQueryItem]) -> URL? {
+            var components = URLComponents(string: base)
+            components?.queryItems = query
+            return components?.url
+        }
+        let shapes: [(String, URL?)] = [
+            ("pc/track_v2", url(
+                "https://api.qishui.com/luna/pc/track_v2",
+                pcClientQueryItems() + [
+                    .init(name: "track_id", value: ref.trackID),
+                    .init(name: "media_type", value: mediaType),
+                    .init(name: "queue_type", value: ""),
+                ])),
+            ("pc/track", url(
+                "https://api.qishui.com/luna/track", [
+                    .init(name: "aid", value: "386088"),
+                    .init(name: "track_id", value: ref.trackID),
+                    .init(name: "media_type", value: mediaType),
+                    .init(name: "device_platform", value: "web"),
+                ])),
+            ("pc/track_v2网页身份", url(
+                "https://api.qishui.com/luna/pc/track_v2",
+                baseQueryItems() + [
+                    .init(name: "track_id", value: ref.trackID),
+                    .init(name: "media_type", value: mediaType),
+                    .init(name: "queue_type", value: ""),
+                ])),
+        ]
+        var reasons: [String] = []
+        for (label, shapeURL) in shapes {
+            guard let shapeURL else { continue }
+            var request = URLRequest(url: shapeURL)
+            request.setValue(
+                "LunaPC/\(pcClientVersion)(452316191)",
+                forHTTPHeaderField: "User-Agent")
+            do {
+                let data = try await fetch(request,
+                                           logsFailure: false)
+                if let result = parseLyrics(data) {
+                    await logInfo("歌词来自汽水音乐（\(label)）")
+                    return result
+                }
+                reasons.append(
+                    "\(label)无歌词（\(data.count)字节，"
+                    + "status_code "
+                    + "\(statusCode(data).map(String.init) ?? "无")）")
+            } catch {
+                reasons.append(
+                    "\(label): \(error.localizedDescription)")
+            }
+        }
+        await logFailure(
+            "汽水音乐歌词获取失败 track=\(ref.trackID)："
+            + reasons.joined(separator: "；"))
+        return nil
+    }
+
+    /// Pure parser for the track-detail lyric payload.
+    /// Tolerates the envelope shifting (`lyric` at the root,
+    /// under `track`/`data`/`entity`, or a bare string) the
+    /// same way the search parser tolerates Luna nesting.
+    static func parseLyrics(_ data: Data) -> PlatformLyricsResult? {
+        guard let root = try? JSONSerialization.jsonObject(with: data),
+              let lyric = findLyricObject(in: root),
+              let content = lyric["content"] as? String,
+              !content.trimmingCharacters(
+                  in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        let converted = convertLyricContent(content)
+        guard !converted.lrc.isEmpty
+                || !(converted.verbatim ?? "").isEmpty
+        else { return nil }
+        var translation: String?
+        if let translations = lyric["lang_translations"]
+            as? [String: Any] {
+            // Prefer a Chinese translation; a lone entry is
+            // used as-is, several non-Chinese ones are left
+            // alone rather than guessing a language.
+            let entries: [(key: String, content: String)] =
+                translations.compactMap { key, value in
+                    if let text = value as? String,
+                       !text.isEmpty {
+                        return (key, text)
+                    }
+                    if let dict = value as? [String: Any],
+                       let text = dict["content"] as? String,
+                       !text.isEmpty {
+                        let lang = dict["lang"] as? String ?? key
+                        return (lang, text)
+                    }
+                    return nil
+                }
+            let chinese = entries.first {
+                let key = $0.key.lowercased()
+                return key.contains("zh") || key.contains("cn")
+                    || key.contains("chinese")
+            }
+            let chosen = chinese
+                ?? (entries.count == 1 ? entries.first : nil)
+            if let chosen {
+                let text = convertLyricContent(chosen.content).lrc
+                translation = text.isEmpty ? nil : text
+            }
+        }
+        return PlatformLyricsResult(
+            lyric: converted.lrc, translation: translation,
+            verbatim: converted.verbatim)
+    }
+
+    private static func findLyricObject(in object: Any)
+        -> [String: Any]? {
+        if let dict = object as? [String: Any] {
+            if let lyric = dict["lyric"] as? [String: Any],
+               let content = lyric["content"] as? String,
+               !content.isEmpty {
+                return lyric
+            }
+            if let lyric = dict["lyric"] as? String,
+               !lyric.isEmpty {
+                return ["content": lyric]
+            }
+            if let content = dict["content"] as? String,
+               !content.isEmpty,
+               dict["lang_translations"] != nil
+                || dict["lang"] != nil {
+                return dict
+            }
+            let preferred = ["track", "data", "result", "entity"]
+            let keys = preferred.filter { dict[$0] != nil }
+                + dict.keys.filter { !preferred.contains($0) }
+                    .sorted()
+            for key in keys {
+                guard let value = dict[key] else { continue }
+                if let found = findLyricObject(in: value) {
+                    return found
+                }
+            }
+            return nil
+        }
+        if let array = object as? [Any] {
+            for item in array {
+                if let found = findLyricObject(in: item) {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Soda lyric content → (LRC, verbatim `yrc` or nil).
+    /// Line heads are `[startMs,durMs]`; word tags inside a
+    /// line are `<offsetMs,durMs,0>字` (KRC-style, offset
+    /// from the line start), `<offsetMs>字` markers, or
+    /// already-`yrc`-shaped `(startMs,durMs,0)字`. Plain
+    /// LRC lines pass through with word tags stripped.
+    /// Untimed/metadata lines are dropped.
+    static func convertLyricContent(_ content: String)
+        -> (lrc: String, verbatim: String?) {
+        var lrcLines: [String] = []
+        var verbatimLines: [String] = []
+        let lineTag = #/^\[(\d+),(\d+)\](.*)$/#
+        let lrcTag = #/^\[(\d+):(\d+)(?:[.:]\d+)?\]/#
+        for raw in content.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if line.firstMatch(of: lrcTag) != nil {
+                let stripped = stripLyricWordTags(line)
+                if !stripped.isEmpty { lrcLines.append(stripped) }
+                continue
+            }
+            guard let head = line.firstMatch(of: lineTag),
+                  let startMS = Int(head.output.1),
+                  let durationMS = Int(head.output.2)
+            else { continue }
+            let body = String(head.output.3)
+            let words = lyricWords(
+                in: body, lineStartMS: startMS,
+                lineDurationMS: durationMS)
+            let text = words.map(\.text).joined()
+                .trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else { continue }
+            let minutes = startMS / 60_000
+            let seconds = (startMS % 60_000) / 1000
+            let centiseconds = (startMS % 1000) / 10
+            lrcLines.append(String(
+                format: "[%02d:%02d.%02d]%@",
+                minutes, seconds, centiseconds, text))
+            if words.contains(where: { $0.timed }) {
+                let verbatimWords = words.map { word in
+                    "(\(word.startMS),\(max(word.durationMS, 1)),0)"
+                        + word.text
+                }.joined()
+                verbatimLines.append(
+                    "[\(startMS),\(durationMS)]\(verbatimWords)")
+            }
+        }
+        return (lrcLines.joined(separator: "\n"),
+                verbatimLines.isEmpty
+                    ? nil
+                    : verbatimLines.joined(separator: "\n"))
+    }
+
+    private struct LyricWordSegment {
+        var text: String
+        var startMS: Int
+        var durationMS: Int
+        var timed: Bool
+    }
+
+    private static func lyricWords(
+        in body: String, lineStartMS: Int, lineDurationMS: Int
+    ) -> [LyricWordSegment] {
+        let lineEndMS = lineStartMS + max(lineDurationMS, 0)
+        // <off,dur[,x]> / <off> / (start,dur,x)
+        let tagPattern =
+            #"<(\d+)(?:,(\d+))?(?:,\d+)?>|\((\d+),(\d+),\d+\)"#
+        guard let regex = try? NSRegularExpression(
+            pattern: tagPattern) else {
+            return [LyricWordSegment(
+                text: body, startMS: lineStartMS,
+                durationMS: lineDurationMS, timed: false)]
+        }
+        let nsBody = body as NSString
+        let matches = regex.matches(
+            in: body, range: NSRange(location: 0,
+                                     length: nsBody.length))
+        guard !matches.isEmpty else {
+            return [LyricWordSegment(
+                text: body, startMS: lineStartMS,
+                durationMS: lineDurationMS, timed: false)]
+        }
+        var segments: [LyricWordSegment] = []
+        func appendSegment(text: String, startMS: Int,
+                           durationMS: Int?, timed: Bool) {
+            if text.allSatisfy(\.isWhitespace) {
+                if let last = segments.indices.last {
+                    segments[last].text += text
+                }
+                return
+            }
+            segments.append(LyricWordSegment(
+                text: text, startMS: startMS,
+                durationMS: durationMS ?? 0, timed: timed))
+        }
+        if let first = matches.first, first.range.location > 0 {
+            appendSegment(
+                text: nsBody.substring(
+                    to: first.range.location),
+                startMS: lineStartMS, durationMS: nil,
+                timed: false)
+        }
+        for (index, match) in matches.enumerated() {
+            let textStart = match.range.location + match.range.length
+            let textEnd = index + 1 < matches.count
+                ? matches[index + 1].range.location
+                : nsBody.length
+            let text = nsBody.substring(
+                with: NSRange(location: textStart,
+                              length: max(textEnd - textStart, 0)))
+            func group(_ number: Int) -> Int? {
+                let range = match.range(at: number)
+                guard range.location != NSNotFound else {
+                    return nil
+                }
+                return Int(nsBody.substring(with: range))
+            }
+            let startMS: Int
+            var durationMS: Int?
+            if let absolute = group(3) {
+                // (startMs,durMs,0) — already absolute.
+                startMS = absolute
+                durationMS = group(4)
+            } else if let offset = group(1) {
+                // <offsetMs[,durMs]> — KRC-style offset from
+                // the line start; an offset that only makes
+                // sense as an absolute time is read as one.
+                if offset <= lineDurationMS + 5000 {
+                    startMS = lineStartMS + offset
+                } else if offset >= lineStartMS,
+                          offset <= lineEndMS + 5000 {
+                    startMS = offset
+                } else {
+                    startMS = lineStartMS + offset
+                }
+                durationMS = group(2)
+            } else {
+                continue
+            }
+            appendSegment(text: text, startMS: startMS,
+                          durationMS: durationMS, timed: true)
+        }
+        // Fill missing durations from the next word / line end.
+        for index in segments.indices
+        where segments[index].durationMS <= 0 {
+            let next = index + 1 < segments.count
+                ? segments[index + 1].startMS : lineEndMS
+            segments[index].durationMS =
+                max(next - segments[index].startMS, 1)
+        }
+        if let first = segments.indices.first {
+            segments[first].text = String(
+                segments[first].text.drop(while: \.isWhitespace))
+        }
+        if let last = segments.indices.last {
+            var trimmed = Substring(segments[last].text)
+            while let character = trimmed.last,
+                  character.isWhitespace {
+                trimmed = trimmed.dropLast()
+            }
+            segments[last].text = String(trimmed)
+        }
+        return segments.filter { !$0.text.isEmpty }
+    }
+
+    private static func stripLyricWordTags(_ line: String) -> String {
+        line.replacingOccurrences(
+            of: #"<\d+(?:,\d+){0,2}>|\(\d+,\d+,\d+\)"#,
+            with: "", options: .regularExpression)
+    }
+
     // MARK: - Playback
 
     /// Beta18 原平台优先：汽水歌单的歌先在汽水音乐内把路走完——
@@ -4001,7 +4345,8 @@ enum SodaMusicClient {
         try await fetch(URLRequest(url: url))
     }
 
-    private static func fetch(_ request: URLRequest) async throws -> Data {
+    private static func fetch(_ request: URLRequest,
+                              logsFailure: Bool = true) async throws -> Data {
         var request = request
         request.timeoutInterval = 10 // Beta9: fail faster on a hung platform request
         request.setValue("https://qishui.douyin.com/",
@@ -4036,8 +4381,13 @@ enum SodaMusicClient {
             if data.isEmpty { throw ClientError.emptyResponse }
             return data
         } catch {
-            await logFailure(
-                "汽水音乐请求失败：\(error.localizedDescription)")
+            // Beta36: multi-shape callers (lyrics) log one
+            // combined failure themselves; a warning per
+            // shape would read as several failures.
+            if logsFailure {
+                await logFailure(
+                    "汽水音乐请求失败：\(error.localizedDescription)")
+            }
             throw error
         }
     }

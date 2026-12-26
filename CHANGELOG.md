@@ -7,6 +7,16 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta36 - 2026-12-26
+
+### Fixed
+- Soda Music lyrics now come from Soda Music itself. The Soda client had no lyric path at all, so every Soda track fell through to the cross-platform fallback, which searched QQ Music by title and showed QQ Music lyrics under a Soda song (log: 歌词来自QQ音乐）. Lyrics are read from the PC track detail (`pc/track_v2` `lyric.content`, with `lang_translations`), converting Soda's word-timed format to LRC plus verbatim word timing so the karaoke wipe keeps Soda's own per-word times; the log now reads 歌词来自汽水音乐. The cross-platform lyric fallback is deleted entirely: each track takes lyrics from its own platform （网易云/QQ音乐/汽水音乐/插件）, and a platform with no lyric shows none instead of another platform's.
+
+---
+
+### 修复
+- 汽水音乐歌词现在从汽水音乐自己取。之前汽水客户端根本没有取歌词的路，每首汽水歌都掉进跨平台兜底，按歌名去 QQ音乐搜、把 QQ音乐的歌词显示在汽水歌下面（日志写着「歌词来自QQ音乐」）。现在从 PC 曲目详情读歌词（`pc/track_v2` 的 `lyric.content`，带 `lang_translations` 翻译），把汽水逐字格式转成 LRC 加逐字时间，卡拉 OK 高亮用汽水自己的逐字时间；日志改成「歌词来自汽水音乐」。跨平台歌词兜底整条删掉：每首歌只从它对应的软件取歌词（网易云/QQ音乐/汽水音乐/插件），原平台没有歌词就不显示，不拿别的平台的凑。
+
 ## iOS 0.1.7-Beta35 - 2026-12-26
 
 ### Fixed

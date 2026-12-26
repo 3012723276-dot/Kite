@@ -350,13 +350,21 @@ enum AggregatePlatformService {
         return try JSONDecoder().decode(PlatformCommentsResult.self, from: data)
     }
 
-    // MARK: - Lyrics multi-platform preference
+    // MARK: - Lyrics (own platform only, Beta36)
 
-    /// Lyrics for a platform track from its own platform.
+    /// Lyrics for a platform track from its own platform
+    /// only (Beta36 user rule: 从对应的软件里提取歌词）.
+    /// There is deliberately no cross-platform fallback:
+    /// 汽水音乐 had no lyric path, so its songs fell
+    /// through to a QQ音乐 title search and showed
+    /// QQ音乐 lyrics under a Soda track.
     @MainActor
     static func platformLyrics(ref: PlatformTrackRef) async -> PlatformLyricsResult? {
         if ref.platformID == QQMusicClient.platformID {
             return try? await QQMusicClient.lyrics(songMid: ref.trackID)
+        }
+        if ref.platformID == SodaMusicClient.platformID {
+            return await SodaMusicClient.lyrics(ref: ref)
         }
         guard let plugin = PluginManager.shared.plugin(id: ref.platformID),
               plugin.isEnabled,
@@ -369,44 +377,17 @@ enum AggregatePlatformService {
         return try? JSONDecoder().decode(PlatformLyricsResult.self, from: data)
     }
 
-    /// Fallback when the owning platform has no lyrics: enabled lyrics
-    /// plugins first (they can match by title/artist), then a QQ search
-    /// for the same song. Returns parsed lyrics ready for the player.
-    @MainActor
-    static func fallbackLyrics(title: String, artist: String) async -> ParsedLyrics? {
-        for plugin in enabledPlugins(capability: .lyrics) {
-            guard let payload = try? jsonPayload(PlatformLyricsRequest(
-                    trackID: "", title: title, artist: artist)),
-                  let data = try? await PluginRuntime.shared.platformRequest(
-                    plugin: plugin, capability: .lyrics, payload: payload),
-                  let result = try? JSONDecoder().decode(
-                    PlatformLyricsResult.self, from: data),
-                  let parsed = parsedLyrics(from: result) else { continue }
-            RunLogStore.shared.log(
-                "歌词来自插件平台：\(plugin.manifest.name)", category: "platforms")
-            return parsed
-        }
-        let keyword = artist.isEmpty ? title : "\(title) \(artist)"
-        if let search = try? await QQMusicClient.searchSongs(
-                keyword: keyword, pageSize: 5),
-           let match = search.tracks.first(where: {
-               $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
-           }) ?? search.tracks.first,
-           let result = try? await QQMusicClient.lyrics(songMid: match.trackID),
-           let parsed = parsedLyrics(from: result) {
-            RunLogStore.shared.log("歌词来自QQ音乐", category: "platforms")
-            return parsed
-        }
-        return nil
-    }
-
     static func parsedLyrics(from result: PlatformLyricsResult) -> ParsedLyrics? {
         guard !result.lyric.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !(result.verbatim ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         let response = LyricResponse(
             lrc: .init(lyric: result.lyric),
             tlyric: result.translation.map { .init(lyric: $0) },
-            romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
+            romalrc: nil,
+            yrc: result.verbatim.map { .init(lyric: $0) },
+            ytlrc: nil, yromalrc: nil,
             lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil)
         let parsed = LyricsParser.parse(response)
         return parsed.isEmpty ? nil : parsed

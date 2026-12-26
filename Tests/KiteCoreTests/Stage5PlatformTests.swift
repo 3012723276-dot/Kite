@@ -224,4 +224,42 @@ struct Stage5PlatformTests {
         #expect(AggregatePlatformService.parsedLyrics(
             from: PlatformLyricsResult(lyric: "  ")) == nil)
     }
+
+    // Beta36: 汽水音乐 lyrics from its own PC track detail,
+    // never a QQ音乐 title search.
+    @Test func parsesSodaWordTimedLyrics() throws {
+        let json = #"""
+        {"status_code":0,"track":{"id":"123"},
+         "lyric":{"content":"[1000,2000]<0,500,0>第<500,500,0>一<1000,1000,0>句\n[3500,1500]<0,1500,0>第二句",
+                  "lang":"zh",
+                  "lang_translations":{
+                    "en":{"content":"[1000,2000]first line","lang":"en"},
+                    "zh":{"content":"[1000,2000]第一句译","lang":"zh"}}}}
+        """#
+        let result = try #require(
+            SodaMusicClient.parseLyrics(Data(json.utf8)))
+        #expect(result.lyric.contains("[00:01.00]第一句"))
+        #expect(result.lyric.contains("[00:03.50]第二句"))
+        #expect(result.translation?.contains("第一句译") == true)
+        let verbatim = try #require(result.verbatim)
+        #expect(verbatim.contains("[1000,2000](1000,500,0)第"))
+        #expect(verbatim.contains("(2000,1000,0)句"))
+        let parsed = try #require(
+            AggregatePlatformService.parsedLyrics(from: result))
+        #expect(parsed.lines.count == 2)
+        #expect(parsed.lines.first?.text == "第一句")
+        #expect(parsed.lines.first?.words?.count == 3)
+        #expect(parsed.lines.first?.translation == "第一句译")
+    }
+
+    @Test func parsesSodaPlainLRCLyricsAndRejectsEmpty() {
+        let json = #"{"lyric":{"content":"[00:02.00]汽水原词"}}"#
+        let result = SodaMusicClient.parseLyrics(Data(json.utf8))
+        #expect(result?.lyric == "[00:02.00]汽水原词")
+        #expect(result?.verbatim == nil)
+        #expect(SodaMusicClient.parseLyrics(
+            Data(#"{"status_code":0,"track":{}}"#.utf8)) == nil)
+        #expect(SodaMusicClient.parseLyrics(
+            Data(#"{"lyric":{"content":"  "}}"#.utf8)) == nil)
+    }
 }

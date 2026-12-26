@@ -518,21 +518,31 @@ struct PlatformLyricsRequest: Codable, Hashable {
 }
 
 struct PlatformLyricsResult: Codable, Hashable {
-    /// LRC (or plain) lyric text; word-by-word formats stay opaque for now.
+    /// LRC lyric text.
     var lyric: String
     var translation: String?
+    /// Word-by-word timing in NetEase `yrc` shape
+    /// (`[startMs,durMs](wStartMs,wDurMs,0)word…`), when the
+    /// owning platform ships it (Beta36: 汽水音乐). Plugins
+    /// that do not send it simply omit the field.
+    var verbatim: String?
 
-    private enum CodingKeys: String, CodingKey { case lyric, translation }
+    private enum CodingKeys: String, CodingKey {
+        case lyric, translation, verbatim
+    }
 
-    init(lyric: String, translation: String? = nil) {
+    init(lyric: String, translation: String? = nil,
+         verbatim: String? = nil) {
         self.lyric = lyric
         self.translation = translation
+        self.verbatim = verbatim
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         lyric = (try? container.decode(String.self, forKey: .lyric)) ?? ""
         translation = try? container.decode(String.self, forKey: .translation)
+        verbatim = try? container.decode(String.self, forKey: .verbatim)
     }
 }
 

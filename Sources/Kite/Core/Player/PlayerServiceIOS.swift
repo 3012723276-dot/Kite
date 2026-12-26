@@ -2222,18 +2222,14 @@ final class PlayerService: ObservableObject {
         // No NetEase lyrics for imported local files (sidecar .lrc is a
         // later stage).
         guard !track.isLocal else { return }
-        // Stage 5: platform tracks take lyrics from their own platform,
-        // then the multi-platform fallback (plugins → QQ).
+        // Beta36: lyrics come from the track's own platform
+        // only （从对应的软件里提取歌词）. No cross-platform
+        // fallback — 汽水音乐 songs used to show QQ音乐
+        // lyrics because Soda had no lyric path and the
+        // fallback searched QQ by title.
         if let ref = track.platformRef {
             if let result = await AggregatePlatformService.platformLyrics(ref: ref),
                let parsed = AggregatePlatformService.parsedLyrics(from: result) {
-                guard generation == resolveGeneration else { return }
-                lyrics = parsed
-                updateLyricsCursor(at: progress)
-                return
-            }
-            if let parsed = await AggregatePlatformService.fallbackLyrics(
-                title: track.name, artist: track.artistNames) {
                 guard generation == resolveGeneration else { return }
                 lyrics = parsed
                 updateLyricsCursor(at: progress)
@@ -2252,15 +2248,6 @@ final class PlayerService: ObservableObject {
         if let response {
             lyrics = LyricsParser.parse(response)
             updateLyricsCursor(at: progress)
-        }
-        // Stage 5 lyrics preference: NetEase has none → plugins → QQ.
-        if lyrics?.isEmpty != false, lyrics?.isInstrumental != true,
-           let parsed = await AggregatePlatformService.fallbackLyrics(
-               title: track.name, artist: track.artistNames) {
-            guard generation == resolveGeneration else { return }
-            lyrics = parsed
-            updateLyricsCursor(at: progress)
-            return
         }
         guard let response else { return }
         if let scope, SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
