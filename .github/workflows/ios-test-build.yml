@@ -14,7 +14,7 @@ on:
         description: "Test version, e.g. 0.1.7-Beta31 (without the leading v)"
         required: true
         default: "0.1.7-Beta31"
-push:
+  push:
     branches: [test/0.1.7-beta17, test/0.1.7-beta31]
 
 concurrency:
