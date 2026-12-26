@@ -52,31 +52,42 @@ pub struct MatchScore(pub i32);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnblockTrack {
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub id: i64,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub name: String,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub artist_name: String,
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnblockHttpRequest {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub url: String,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub user_agent: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KuwoMatch {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub rid: String,
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KugouMatch {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub hash: String,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub album_id: String,
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub duration_ms: i64,
 }
 
@@ -167,7 +178,7 @@ pub fn pyncmd_request(track: &UnblockTrack) -> UnblockHttpRequest {
 #[must_use]
 pub fn decode_pyncmd_response(body: &str) -> Option<String> {
     let value: Value = serde_json::from_str(body).ok()?;
-    let bitrate = value.get("br")?.as_i64()?;
+    let bitrate = crate::decode::value_to_i64(value.get("br")?)?;
     if bitrate <= 0 {
         return None;
     }
@@ -206,15 +217,11 @@ pub fn decode_kuwo_search_response(body: &str, target_duration_ms: i64) -> Optio
     let songs = abslist
         .iter()
         .filter_map(|item| {
-            let music_rid = item.get("MUSICRID")?.as_str()?;
+            let music_rid = crate::decode::value_to_string(item.get("MUSICRID")?)?;
             let rid = music_rid.rsplit('_').next()?.to_owned();
             let duration_seconds = item
                 .get("DURATION")
-                .and_then(|value| {
-                    value
-                        .as_i64()
-                        .or_else(|| value.as_str().and_then(|text| text.parse::<i64>().ok()))
-                })
+                .and_then(crate::decode::value_to_i64)
                 .unwrap_or(0);
             Some(KuwoMatch {
                 rid,
@@ -264,19 +271,14 @@ pub fn decode_kugou_search_response(body: &str, target_duration_ms: i64) -> Opti
     let songs = info
         .iter()
         .filter_map(|item| {
-            let hash = item.get("hash")?.as_str()?.to_owned();
+            let hash = crate::decode::value_to_string(item.get("hash")?)?;
             let album_id = item
                 .get("album_id")
-                .and_then(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .or_else(|| value.as_i64().map(|id| id.to_string()))
-                })
+                .and_then(crate::decode::value_to_string)
                 .unwrap_or_else(|| "0".to_owned());
             let duration_ms = item
                 .get("duration")
-                .and_then(Value::as_i64)
+                .and_then(crate::decode::value_to_i64)
                 .unwrap_or(0)
                 .saturating_mul(1000);
             Some(KugouMatch {
@@ -449,6 +451,30 @@ mod tests {
             decode_kuwo_convert_response("http://audio.example/a.mp3\r\n").as_deref(),
             Some("http://audio.example/a.mp3")
         );
+    }
+
+    #[test]
+    fn provider_parsers_tolerate_float_and_string_numbers() {
+        assert_eq!(
+            decode_pyncmd_response(r#"{"br":320.0,"url":"http://audio.example/song.mp3"}"#)
+                .as_deref(),
+            Some("https://audio.example/song.mp3")
+        );
+        assert_eq!(
+            decode_pyncmd_response(r#"{"br":"320","url":"http://audio.example/song.mp3"}"#)
+                .as_deref(),
+            Some("https://audio.example/song.mp3")
+        );
+
+        let kuwo = r#"{"content":[{},{"musicpage":{"abslist":[{"MUSICRID":"MUSIC_1","DURATION":260.0},{"MUSICRID":2,"DURATION":"225.0"}]}}]}"#;
+        let selected = decode_kuwo_search_response(kuwo, 226_000).expect("kuwo match");
+        assert_eq!(selected.rid, "2");
+        assert_eq!(selected.duration_ms, 225_000);
+
+        let kugou = r#"{"data":{"info":[{"hash":"ABC","album_id":7.0,"duration":"225"}]}}"#;
+        let selected = decode_kugou_search_response(kugou, 226_000).expect("kugou match");
+        assert_eq!(selected.album_id, "7");
+        assert_eq!(selected.duration_ms, 225_000);
     }
 
     #[test]

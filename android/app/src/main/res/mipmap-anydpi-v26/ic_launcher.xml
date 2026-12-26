@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Pinely adaptive icon. Foreground is the exact iOS Pinely.png, copied at
+     build time to mipmap-xxxhdpi/ic_launcher_pinely_foreground.png by the
+     copyPinelyIcon Gradle task (unique name so the legacy Kite
+     ic_launcher_foreground.png files can never shadow it).
+     Inset 16%: the pine spans ~77% of the PNG width; without inset the
+     round/squircle mask crops its branches. The PNG cream background
+     matches @color/ic_launcher_background, so the inset edge is invisible. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+    <foreground>
+        <inset
+            android:drawable="@mipmap/ic_launcher_pinely_foreground"
+            android:inset="16%"/>
+    </foreground>
 </adaptive-icon>

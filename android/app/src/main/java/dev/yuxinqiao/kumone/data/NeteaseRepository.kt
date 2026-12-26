@@ -46,6 +46,12 @@ import dev.yuxinqiao.kumone.core.unblockKugouTrackRequest
 import dev.yuxinqiao.kumone.core.unblockKuwoConvertRequest
 import dev.yuxinqiao.kumone.core.unblockKuwoSearchRequest
 import dev.yuxinqiao.kumone.core.unblockPyncmdRequest
+import dev.yuxinqiao.kumone.data.netease.NeteaseAccountStore
+import dev.yuxinqiao.kumone.data.netease.NeteaseCloudPage
+import dev.yuxinqiao.kumone.data.netease.NeteaseExtras
+import dev.yuxinqiao.kumone.data.netease.NeteasePlaylistPage
+import dev.yuxinqiao.kumone.data.netease.NeteaseToplist
+import dev.yuxinqiao.kumone.data.netease.NeteaseWebClient
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.File
@@ -66,10 +72,134 @@ class NeteaseRepository(context: Context) {
     private val diagnostics = DiagnosticsStore(appContext)
     private val trackCache = ConcurrentHashMap<Long, FfiSearchTrack>()
 
-    fun isLoggedIn(): Boolean = coreIsLoggedIn(session.snapshot())
+    // Multi-account slots: LocalStore holds the UI list (no credentials),
+    // NeteaseAccountStore holds each slot's cookie jar. The Rust core is
+    // stateless — every builder takes the cookie map — so "switching the
+    // core login" is exactly swapping the shared session jar, which
+    // syncAccountSlot() does before requests. UniFFI surface used here:
+    // isLoggedIn(cookies) / clearAuthCookies(cookies) /
+    // ingestCookieString(cookies, raw), all pure functions.
+    private val localStore = LocalStore(appContext)
+    private val accountStore = NeteaseAccountStore(appContext)
+    private val extras: NeteaseExtras by lazy {
+        NeteaseExtras(NeteaseWebClient(appContext))
+    }
 
+    init {
+    syncAccountSlot()
+    }
+
+    fun isLoggedIn(): Boolean {
+        syncAccountSlot()
+        return coreIsLoggedIn(session.snapshot())
+    }
+
+    /** Logs out the active slot: clears the shared jar and removes that
+     *  slot's saved jar so a later sync cannot resurrect it. Other saved
+     *  accounts stay switchable (iOS: 登一个不能挤掉另一个）. */
     fun logout() {
+        accountStore.activeAccountId()?.let { accountStore.removeAccount(it) }
+        accountStore.clearActiveAccount()
         session.replace(clearAuthCookies(session.snapshot()))
+    }
+
+    /** Saved NetEase slots (credential side) for the account switcher. */
+    fun accountSlots(): List<AccountSlot> = accountStore.accountSlots()
+
+    /**
+     * Switches the active NetEase account: swaps the shared session jar
+     * to the slot's saved cookies (that is the whole Rust-core login
+     * state) and mirrors the active flag into LocalStore. Returns false
+     * when the slot has no saved jar (login predates slot capture;
+     * re-login captures it).
+     */
+    fun switchAccount(id: String): Boolean {
+        if (!accountStore.setActiveAccount(id)) return false
+        val jar = accountStore.accounts().firstOrNull { it.id == id }?.cookies
+            ?: return false
+        session.replace(jar)
+        localStore.setActiveAccount(id, MusicPlatform.NETEASE)
+        return true
+    }
+
+    /**
+     * Deletes one NetEase slot locally (no server logout). If it was
+     * active, the next saved slot is promoted into the shared jar; when
+     * none remain the jar's auth cookies are cleared. Returns the
+     * promoted slot id, or null when signed out.
+     */
+    fun removeAccount(id: String): String? {
+        val wasActive = accountStore.activeAccountId() == id ||
+            session.snapshot()["MUSIC_U"] ==
+            accountStore.accounts().firstOrNull { it.id == id }
+                ?.cookies?.get("MUSIC_U")
+        val promoted = accountStore.removeAccount(id)
+        localStore.removeAccountSlot(id, MusicPlatform.NETEASE)
+        if (!wasActive) return promoted
+        val jar = promoted?.let { promotedId ->
+            accountStore.accounts().firstOrNull { it.id == promotedId }?.cookies
+        }
+        if (promoted != null && jar != null) {
+            localStore.setActiveAccount(promoted, MusicPlatform.NETEASE)
+            session.replace(jar)
+            return promoted
+        }
+        accountStore.clearActiveAccount()
+        session.replace(clearAuthCookies(session.snapshot()))
+        return null
+    }
+
+    /**
+     * Follows the LocalStore active flag (what the accounts page flips
+     * on 切换/删除） into the credential store + shared jar, so those UI
+     * actions take effect on the next request even though the page does
+     * not call [switchAccount] directly. No-ops until a jar has been
+     * captured (see [account]); a UI slot without a saved jar keeps the
+     * current jar instead of logging the user out.
+     */
+    private fun syncAccountSlot() {
+        runCatching {
+            val saved = accountStore.accounts()
+            if (saved.isEmpty()) return
+            val uiSlots = localStore.accountSlots(MusicPlatform.NETEASE)
+            if (uiSlots.isEmpty()) {
+                // Every NetEase slot was deleted in the UI: drop the
+                // saved jars and the login with them.
+                saved.forEach { accountStore.removeAccount(it.id) }
+                accountStore.clearActiveAccount()
+                session.replace(clearAuthCookies(session.snapshot()))
+                return
+            }
+            // Prune jars whose UI slot was deleted, but only when the
+            // two lists share at least one id — otherwise the UI ids
+            // are legacy fallbacks ("netease-main") and pruning would
+            // delete the only captured jar.
+            if (saved.any { slot -> uiSlots.any { it.id == slot.id } }) {
+                saved.filter { slot -> uiSlots.none { it.id == slot.id } }
+                    .forEach { accountStore.removeAccount(it.id) }
+            }
+            val uiActive = uiSlots.firstOrNull { it.active }
+            if (uiActive == null) {
+                // Logged out (logout removes the active UI slot without
+                // promoting another): clear the jar, keep saved slots.
+                accountStore.clearActiveAccount()
+                if (coreIsLoggedIn(session.snapshot())) {
+                    session.replace(clearAuthCookies(session.snapshot()))
+                }
+                return
+            }
+            if (accountStore.activeAccountId() != uiActive.id &&
+                accountStore.setActiveAccount(uiActive.id)
+            ) {
+                val jar = accountStore.accounts()
+                    .firstOrNull { it.id == uiActive.id }?.cookies
+                if (jar != null &&
+                    session.snapshot()["MUSIC_U"] != jar["MUSIC_U"]
+                ) {
+                    session.replace(jar)
+                }
+            }
+        }
     }
 
     fun exportDiagnostics(): String {
@@ -79,14 +209,19 @@ class NeteaseRepository(context: Context) {
     }
 
     suspend fun beginQrLogin(): QrLoginSession = withContext(Dispatchers.IO) {
+        syncAccountSlot()
+        // Adding another account overwrites the shared jar during QR
+        // check; make sure the current account's jar is saved first so
+        // it stays switchable instead of being evicted (iOS rule).
+        accountStore.refreshActiveCookies(session.snapshot())
         val requestResult = buildQrKeyRequest(session.snapshot())
         val request = requestResult.request
             ?: error(requestResult.error ?: "Unable to create QR login request")
         val decoded = decodeQrKeyResponse(execute(request))
         decoded.error?.let(::error)
         QrLoginSession(
-            key = decoded.key ?: error("NetEase returned no QR login key"),
-            url = decoded.url ?: error("NetEase returned no QR login URL"),
+            key = decoded.key ?: error("网易云未返回登录二维码，请重试"),
+            url = decoded.url ?: error("网易云未返回登录二维码，请重试"),
         )
     }
 
@@ -106,16 +241,29 @@ class NeteaseRepository(context: Context) {
     }
 
     suspend fun account(): FfiUserProfile? = withContext(Dispatchers.IO) {
+        syncAccountSlot()
         val requestResult = buildUserAccountRequest(session.snapshot())
         val request = requestResult.request
             ?: error(requestResult.error ?: "Unable to build account request")
         val decoded = decodeUserAccountResponse(execute(request))
         decoded.error?.let(::error)
+        // Capture/refresh this account's slot jar. This is what makes a
+        // later 账号切换 able to restore it; login success already calls
+        // account(), so no login-page wiring is needed for capture.
+        decoded.profile?.takeIf { it.userId > 0 }?.let { profile ->
+            accountStore.upsertAccount(
+                id = profile.userId.toString(),
+                cookies = session.snapshot(),
+                nickname = profile.nickname,
+                avatarUrl = profile.avatarUrl,
+            )
+        }
         decoded.profile
     }
 
     suspend fun userPlaylists(uid: Long, limit: Long = 100, offset: Long = 0): List<FfiPlaylistSummary> =
         withContext(Dispatchers.IO) {
+            syncAccountSlot()
             val requestResult = buildUserPlaylistsRequest(uid, limit, offset, session.snapshot())
             val request = requestResult.request
                 ?: error(requestResult.error ?: "Unable to build library request")
@@ -126,6 +274,7 @@ class NeteaseRepository(context: Context) {
 
     suspend fun personalizedPlaylists(limit: Long = 12): List<FfiPlaylistSummary> =
         withContext(Dispatchers.IO) {
+            syncAccountSlot()
             val requestResult = buildPersonalizedPlaylistsRequest(limit, session.snapshot())
             val request = requestResult.request
                 ?: error(requestResult.error ?: "Unable to build recommendation request")
@@ -135,6 +284,7 @@ class NeteaseRepository(context: Context) {
         }
 
     suspend fun recommendedPlaylists(): List<FfiPlaylistSummary> = withContext(Dispatchers.IO) {
+        syncAccountSlot()
         val requestResult = buildRecommendResourceRequest(session.snapshot())
         val request = requestResult.request
             ?: error(requestResult.error ?: "Unable to build personalized recommendation request")
@@ -144,6 +294,7 @@ class NeteaseRepository(context: Context) {
     }
 
     suspend fun dailySongs(): List<FfiSearchTrack> = withContext(Dispatchers.IO) {
+        syncAccountSlot()
         val requestResult = buildDailySongsRequest(session.snapshot())
         val request = requestResult.request
             ?: error(requestResult.error ?: "Unable to build daily songs request")
@@ -153,18 +304,20 @@ class NeteaseRepository(context: Context) {
     }
 
     suspend fun playlistDetail(id: Long): FfiPlaylistDetail = withContext(Dispatchers.IO) {
+        syncAccountSlot()
         val requestResult = buildPlaylistDetailRequest(id, session.snapshot())
         val request = requestResult.request
             ?: error(requestResult.error ?: "Unable to build playlist request")
         val decoded = decodePlaylistDetailResponse(execute(request))
         decoded.error?.let(::error)
-        val detail = decoded.detail ?: error("NetEase returned no playlist detail")
+        val detail = decoded.detail ?: error("网易云未返回歌单详情，请重试")
         rememberTracks(detail.tracks)
         detail
     }
 
     suspend fun searchSongs(query: String, limit: Long = 30, offset: Long = 0): SearchPage =
         withContext(Dispatchers.IO) {
+            syncAccountSlot()
             val requestResult = buildSongSearchRequest(
                 keywords = query.trim(),
                 limit = limit,
@@ -187,6 +340,7 @@ class NeteaseRepository(context: Context) {
      */
     suspend fun resolvePlayback(trackId: Long, level: String = "standard"): PlaybackResolution =
         withContext(Dispatchers.IO) {
+            syncAccountSlot()
             val track = trackCache[trackId]
             if (track != null) {
                 return@withContext resolvePlaybackInternal(track, level)
@@ -208,20 +362,22 @@ class NeteaseRepository(context: Context) {
                     }.getOrNull()?.let { url ->
                         return@withContext PlaybackResolution(url = url, source = "pyncmd")
                     }
-                    error(neteaseError.message ?: "No playable source found")
+                    error(neteaseError.message ?: "没有可播放的音源")
                 }
         }
 
     suspend fun resolvePlayback(track: FfiSearchTrack, level: String = "standard"): PlaybackResolution =
         withContext(Dispatchers.IO) {
+            syncAccountSlot()
             trackCache[track.id] = track
             resolvePlaybackInternal(track, level)
         }
 
     suspend fun lyrics(trackId: Long): LyricsPage = withContext(Dispatchers.IO) {
+        syncAccountSlot()
         val requestResult = buildLyricRequest(trackId, session.snapshot())
         val request = requestResult.request
-            ?: error(requestResult.error ?: "Unable to build lyric request")
+            ?: error(requestResult.error ?: "歌词请求失败，请重试")
         val decoded = decodeLyricsResponse(execute(request))
         decoded.error?.let(::error)
         LyricsPage(
@@ -230,6 +386,40 @@ class NeteaseRepository(context: Context) {
             contributor = decoded.contributor,
             translationContributor = decoded.translationContributor,
         )
+    }
+
+    // ---- 精选分类 / 排行榜 / 云盘 (NeteaseExtras, iOS NeteaseAPI shapes) ----
+
+    /** 精选分类歌单 / 汽水场景网易云货架 (iOS topPlaylists). */
+    suspend fun topPlaylists(
+        category: String,
+        limit: Int = 50,
+        offset: Int = 0,
+    ): NeteasePlaylistPage {
+        syncAccountSlot()
+        return extras.topPlaylists(category, limit = limit, offset = offset)
+    }
+
+    /** 精品歌单 (iOS highQualityPlaylists). */
+    suspend fun highQualityPlaylists(
+        category: String = "全部",
+        limit: Int = 50,
+        before: Long = 0L,
+    ): NeteasePlaylistPage {
+        syncAccountSlot()
+        return extras.highQualityPlaylists(category, limit, before)
+    }
+
+    /** 排行榜 (iOS toplists). */
+    suspend fun toplists(): List<NeteaseToplist> {
+        syncAccountSlot()
+        return extras.toplists()
+    }
+
+    /** 音乐云盘 (iOS cloudSongs). */
+    suspend fun cloudSongs(limit: Int = 1000, offset: Int = 0): NeteaseCloudPage {
+        syncAccountSlot()
+        return extras.cloudSongs(limit, offset)
     }
 
     /** Read-only GitHub Release check. Android delegates installation to the
@@ -247,7 +437,7 @@ class NeteaseRepository(context: Context) {
             val status = connection.responseCode
             val body = (if (status in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) error("Release check HTTP $status")
+            if (status !in 200..299) error("检查更新失败（HTTP $status）")
             val json = org.json.JSONObject(body)
             ReleaseInfo(
                 version = json.optString("tag_name")
@@ -271,7 +461,7 @@ class NeteaseRepository(context: Context) {
                 .onFailure { lastError = it }
         }
         return resolveUnblocked(track)
-            ?: error(lastError?.message ?: "No playable source found")
+            ?: error(lastError?.message ?: "没有可播放的音源")
     }
 
     private fun resolveNeteasePlayback(trackId: Long, level: String): FfiPlaybackData {
@@ -283,10 +473,10 @@ class NeteaseRepository(context: Context) {
             buildVersion = buildVersion(),
         )
         val request = requestResult.request
-            ?: error(requestResult.error ?: "Unable to build playback request")
+            ?: error(requestResult.error ?: "播放请求失败，请重试")
         val decoded = decodeSongUrlResponse(execute(request), trackId)
         decoded.error?.let(::error)
-        return decoded.data ?: error("NetEase returned no playable URL")
+        return decoded.data ?: error("网易云未返回播放地址")
     }
 
     private fun resolveUnblocked(track: FfiSearchTrack): PlaybackResolution? {
@@ -371,7 +561,7 @@ class NeteaseRepository(context: Context) {
             val stream = if (status in 200..399) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..399) {
-                error("NetEase HTTP $status${body.takeIf(String::isNotBlank)?.let { ": $it" }.orEmpty()}")
+                error("网易云接口异常（HTTP $status）")
             }
             body
         } finally {
@@ -389,7 +579,7 @@ class NeteaseRepository(context: Context) {
         }
         return try {
             val status = connection.responseCode
-            if (status !in 200..299) error("Unblock provider HTTP $status")
+            if (status !in 200..299) error("音源接口异常（HTTP $status）")
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             connection.disconnect()
@@ -405,6 +595,9 @@ class NeteaseRepository(context: Context) {
             .joinToString(";;")
         if (raw.isNotEmpty()) {
             session.replace(ingestCookieString(session.snapshot(), raw))
+            // Keep the active slot's saved jar fresh (guarded inside:
+            // a changed MUSIC_U from a new login never overwrites it).
+            accountStore.refreshActiveCookies(session.snapshot())
         }
     }
 

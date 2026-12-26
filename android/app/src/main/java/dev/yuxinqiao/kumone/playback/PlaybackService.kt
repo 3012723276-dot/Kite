@@ -13,6 +13,14 @@ import dev.yuxinqiao.kumone.MainActivity
  * Background playback service. The media notification (with transport
  * controls) is provided by MediaSessionService by default; do not build a
  * custom notification here.
+ *
+ * 锁屏歌词 rides on the session metadata: [PlayerEngine] rewrites the
+ * current media item's metadata (same URI, so playback is uninterrupted)
+ * as the lyric line changes — title 「歌名 — 歌手」, artist/subtitle the
+ * current line — and restores the plain title/artist pair when the
+ * 设置 → 锁屏歌词 switch is off. The system renders that metadata in the
+ * media notification and on the lock screen, so no service-side lyric
+ * handling is needed here.
  */
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null

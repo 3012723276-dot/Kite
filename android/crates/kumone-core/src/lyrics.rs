@@ -35,24 +35,35 @@ impl ParsedLyrics {
 
 #[derive(Debug, Deserialize)]
 struct LyricBody {
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     lyric: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Contributor {
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     nickname: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LyricResponse {
-    #[serde(default = "ok_code")]
+    #[serde(
+        default = "ok_code",
+        deserialize_with = "crate::decode::i64_lenient_code"
+    )]
     code: i64,
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     lrc: Option<LyricBody>,
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     tlyric: Option<LyricBody>,
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     romalrc: Option<LyricBody>,
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     lyric_user: Option<Contributor>,
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     trans_user: Option<Contributor>,
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     message: Option<String>,
 }
 
@@ -60,12 +71,36 @@ const fn ok_code() -> i64 {
     200
 }
 
+/// `Display` is user-facing (the FFI layer forwards it to the UI); the raw
+/// serde detail is available via [`LyricsDecodeError::detail`] for logs.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum LyricsDecodeError {
-    #[error("failed to decode lyric response: {0}")]
+    #[error("网易云歌词数据解析失败，请稍后重试")]
     Decode(String),
-    #[error("NetEase lyric request failed with code {code}: {message}")]
+    #[error("网易云歌词请求失败（{code}）：{message}")]
     Business { code: i64, message: String },
+}
+
+impl LyricsDecodeError {
+    /// Internal detail (serde message), for logs only.
+    #[must_use]
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            Self::Decode(detail) => Some(detail.clone()),
+            Self::Business { .. } => None,
+        }
+    }
+
+    /// Stable classification for UI state mapping.
+    #[must_use]
+    pub fn class(&self) -> crate::errors::ErrorClass {
+        match self {
+            Self::Decode(_) => crate::errors::ErrorClass::Decoding,
+            Self::Business { code, message } => {
+                crate::errors::classify_business_code(*code, message)
+            }
+        }
+    }
 }
 
 pub fn build_lyric_request(
@@ -289,6 +324,20 @@ mod tests {
         assert_eq!(parsed.lines[0].translation.as_deref(), Some("Translation"));
         assert_eq!(parsed.lines[0].romaji.as_deref(), Some("Romaji"));
         assert_eq!(parsed.active_index(1000), Some(0));
+    }
+
+    #[test]
+    fn float_code_and_null_bodies_decode() {
+        let parsed = decode_lyrics_response(
+            r#"{"code":200.0,"lrc":{"lyric":"[00:01.00]主歌词"},"tlyric":null,"romalrc":null,"lyricUser":{"nickname":123},"transUser":null}"#,
+        )
+        .expect("float code and null bodies decode");
+        assert_eq!(parsed.lines.len(), 1);
+        assert_eq!(parsed.contributor.as_deref(), Some("123"));
+
+        let empty = decode_lyrics_response(r#"{"code":"200","lrc":null}"#)
+            .expect("null lrc is empty lyrics");
+        assert!(empty.lines.is_empty());
     }
 
     #[test]

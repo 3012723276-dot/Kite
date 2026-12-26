@@ -25,6 +25,13 @@ object PinelyColors {
 
     /** Specified blue exceptions only (see above). iOS system blue, readable in both modes. */
     val SpecifiedBlue: Color = Color(0xFF0A84FF)
+
+    /** 私人漫游大卡紫（推荐页横滑卡，与 iOS 截图一致，非强调色）. */
+    val RoamPurpleStart: Color = Color(0xFF5B5BD6)
+    val RoamPurpleEnd: Color = Color(0xFF3D3A8F)
+
+    /** SVIP 金徽章. */
+    val VipGold: Color = Color(0xFFC9973F)
 }
 
 private val PinelyLightColors = lightColorScheme(
@@ -40,14 +47,15 @@ private val PinelyLightColors = lightColorScheme(
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFE9E9EC),
     onTertiaryContainer = Color(0xFF1C1C1E),
-    background = Color(0xFFF7F7F8),
+    // iOS 截图底色：浅灰粉。surface = 分组白卡，surfaceVariant = 多平台货架灰卡。
+    background = Color(0xFFF2EDF0),
     onBackground = Color(0xFF000000),
-    surface = Color(0xFFFFFFFF),
+    surface = Color(0xFFFCF9FB),
     onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFECECF0),
-    onSurfaceVariant = Color(0xFF6E6E73),
-    outline = Color(0xFFC7C7CC),
-    outlineVariant = Color(0xFFE3E3E8),
+    surfaceVariant = Color(0xFFE9E3E8),
+    onSurfaceVariant = Color(0xFF8A828C),
+    outline = Color(0xFFC9BFC8),
+    outlineVariant = Color(0xFFDED5DC),
     error = Color(0xFFFF3B30),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFE5E3),
@@ -71,14 +79,15 @@ private val PinelyDarkColors = darkColorScheme(
     onTertiary = Color(0xFF000000),
     tertiaryContainer = Color(0xFF2C2C2E),
     onTertiaryContainer = Color(0xFFFFFFFF),
-    background = Color(0xFF000000),
+    // 深色对应深灰（带一点粉灰，与浅色同族），不是纯黑。
+    background = Color(0xFF171416),
     onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF1C1C1E),
+    surface = Color(0xFF262124),
     onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF2C2C2E),
-    onSurfaceVariant = Color(0xFF98989F),
-    outline = Color(0xFF48484A),
-    outlineVariant = Color(0xFF2C2C2E),
+    surfaceVariant = Color(0xFF322C30),
+    onSurfaceVariant = Color(0xFFA79EA6),
+    outline = Color(0xFF4A434A),
+    outlineVariant = Color(0xFF3B343B),
     error = Color(0xFFFF453A),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFF5C1712),
@@ -172,12 +181,31 @@ private val PinelyTypography = Typography(
     ),
 )
 
-/** Pinely theme: follows the system light/dark setting, monochrome emphasis. */
+/**
+ * Pinely theme: monochrome emphasis. Appearance follows the in-app setting
+ * （设置 → 外观 → 主题）: auto follows the system, light/dark pin the mode.
+ */
 @Composable
-fun PinelyTheme(content: @Composable () -> Unit) {
-    val darkTheme = isSystemInDarkTheme()
+fun PinelyTheme(
+    appearance: dev.yuxinqiao.kumone.data.AppAppearance =
+        dev.yuxinqiao.kumone.data.AppAppearance.AUTO,
+    content: @Composable () -> Unit,
+) {
+    val darkTheme = when (appearance) {
+        dev.yuxinqiao.kumone.data.AppAppearance.AUTO -> isSystemInDarkTheme()
+        dev.yuxinqiao.kumone.data.AppAppearance.LIGHT -> false
+        dev.yuxinqiao.kumone.data.AppAppearance.DARK -> true
+    }
+    val baseColors = if (darkTheme) PinelyDarkColors else PinelyLightColors
+    // 主界面环境色: dye the main background with the playing artwork's
+    // colour (设置 switch + 背景色强度 slider consumed live in
+    // AmbientBackground.kt; off restores the default background above).
+    val ambientBackground = rememberAmbientBackgroundColor(
+        base = baseColors.background,
+        darkTheme = darkTheme,
+    )
     MaterialTheme(
-        colorScheme = if (darkTheme) PinelyDarkColors else PinelyLightColors,
+        colorScheme = baseColors.copy(background = ambientBackground),
         typography = PinelyTypography,
         content = content,
     )

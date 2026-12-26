@@ -1,8 +1,10 @@
 package dev.yuxinqiao.kumone.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -31,12 +34,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -47,14 +58,410 @@ import dev.yuxinqiao.kumone.data.Track
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Shared Pinely UI components. No icon library: glyphs are text symbols.
- * Cover images load over HttpURLConnection with an in-memory cache; loading and
- * failure states show a gradient placeholder with a music-note glyph.
+ * Shared Pinely UI components, drawn to match the iOS screenshots.
+ * No icon library is declared, so glyphs are hand-drawn vectors on a 24x24
+ * grid (see [PinelyIcon]). Cover images load over HttpURLConnection with an
+ * in-memory cache; loading/failure shows a gradient placeholder.
  */
+
+// ---------------------------------------------------------------------------
+// Vector icons (24x24 grid, scaled to the requested size)
+// ---------------------------------------------------------------------------
+
+enum class PinelyGlyph {
+    Home, Grid, Roam, Person, Search, Gear, MusicNote, Droplet, HeartCircle,
+    Heart, Weave, Calendar, Clock, Star, Layers, DownloadCircle,
+    ChevronRight, ChevronDown, ChevronLeft, Swap, Play, Pause, Prev, Next,
+    Shuffle, Repeat, Queue, Check, Plus, Close, More, ArrowUp, ArrowDown,
+    Wave, RoamOutline, Lyrics, Trash,
+}
+
+/**
+ * Draws one glyph. [cutout] is the colour used for knock-out details inside
+ * filled shapes (e.g. the waves inside the roam circle); pass the colour of
+ * whatever sits behind the icon so it reads as a cut-out in both modes.
+ */
+@Composable
+fun PinelyIcon(
+    glyph: PinelyGlyph,
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 24.dp,
+    cutout: Color = Color.White,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.minDimension / 24f
+        fun p(x: Float, y: Float) = Offset(x * s, y * s)
+        fun path(block: Path.() -> Unit): Path = Path().apply(block)
+        fun fillPath(points: List<Pair<Float, Float>>): Path = path {
+            points.forEachIndexed { index, (x, y) ->
+                if (index == 0) moveTo(x * s, y * s) else lineTo(x * s, y * s)
+            }
+            close()
+        }
+        fun strokeLine(a: Offset, b: Offset, width: Float, tint: Color = color) {
+            drawLine(tint, a, b, strokeWidth = width * s, cap = StrokeCap.Round)
+        }
+        fun heartPath(cx: Float, cy: Float, w: Float): Path = path {
+            val h = w * 0.92f
+            moveTo(cx * s, (cy + h * 0.38f) * s)
+            cubicTo(
+                (cx - w * 0.62f) * s, (cy - h * 0.08f) * s,
+                (cx - w * 0.30f) * s, (cy - h * 0.52f) * s,
+                cx * s, (cy - h * 0.18f) * s,
+            )
+            cubicTo(
+                (cx + w * 0.30f) * s, (cy - h * 0.52f) * s,
+                (cx + w * 0.62f) * s, (cy - h * 0.08f) * s,
+                cx * s, (cy + h * 0.38f) * s,
+            )
+            close()
+        }
+        fun waveArcs(cx: Float, cy: Float, tint: Color, width: Float) {
+            // Three ")" arcs opening right, like the iOS roam glyph.
+            listOf(2.6f, 5.0f, 7.4f).forEach { r ->
+                drawArc(
+                    color = tint,
+                    startAngle = -52f,
+                    sweepAngle = 104f,
+                    useCenter = false,
+                    topLeft = p(cx - r, cy - r),
+                    size = Size(2 * r * s, 2 * r * s),
+                    style = Stroke(width = width * s, cap = StrokeCap.Round),
+                )
+            }
+        }
+
+        when (glyph) {
+            PinelyGlyph.Home -> {
+                drawPath(
+                    fillPath(
+                        listOf(
+                            12f to 2.6f, 21.6f to 11f, 19.4f to 11f, 19.4f to 21f,
+                            4.6f to 21f, 4.6f to 11f, 2.4f to 11f,
+                        ),
+                    ),
+                    color,
+                )
+                // Door cut-out.
+                drawRoundRect(
+                    color = cutout,
+                    topLeft = p(9.9f, 14.6f),
+                    size = Size(4.2f * s, 6.4f * s),
+                    cornerRadius = CornerRadius(1f * s, 1f * s),
+                )
+            }
+            PinelyGlyph.Grid -> {
+                listOf(3.4f to 3.4f, 13.2f to 3.4f, 3.4f to 13.2f, 13.2f to 13.2f)
+                    .forEach { (x, y) ->
+                        drawRoundRect(
+                            color = color,
+                            topLeft = p(x, y),
+                            size = Size(7.4f * s, 7.4f * s),
+                            cornerRadius = CornerRadius(2f * s, 2f * s),
+                        )
+                    }
+            }
+            PinelyGlyph.Roam -> {
+                drawCircle(color, radius = 10.2f * s, center = p(12f, 12f))
+                waveArcs(9.4f, 12f, cutout, 1.9f)
+            }
+            PinelyGlyph.RoamOutline -> {
+                drawCircle(
+                    color, radius = 10f * s, center = p(12f, 12f),
+                    style = Stroke(width = 1.7f * s),
+                )
+                waveArcs(9.6f, 12f, color, 1.7f)
+            }
+            PinelyGlyph.Wave -> waveArcs(7.5f, 12f, color, 2.1f)
+            PinelyGlyph.Person -> {
+                drawCircle(color, radius = 10.2f * s, center = p(12f, 12f))
+                drawCircle(cutout, radius = 3.6f * s, center = p(12f, 9.6f))
+                drawArc(
+                    color = cutout,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = p(5.4f, 13.2f),
+                    size = Size(13.2f * s, 10.5f * s),
+                )
+            }
+            PinelyGlyph.Search -> {
+                drawCircle(
+                    color, radius = 7.2f * s, center = p(10.6f, 10.6f),
+                    style = Stroke(width = 2.4f * s),
+                )
+                strokeLine(p(16f, 16f), p(21.2f, 21.2f), 2.6f)
+            }
+            PinelyGlyph.Gear -> {
+                for (i in 0 until 8) {
+                    val angle = i * PI / 4.0
+                    val inner = 6.4f
+                    val outer = 9.6f
+                    strokeLine(
+                        p(12f + inner * cos(angle).toFloat(), 12f + inner * sin(angle).toFloat()),
+                        p(12f + outer * cos(angle).toFloat(), 12f + outer * sin(angle).toFloat()),
+                        2.7f,
+                    )
+                }
+                drawCircle(
+                    color, radius = 6.2f * s, center = p(12f, 12f),
+                    style = Stroke(width = 2.2f * s),
+                )
+                drawCircle(
+                    color, radius = 2.6f * s, center = p(12f, 12f),
+                    style = Stroke(width = 2f * s),
+                )
+            }
+            PinelyGlyph.MusicNote -> {
+                // Stem + flag + tilted note head.
+                drawPath(
+                    fillPath(
+                        listOf(
+                            14.6f to 3.2f, 20.4f to 5.2f, 20.4f to 8.6f,
+                            16.9f to 6.9f, 16.9f to 16.8f, 14.6f to 16.8f,
+                        ),
+                    ),
+                    color,
+                )
+                rotate(degrees = -18f, pivot = p(11.2f, 18.2f)) {
+                    drawOval(
+                        color = color,
+                        topLeft = p(6.8f, 15.2f),
+                        size = Size(8.8f * s, 6.2f * s),
+                    )
+                }
+            }
+            PinelyGlyph.Droplet -> {
+                drawPath(
+                    path {
+                        moveTo(12f * s, 2.4f * s)
+                        cubicTo(12f * s, 2.4f * s, 19.6f * s, 11.2f * s, 19.6f * s, 15.4f * s)
+                        cubicTo(19.6f * s, 19.6f * s, 16.2f * s, 22f * s, 12f * s, 22f * s)
+                        cubicTo(7.8f * s, 22f * s, 4.4f * s, 19.6f * s, 4.4f * s, 15.4f * s)
+                        cubicTo(4.4f * s, 11.2f * s, 12f * s, 2.4f * s, 12f * s, 2.4f * s)
+                        close()
+                    },
+                    color,
+                )
+            }
+            PinelyGlyph.HeartCircle -> {
+                drawCircle(color, radius = 10.2f * s, center = p(12f, 12f))
+                drawPath(heartPath(12f, 12.4f, 11f), cutout)
+            }
+            PinelyGlyph.Heart -> drawPath(heartPath(12f, 12.6f, 19f), color)
+            PinelyGlyph.Weave -> {
+                // 编织结： six interlaced rings around the centre.
+                for (i in 0 until 6) {
+                    val angle = i * PI / 3.0 - PI / 2.0
+                    val cx = 12f + 4.6f * cos(angle).toFloat()
+                    val cy = 12f + 4.6f * sin(angle).toFloat()
+                    drawCircle(
+                        color, radius = 4.4f * s, center = p(cx, cy),
+                        style = Stroke(width = 1.9f * s),
+                    )
+                }
+            }
+            PinelyGlyph.Calendar -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = p(3f, 4.6f),
+                    size = Size(18f * s, 16.4f * s),
+                    cornerRadius = CornerRadius(3.4f * s, 3.4f * s),
+                )
+                drawRect(cutout, topLeft = p(3f, 8.6f), size = Size(18f * s, 1.6f * s))
+                listOf(7f, 12f, 17f).forEach { x ->
+                    listOf(13.4f, 17.4f).forEach { y ->
+                        drawCircle(cutout, radius = 1.15f * s, center = p(x, y))
+                    }
+                }
+            }
+            PinelyGlyph.Clock -> {
+                drawCircle(color, radius = 10.2f * s, center = p(12f, 12f))
+                strokeLine(p(12f, 12f), p(12f, 6.4f), 2.1f, cutout)
+                strokeLine(p(12f, 12f), p(16.2f, 14.2f), 2.1f, cutout)
+            }
+            PinelyGlyph.Star -> {
+                val points = (0 until 10).map { i ->
+                    val angle = -PI / 2.0 + i * PI / 5.0
+                    val r = if (i % 2 == 0) 10.4f else 4.4f
+                    (12f + r * cos(angle).toFloat()) to (12f + r * sin(angle).toFloat())
+                }
+                drawPath(fillPath(points), color)
+            }
+            PinelyGlyph.Layers -> {
+                drawPath(
+                    fillPath(listOf(12f to 2.8f, 21.4f to 8f, 12f to 13.2f, 2.6f to 8f)),
+                    color,
+                )
+                listOf(13.6f, 17.8f).forEach { y ->
+                    drawPath(
+                        path {
+                            moveTo(3.4f * s, y * s)
+                            lineTo(12f * s, (y + 4.4f) * s)
+                            lineTo(20.6f * s, y * s)
+                        },
+                        color,
+                        style = Stroke(width = 2.2f * s, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            PinelyGlyph.DownloadCircle -> {
+                drawCircle(color, radius = 10.2f * s, center = p(12f, 12f))
+                strokeLine(p(12f, 6.4f), p(12f, 15.4f), 2.3f, cutout)
+                strokeLine(p(7.8f, 11.6f), p(12f, 15.8f), 2.3f, cutout)
+                strokeLine(p(16.2f, 11.6f), p(12f, 15.8f), 2.3f, cutout)
+            }
+            PinelyGlyph.ChevronRight -> {
+                strokeLine(p(9f, 4.6f), p(16.4f, 12f), 2.5f)
+                strokeLine(p(16.4f, 12f), p(9f, 19.4f), 2.5f)
+            }
+            PinelyGlyph.ChevronLeft -> {
+                strokeLine(p(15f, 4.6f), p(7.6f, 12f), 2.5f)
+                strokeLine(p(7.6f, 12f), p(15f, 19.4f), 2.5f)
+            }
+            PinelyGlyph.ChevronDown -> {
+                strokeLine(p(4.6f, 9f), p(12f, 16.4f), 2.5f)
+                strokeLine(p(12f, 16.4f), p(19.4f, 9f), 2.5f)
+            }
+            PinelyGlyph.Swap -> {
+                strokeLine(p(4f, 8.2f), p(18.6f, 8.2f), 2.2f)
+                strokeLine(p(14.8f, 4.6f), p(18.8f, 8.2f), 2.2f)
+                strokeLine(p(14.8f, 11.8f), p(18.8f, 8.2f), 2.2f)
+                strokeLine(p(20f, 15.8f), p(5.4f, 15.8f), 2.2f)
+                strokeLine(p(9.2f, 12.2f), p(5.2f, 15.8f), 2.2f)
+                strokeLine(p(9.2f, 19.4f), p(5.2f, 15.8f), 2.2f)
+            }
+            PinelyGlyph.Play -> drawPath(
+                fillPath(listOf(7.4f to 4.6f, 19.6f to 12f, 7.4f to 19.4f)),
+                color,
+            )
+            PinelyGlyph.Pause -> {
+                drawRoundRect(
+                    color, topLeft = p(6.4f, 5f), size = Size(4f * s, 14f * s),
+                    cornerRadius = CornerRadius(1.2f * s, 1.2f * s),
+                )
+                drawRoundRect(
+                    color, topLeft = p(13.6f, 5f), size = Size(4f * s, 14f * s),
+                    cornerRadius = CornerRadius(1.2f * s, 1.2f * s),
+                )
+            }
+            PinelyGlyph.Prev -> {
+                drawPath(fillPath(listOf(12.6f to 5.6f, 4.6f to 12f, 12.6f to 18.4f)), color)
+                drawPath(fillPath(listOf(20.4f to 5.6f, 12.4f to 12f, 20.4f to 18.4f)), color)
+            }
+            PinelyGlyph.Next -> {
+                drawPath(fillPath(listOf(3.6f to 5.6f, 11.6f to 12f, 3.6f to 18.4f)), color)
+                drawPath(fillPath(listOf(11.4f to 5.6f, 19.4f to 12f, 11.4f to 18.4f)), color)
+            }
+            PinelyGlyph.Shuffle -> {
+                strokeLine(p(3.6f, 6.4f), p(8.4f, 6.4f), 2.1f)
+                strokeLine(p(15.6f, 17.6f), p(20.4f, 17.6f), 2.1f)
+                drawPath(
+                    path {
+                        moveTo(8.4f * s, 6.4f * s)
+                        cubicTo(13f * s, 6.4f * s, 11f * s, 17.6f * s, 15.6f * s, 17.6f * s)
+                    },
+                    color,
+                    style = Stroke(width = 2.1f * s, cap = StrokeCap.Round),
+                )
+                strokeLine(p(3.6f, 17.6f), p(8.4f, 17.6f), 2.1f)
+                strokeLine(p(15.6f, 6.4f), p(20.4f, 6.4f), 2.1f)
+                drawPath(
+                    path {
+                        moveTo(8.4f * s, 17.6f * s)
+                        cubicTo(13f * s, 17.6f * s, 11f * s, 6.4f * s, 15.6f * s, 6.4f * s)
+                    },
+                    color,
+                    style = Stroke(width = 2.1f * s, cap = StrokeCap.Round),
+                )
+                strokeLine(p(17.4f, 3.8f), p(20.6f, 6.4f), 2.1f)
+                strokeLine(p(17.4f, 9f), p(20.6f, 6.4f), 2.1f)
+                strokeLine(p(17.4f, 15f), p(20.6f, 17.6f), 2.1f)
+                strokeLine(p(17.4f, 20.2f), p(20.6f, 17.6f), 2.1f)
+            }
+            PinelyGlyph.Repeat -> {
+                drawArc(
+                    color = color,
+                    startAngle = -38f,
+                    sweepAngle = 256f,
+                    useCenter = false,
+                    topLeft = p(4.4f, 4.4f),
+                    size = Size(15.2f * s, 15.2f * s),
+                    style = Stroke(width = 2.2f * s, cap = StrokeCap.Round),
+                )
+                strokeLine(p(18.2f, 2.8f), p(19.9f, 7f), 2.2f)
+                strokeLine(p(15.4f, 5.2f), p(19.9f, 7f), 2.2f)
+            }
+            PinelyGlyph.Queue -> {
+                listOf(6.4f, 12f, 17.6f).forEach { y ->
+                    strokeLine(p(9.6f, y), p(20.6f, y), 2.2f)
+                }
+                drawPath(fillPath(listOf(3.4f to 8.8f, 7.4f to 12f, 3.4f to 15.2f)), color)
+            }
+            PinelyGlyph.Lyrics -> {
+                listOf(5.6f, 10.4f, 15.2f, 20f).forEachIndexed { index, y ->
+                    val end = if (index % 2 == 0) 20.4f else 15.6f
+                    strokeLine(p(3.6f, y), p(end, y), 2.2f)
+                }
+            }
+            PinelyGlyph.Check -> {
+                strokeLine(p(4.4f, 12.6f), p(9.8f, 18f), 2.6f)
+                strokeLine(p(9.8f, 18f), p(19.6f, 6.2f), 2.6f)
+            }
+            PinelyGlyph.Plus -> {
+                strokeLine(p(12f, 5f), p(12f, 19f), 2.4f)
+                strokeLine(p(5f, 12f), p(19f, 12f), 2.4f)
+            }
+            PinelyGlyph.Close -> {
+                strokeLine(p(6f, 6f), p(18f, 18f), 2.4f)
+                strokeLine(p(18f, 6f), p(6f, 18f), 2.4f)
+            }
+            PinelyGlyph.More -> {
+                listOf(5.4f, 12f, 18.6f).forEach { x ->
+                    drawCircle(color, radius = 1.9f * s, center = p(x, 12f))
+                }
+            }
+            PinelyGlyph.ArrowUp -> {
+                strokeLine(p(12f, 19.4f), p(12f, 5.4f), 2.4f)
+                strokeLine(p(6f, 11f), p(12f, 5f), 2.4f)
+                strokeLine(p(18f, 11f), p(12f, 5f), 2.4f)
+            }
+            PinelyGlyph.ArrowDown -> {
+                strokeLine(p(12f, 4.6f), p(12f, 18.6f), 2.4f)
+                strokeLine(p(6f, 13f), p(12f, 19f), 2.4f)
+                strokeLine(p(18f, 13f), p(12f, 19f), 2.4f)
+            }
+            PinelyGlyph.Trash -> {
+                strokeLine(p(4f, 6.4f), p(20f, 6.4f), 2.2f)
+                strokeLine(p(9.4f, 6.4f), p(9.8f, 3.8f), 2.2f)
+                strokeLine(p(14.6f, 6.4f), p(14.2f, 3.8f), 2.2f)
+                strokeLine(p(9.8f, 3.8f), p(14.2f, 3.8f), 2.2f)
+                drawPath(
+                    path {
+                        moveTo(6f * s, 6.4f * s)
+                        lineTo(7.2f * s, 20.2f * s)
+                        lineTo(16.8f * s, 20.2f * s)
+                        lineTo(18f * s, 6.4f * s)
+                    },
+                    color,
+                    style = Stroke(width = 2.2f * s, cap = StrokeCap.Round),
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Covers
+// ---------------------------------------------------------------------------
 
 private val coverCache = ConcurrentHashMap<String, ImageBitmap>()
 
@@ -74,6 +481,7 @@ fun RemoteCover(
     url: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
+    shadowElevation: Dp = 5.dp,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     var bitmap by remember(url) { mutableStateOf(url?.let { coverCache[it] }) }
@@ -96,7 +504,7 @@ fun RemoteCover(
 
     Box(
         modifier = modifier
-            .shadow(elevation = 6.dp, shape = shape, clip = false)
+            .shadow(elevation = shadowElevation, shape = shape, clip = false)
             .clip(shape)
             .background(gradient),
         contentAlignment = Alignment.Center,
@@ -110,17 +518,23 @@ fun RemoteCover(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Text(
-                text = "♪",
+            PinelyIcon(
+                glyph = PinelyGlyph.MusicNote,
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Light,
+                size = 30.dp,
             )
         }
     }
 }
 
 private fun loadCoverBitmap(url: String): ImageBitmap? {
+    // Custom account avatars live in app-private files; decode them locally.
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+        val path = url.removePrefix("file://")
+        return runCatching {
+            BitmapFactory.decodeFile(path)?.asImageBitmap()
+        }.getOrNull()
+    }
     var connection: HttpURLConnection? = null
     return try {
         connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -150,6 +564,38 @@ private fun loadCoverBitmap(url: String): ImageBitmap? {
     }
 }
 
+/** Round avatar with a person-glyph fallback (never a fake photo). */
+@Composable
+fun AvatarImage(url: String?, size: Dp, modifier: Modifier = Modifier) {
+    if (url.isNullOrBlank()) {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            PinelyIcon(
+                glyph = PinelyGlyph.Person,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                size = size * 0.72f,
+                cutout = MaterialTheme.colorScheme.surfaceVariant,
+            )
+        }
+    } else {
+        RemoteCover(
+            url = url,
+            modifier = modifier.size(size),
+            cornerRadius = size / 2,
+            shadowElevation = 0.dp,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rows / cards
+// ---------------------------------------------------------------------------
+
 @Composable
 fun TrackRow(
     track: Track,
@@ -165,23 +611,25 @@ fun TrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteCover(
                 url = track.coverUrl,
                 modifier = Modifier.size(52.dp),
                 cornerRadius = 10.dp,
+                shadowElevation = 3.dp,
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrent) {
-                        Text(
-                            text = "▶ ",
-                            style = MaterialTheme.typography.labelMedium,
+                        PinelyIcon(
+                            glyph = PinelyGlyph.Wave,
                             color = MaterialTheme.colorScheme.onSurface,
+                            size = 15.dp,
                         )
+                        Spacer(Modifier.width(4.dp))
                     }
                     Text(
                         text = track.title.ifBlank { "未知歌曲" },
@@ -224,7 +672,7 @@ fun TrackRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
             }
             if (loading) {
                 CircularProgressIndicator(
@@ -233,18 +681,22 @@ fun TrackRow(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             } else if (onFavorite != null) {
-                Text(
-                    text = if (isFavorite) "♥" else "♡",
-                    fontSize = 20.sp,
-                    color = if (isFavorite) {
-                        PinelyColors.FavoriteRed
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                Box(
                     modifier = Modifier
+                        .clip(CircleShape)
                         .clickable(onClick = onFavorite)
-                        .padding(6.dp),
-                )
+                        .padding(7.dp),
+                ) {
+                    PinelyIcon(
+                        glyph = PinelyGlyph.Heart,
+                        color = if (isFavorite) {
+                            PinelyColors.FavoriteRed
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        size = 21.dp,
+                    )
+                }
             }
         }
         if (showDivider) {
@@ -257,15 +709,36 @@ fun TrackRow(
     }
 }
 
+/** Play-count badge pinned to a cover's top-right, as in the iOS screenshots. */
+@Composable
+fun PlayCountBadge(playCount: Long, modifier: Modifier = Modifier) {
+    if (playCount <= 0) return
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .padding(horizontal = 8.dp, vertical = 3.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PinelyIcon(glyph = PinelyGlyph.Play, color = Color.White, size = 10.dp)
+        Spacer(Modifier.width(3.dp))
+        Text(
+            text = formatPlayCount(playCount),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 fun PlaylistCard(
     playlist: Playlist,
     modifier: Modifier = Modifier,
+    showTrackCount: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Column(
-        modifier = modifier.clickable(onClick = onClick),
-    ) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
         Box {
             RemoteCover(
                 url = playlist.coverUrl,
@@ -273,30 +746,26 @@ fun PlaylistCard(
                     .fillMaxWidth()
                     .aspectRatio(1f),
                 cornerRadius = 14.dp,
+                shadowElevation = 4.dp,
             )
-            if (playlist.playCount > 0) {
-                Text(
-                    text = "▶ ${formatPlayCount(playlist.playCount)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                )
-            }
+            PlayCountBadge(
+                playCount = playlist.playCount,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(9.dp))
         Text(
             text = playlist.name.ifBlank { "未命名歌单" },
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            lineHeight = 20.sp,
         )
-        if (playlist.trackCount > 0) {
+        if (showTrackCount && playlist.trackCount > 0) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = "${playlist.trackCount} 首",
@@ -306,6 +775,74 @@ fun PlaylistCard(
             )
         }
     }
+}
+
+/** 多平台货架灰卡： black glyph + title + grey subtitle (iOS shelf card). */
+@Composable
+fun ShelfCard(
+    glyph: PinelyGlyph,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+    ) {
+        PinelyIcon(
+            glyph = glyph,
+            color = MaterialTheme.colorScheme.onSurface,
+            size = 30.dp,
+            cutout = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Category capsule: selected = black pill/white text, rest = grey pill. */
+@Composable
+fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = content,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        maxLines = 1,
+    )
 }
 
 @Composable
@@ -318,24 +855,36 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
+            fontSize = 23.sp,
+            lineHeight = 29.sp,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (actionText != null && onAction != null) {
-            Text(
-                text = actionText,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onAction)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
-            )
+            ) {
+                Text(
+                    text = actionText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PinelyIcon(
+                    glyph = PinelyGlyph.ChevronRight,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 15.dp,
+                )
+            }
         }
     }
 }
@@ -361,18 +910,52 @@ fun EmptyHint(text: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 40.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = "♪",
-            fontSize = 44.sp,
-            fontWeight = FontWeight.Light,
+        PinelyIcon(
+            glyph = PinelyGlyph.MusicNote,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            size = 46.dp,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
+    }
+}
+
+/**
+ * Human-readable load failure. Callers pass a plain-language sentence only;
+ * raw decoder/network errors go to the log, never to the screen.
+ */
+@Composable
+fun LoadErrorHint(text: String, onRetry: (() -> Unit)? = null) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 40.dp, vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (onRetry != null) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "重新加载",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            )
+        }
     }
 }
 
@@ -388,6 +971,33 @@ fun CenterLoading(modifier: Modifier = Modifier) {
     }
 }
 
+/** Frosted-glass pill surface used by the mini player and the tab bar. */
+@Composable
+fun GlassPill(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 50.dp,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .shadow(elevation = 14.dp, shape = shape, clip = false)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
+            .border(
+                width = 0.7.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                shape = shape,
+            ),
+    ) {
+        content()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
 fun formatDuration(ms: Long): String {
     if (ms <= 0L) return "0:00"
     val totalSeconds = ms / 1000L
@@ -402,17 +1012,16 @@ fun formatDuration(ms: Long): String {
     }
 }
 
+/** iOS style: 257.0亿 / 12.1万 / 5017 (always one decimal above 万）. */
 fun formatPlayCount(count: Long): String = when {
-    count >= 100_000_000L -> trimOneDecimal(count / 100_000_000.0) + "亿"
-    count >= 10_000L -> trimOneDecimal(count / 10_000.0) + "万"
+    count >= 100_000_000L -> oneDecimal(count / 100_000_000.0) + "亿"
+    count >= 10_000L -> oneDecimal(count / 10_000.0) + "万"
     else -> count.toString()
 }
 
-private fun trimOneDecimal(value: Double): String {
+private fun oneDecimal(value: Double): String {
     val rounded = Math.round(value * 10.0) / 10.0
-    return if (rounded % 1.0 == 0.0) {
-        rounded.toLong().toString()
-    } else {
-        rounded.toString()
-    }
+    val whole = rounded.toLong()
+    val tenth = Math.round((rounded - whole) * 10.0)
+    return "$whole.$tenth"
 }

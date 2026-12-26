@@ -14,6 +14,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.yuxinqiao.kumone.data.AppSettings
+import dev.yuxinqiao.kumone.data.LyricLine
+import dev.yuxinqiao.kumone.data.NeteaseRepository
+import dev.yuxinqiao.kumone.data.PlatformClients
 import dev.yuxinqiao.kumone.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +64,13 @@ class PlayerEngine(context: Context) {
     private var repeatModeState by mutableStateOf(RepeatMode.OFF)
     private var shuffleState by mutableStateOf(false)
 
+    // 音源匹配中： true while a track is being resolved (original platform
+    // first, then the grey-track source walk / a manual plugin switch).
+    // The player page shows its matching capsule off this state.
+    private var resolvingState by mutableStateOf(false)
+    private var resolvingSourceNameState by mutableStateOf<String?>(null)
+    private var currentSourceNameState by mutableStateOf<String?>(null)
+
     val queue: List<Track> get() = queueState
     val currentIndex: Int get() = currentIndexState
     val currentTrack: Track? get() = queueState.getOrNull(currentIndexState)
@@ -68,6 +79,15 @@ class PlayerEngine(context: Context) {
     val durationMs: Long get() = durationMsState
     val repeatMode: RepeatMode get() = repeatModeState
     val shuffle: Boolean get() = shuffleState
+
+    /** True while the current track's stream is being matched/resolved. */
+    val isResolving: Boolean get() = resolvingState
+
+    /** Source currently being tried, when the resolver reported one. */
+    val resolvingSourceName: String? get() = resolvingSourceNameState
+
+    /** Source serving the current track, when known (manual switch). */
+    val currentSourceName: String? get() = currentSourceNameState
 
     /** Resolves a track to a full-track playable URL. Throw to skip the track.
      *  Invoked on Dispatchers.IO; implementations may still switch dispatchers. */
@@ -80,6 +100,28 @@ class PlayerEngine(context: Context) {
     var onError: ((String) -> Unit)? = null
 
     private var controller: MediaController? = null
+
+    // ---- 锁屏歌词 (lock-screen lyrics) ----
+    // The switch is read straight from the settings prefs on every poll,
+    // so toggling it in 设置 takes effect immediately even while the
+    // player page is closed. Lyrics arrive via [updateLyrics] from the
+    // player page; if nobody supplied them shortly after a track starts,
+    // the engine fetches original-platform lyrics itself (same clients
+    // the UI uses) so the lock screen works without opening the page.
+    private val settingsPrefs = appContext.getSharedPreferences(
+        AppSettings.PREFS_NAME,
+        Context.MODE_PRIVATE,
+    )
+    private var lyricsLines: List<LyricLine> = emptyList()
+    private var lyricsTrackKey: String? = null
+
+    // Signature of the metadata last pushed to the session, so the poll
+    // only rewrites the media item when the visible line actually changes.
+    private var pushedMetadataSignature: String? = null
+
+    private val lyricsClients by lazy {
+        PlatformClients.create(appContext, NeteaseRepository(appContext))
+    }
 
     // Bumped on every new play request so a slow resolver result for a track
     // the user already skipped past is discarded instead of hijacking playback.
@@ -124,6 +166,7 @@ class PlayerEngine(context: Context) {
     ).buildAsync()
 
     init {
+        activeInstance = this
         controllerFuture.addListener(
             {
                 runCatching { controllerFuture.get() }
@@ -227,6 +270,7 @@ class PlayerEngine(context: Context) {
         val target = ms.coerceAtLeast(0L)
         controller?.seekTo(target)
         positionMsState = target
+        refreshLockScreenLyrics()
     }
 
     fun cycleRepeatMode() {
@@ -241,9 +285,61 @@ class PlayerEngine(context: Context) {
         shuffleState = !shuffleState
     }
 
+    /**
+     * Hands the engine the current track's lyrics for 锁屏歌词. The player
+     * page calls this whenever its lyrics change; lines for a track that
+     * is no longer current are ignored. Passing an empty list for the
+     * current track withdraws the lock-screen line (artist name returns).
+     */
+    fun updateLyrics(trackKey: String, lines: List<LyricLine>) {
+        if (currentTrack?.key != trackKey) return
+        lyricsTrackKey = trackKey
+        lyricsLines = lines
+        refreshLockScreenLyrics()
+    }
+
+    /**
+     * Resolver-side progress report for the 音源匹配中 UI: call with the
+     * source name each time the grey-track walk tries a source (the
+     * scheduler's `onSourceSwitch`), and with null when it settles.
+     * [isResolving] itself is owned by the engine around the resolver.
+     */
+    fun notifySourceMatching(sourceName: String?) {
+        resolvingSourceNameState = sourceName
+        if (sourceName != null) resolvingState = true
+    }
+
+    /** Records which source ended up serving the current track. */
+    fun reportCurrentSource(sourceName: String?) {
+        currentSourceNameState = sourceName
+    }
+
+    /**
+     * Manual source switch （播放页更多菜单 → 插件音源）: re-resolves the
+     * current track through [forcedResolver] only and restarts it from
+     * that stream. The queue and current index are untouched. If the
+     * forced source cannot serve the track, the song that was playing
+     * keeps playing and [onError] reports it — a manual switch never
+     * skips to the next track.
+     */
+    fun replayCurrentWith(
+        sourceName: String,
+        forcedResolver: suspend (Track) -> String,
+    ) {
+        val index = currentIndexState
+        if (index !in queueState.indices) {
+            onError?.invoke("当前没有正在播放的歌曲")
+            return
+        }
+        scope.launch {
+            playAt(index, forcedSourceName = sourceName, forcedResolver = forcedResolver)
+        }
+    }
+
     /** Releases the controller connection and cancels internal work.
      *  Not part of the UI contract; call from DisposableEffect if convenient. */
     fun release() {
+        if (activeInstance === this) activeInstance = null
         playGeneration++
         controller?.removeListener(playerListener)
         controller?.release()
@@ -254,31 +350,66 @@ class PlayerEngine(context: Context) {
 
     // ---- internals (all called on the main thread) ----
 
-    private suspend fun playAt(index: Int) {
+    private suspend fun playAt(
+        index: Int,
+        forcedSourceName: String? = null,
+        forcedResolver: (suspend (Track) -> String)? = null,
+    ) {
         val track = queueState.getOrNull(index) ?: return
         val generation = ++playGeneration
+        val forced = forcedResolver != null
         currentIndexState = index
-        positionMsState = 0L
-        durationMsState = track.durationMs
+        if (!forced) {
+            // A manual source switch keeps the old stream (and its
+            // position) until the new one is ready, so a failed switch
+            // does not interrupt the song.
+            positionMsState = 0L
+            durationMsState = track.durationMs
+            currentSourceNameState = null
+            if (lyricsTrackKey != track.key) {
+                lyricsTrackKey = null
+                lyricsLines = emptyList()
+            }
+            pushedMetadataSignature = null
+        }
 
-        val resolve = resolver
+        val resolve = forcedResolver ?: resolver
         if (resolve == null) {
             isPlayingState = false
             onError?.invoke("音源未就绪，无法播放《${track.title}》")
             return
         }
 
+        resolvingState = true
+        resolvingSourceNameState = forcedSourceName
         val url = try {
             withContext(Dispatchers.IO) { resolve(track) }
         } catch (e: CancellationException) {
+            if (generation == playGeneration) {
+                resolvingState = false
+                resolvingSourceNameState = null
+            }
             throw e
         } catch (e: Exception) {
             if (generation == playGeneration) {
-                handleFailure(index, "《${track.title}》播放失败：${e.message ?: "无可用音源"}")
+                resolvingState = false
+                resolvingSourceNameState = null
+                if (forced) {
+                    onError?.invoke(
+                        "${forcedSourceName ?: "这个音源"}没能播这首歌，还在用原来的音源",
+                    )
+                } else {
+                    handleFailure(
+                        index,
+                        "《${track.title}》播放失败：${e.message ?: "无可用音源"}",
+                    )
+                }
             }
             return
         }
         if (generation != playGeneration) return
+        resolvingState = false
+        resolvingSourceNameState = null
 
         val player = awaitController()
         if (generation != playGeneration) return
@@ -288,27 +419,128 @@ class PlayerEngine(context: Context) {
             return
         }
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artists)
-            .apply {
-                if (track.album.isNotBlank()) setAlbumTitle(track.album)
-                track.coverUrl?.takeIf { it.isNotBlank() }?.let {
-                    setArtworkUri(Uri.parse(it))
-                }
-            }
-            .build()
         val item = MediaItem.Builder()
             .setMediaId(track.key)
             .setUri(url)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(buildMetadata(track, lyricLine = null))
             .build()
 
         player.setMediaItem(item)
         player.prepare()
         player.play()
         isPlayingState = true
+        positionMsState = 0L
+        durationMsState = track.durationMs
+        pushedMetadataSignature = metadataSignature(track, lyricLine = null)
+        if (forced) {
+            currentSourceNameState = forcedSourceName
+        }
         onTrackStarted?.invoke(track)
+        scheduleLockScreenLyricsFetch(track)
+        refreshLockScreenLyrics()
+    }
+
+    // ---- 锁屏歌词 metadata ----
+
+    private fun lockScreenLyricsEnabled(): Boolean = settingsPrefs.getBoolean(
+        AppSettings.KEY_LOCK_SCREEN_LYRICS,
+        true,
+    )
+
+    private fun metadataSignature(track: Track, lyricLine: String?): String =
+        "${track.key}|${lyricLine.orEmpty()}"
+
+    /**
+     * Session metadata for [track]. With 锁屏歌词 on and a current line,
+     * the title carries 「歌名 — 歌手」 and the artist/subtitle slots carry
+     * the lyric line (the Android media notification's second line is the
+     * artist, same trick iOS uses on the lock-screen card); otherwise the
+     * plain title / artist pair. Album and artwork always ride along.
+     */
+    private fun buildMetadata(track: Track, lyricLine: String?): MediaMetadata =
+        MediaMetadata.Builder()
+            .setTitle(
+                if (lyricLine != null && track.artists.isNotBlank()) {
+                    "${track.title} — ${track.artists}"
+                } else {
+                    track.title
+                },
+            )
+            .setArtist(lyricLine ?: track.artists)
+            .apply {
+                if (lyricLine != null) {
+                    setSubtitle(lyricLine)
+                    setDescription(lyricLine)
+                }
+                if (track.album.isNotBlank()) setAlbumTitle(track.album)
+                track.coverUrl?.takeIf { it.isNotBlank() }?.let {
+                    setArtworkUri(Uri.parse(it))
+                }
+            }
+            .build()
+
+    /**
+     * Pushes the current lyric line (or, when the switch is off / no line
+     * is active, the artist name) into the MediaSession metadata.
+     * Signature-gated: called from the 250 ms poll, it only rewrites the
+     * media item when the visible line actually changes. Replacing the
+     * item with the same URI keeps playback position (media3 reuses the
+     * source); the position is also re-asserted if it visibly drifted.
+     */
+    private fun refreshLockScreenLyrics() {
+        val player = controller ?: return
+        val track = currentTrack ?: return
+        if (player.currentMediaItem?.mediaId != track.key) return
+        val lyricLine = if (lockScreenLyricsEnabled() && lyricsTrackKey == track.key) {
+            val position = player.currentPosition.coerceAtLeast(0L) + LYRIC_LEAD_MS
+            lyricsLines.lastOrNull { it.timeMs <= position }
+                ?.text?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val signature = metadataSignature(track, lyricLine)
+        if (signature == pushedMetadataSignature) return
+        val currentItem = player.currentMediaItem ?: return
+        val positionBefore = player.currentPosition.coerceAtLeast(0L)
+        val updated = currentItem.buildUpon()
+            .setMediaMetadata(buildMetadata(track, lyricLine))
+            .build()
+        runCatching {
+            player.replaceMediaItem(player.currentMediaItemIndex, updated)
+        }.onSuccess {
+            pushedMetadataSignature = signature
+            // Belt and braces: if the replace ever restarted the item,
+            // put the playhead back where it was.
+            val positionAfter = player.currentPosition.coerceAtLeast(0L)
+            if (positionBefore > 1_000L && positionAfter < positionBefore - 1_000L) {
+                player.seekTo(positionBefore)
+            }
+        }
+    }
+
+    /**
+     * If the player page has not supplied lyrics shortly after a track
+     * starts, fetch original-platform lyrics here so 锁屏歌词 works from
+     * the mini player / background too. The grace delay lets the UI's
+     * own fetch win and avoids a duplicate request in the common case.
+     */
+    private fun scheduleLockScreenLyricsFetch(track: Track) {
+        if (!lockScreenLyricsEnabled()) return
+        if (lyricsTrackKey == track.key && lyricsLines.isNotEmpty()) return
+        scope.launch {
+            delay(LOCK_LYRICS_FETCH_GRACE_MS)
+            if (currentTrack?.key != track.key) return@launch
+            if (lyricsTrackKey == track.key && lyricsLines.isNotEmpty()) return@launch
+            if (!lockScreenLyricsEnabled()) return@launch
+            val client = lyricsClients[track.platform] ?: return@launch
+            val lines = runCatching { client.lyrics(track) }
+                .getOrDefault(emptyList())
+            if (lines.isNotEmpty() && currentTrack?.key == track.key) {
+                lyricsTrackKey = track.key
+                lyricsLines = lines
+                refreshLockScreenLyrics()
+            }
+        }
     }
 
     /** Waits (without blocking) for the async MediaController connection. */
@@ -429,17 +661,33 @@ class PlayerEngine(context: Context) {
                 if (controller != null) {
                     syncPositionAndDuration()
                     syncPlayingState()
+                    // 锁屏歌词 line follows the playhead (signature-gated,
+                    // and reads the settings switch live each poll).
+                    refreshLockScreenLyrics()
                 }
                 delay(POSITION_POLL_MS)
             }
         }
     }
 
-    private companion object {
-        const val POSITION_POLL_MS = 250L
-        const val CONNECT_POLL_MS = 50L
-        const val CONNECT_TIMEOUT_MS = 10_000L
-        const val MAX_CONSECUTIVE_FAILURES = 5
-        const val RESTART_THRESHOLD_MS = 3_000L
+    companion object {
+        /**
+         * The live engine, for player-page components that are not handed
+         * it through their signature (more-menu plugin switch, matching
+         * capsule, album overlay play). Set on init, cleared on release.
+         */
+        var activeInstance: PlayerEngine? = null
+            private set
+
+        private const val POSITION_POLL_MS = 250L
+        private const val CONNECT_POLL_MS = 50L
+        private const val CONNECT_TIMEOUT_MS = 10_000L
+        private const val MAX_CONSECUTIVE_FAILURES = 5
+        private const val RESTART_THRESHOLD_MS = 3_000L
+
+        // Slight lead so the lock-screen line flips just before it is
+        // sung, absorbing system render latency (iOS uses 0.35 s).
+        private const val LYRIC_LEAD_MS = 350L
+        private const val LOCK_LYRICS_FETCH_GRACE_MS = 2_000L
     }
 }

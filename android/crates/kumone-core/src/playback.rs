@@ -11,40 +11,48 @@ use crate::netease::{
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FreeTimeTrialPrivilege {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub remain_time: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FreeTrialPrivilege {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub cannot_listen_reason: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongUrlData {
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub id: i64,
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     pub url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub br: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub size: i64,
-    #[serde(rename = "type")]
+    #[serde(
+        default,
+        rename = "type",
+        deserialize_with = "crate::decode::option_string_lenient"
+    )]
     pub format: Option<String>,
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     pub level: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub fee: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub time: i64,
-    #[serde(default)]
+    // Per-item status (404 = unplayable), not the envelope code: null means 0.
+    #[serde(default, deserialize_with = "crate::decode::i64_lenient")]
     pub code: i64,
     #[serde(default)]
     pub free_trial_info: Option<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     pub free_time_trial_privilege: Option<FreeTimeTrialPrivilege>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::option_lenient")]
     pub free_trial_privilege: Option<FreeTrialPrivilege>,
 }
 
@@ -66,10 +74,14 @@ impl SongUrlData {
 
 #[derive(Debug, Deserialize)]
 struct SongUrlResponse {
-    #[serde(default = "ok_code")]
+    #[serde(
+        default = "ok_code",
+        deserialize_with = "crate::decode::i64_lenient_code"
+    )]
     code: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::decode::vec_lenient")]
     data: Vec<SongUrlData>,
+    #[serde(default, deserialize_with = "crate::decode::option_string_lenient")]
     message: Option<String>,
 }
 
@@ -77,14 +89,40 @@ const fn ok_code() -> i64 {
     200
 }
 
+/// `Display` is user-facing (the FFI layer forwards it to the UI); the raw
+/// serde detail is available via [`PlaybackDecodeError::detail`] for logs.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PlaybackDecodeError {
-    #[error("failed to decode song URL response: {0}")]
+    #[error("网易云播放数据解析失败，请稍后重试")]
     Decode(String),
-    #[error("NetEase song URL request failed with code {code}: {message}")]
+    #[error("网易云播放请求失败（{code}）：{message}")]
     Business { code: i64, message: String },
-    #[error("NetEase returned no full playback URL for track {0}")]
+    #[error("没有可播放的完整音源")]
     NoPlayableUrl(i64),
+}
+
+impl PlaybackDecodeError {
+    /// Internal detail (serde message / track id), for logs only.
+    #[must_use]
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            Self::Decode(detail) => Some(detail.clone()),
+            Self::NoPlayableUrl(track_id) => Some(format!("no playable url for track {track_id}")),
+            Self::Business { .. } => None,
+        }
+    }
+
+    /// Stable classification for UI state mapping.
+    #[must_use]
+    pub fn class(&self) -> crate::errors::ErrorClass {
+        match self {
+            Self::Decode(_) => crate::errors::ErrorClass::Decoding,
+            Self::NoPlayableUrl(_) => crate::errors::ErrorClass::Unplayable,
+            Self::Business { code, message } => {
+                crate::errors::classify_business_code(*code, message)
+            }
+        }
+    }
 }
 
 pub fn build_song_url_request(
@@ -178,6 +216,24 @@ mod tests {
         assert_eq!(data[0].url.as_deref(), Some("https://audio"));
         assert_eq!(data[0].level.as_deref(), Some("lossless"));
         assert!(!data[0].is_trial_or_restricted());
+    }
+
+    #[test]
+    fn float_string_and_null_numeric_fields_decode() {
+        let data = decode_song_url_response(
+            r#"{"code":"200","data":[{"id":"42","url":"https://audio","br":999000.0,"size":"1234","type":"flac","level":"lossless","fee":null,"time":180000.0,"code":200.0,"freeTimeTrialPrivilege":{"remainTime":"0"}}]}"#,
+        )
+        .expect("lenient numeric shapes decode");
+        assert_eq!(data[0].id, 42);
+        assert_eq!(data[0].br, 999_000);
+        assert_eq!(data[0].size, 1234);
+        assert_eq!(data[0].fee, 0);
+        assert_eq!(data[0].time, 180_000);
+        assert!(!data[0].is_trial_or_restricted());
+
+        let empty = decode_song_url_response(r#"{"code":200.0,"data":null}"#)
+            .expect("null data is an empty list");
+        assert!(empty.is_empty());
     }
 
     #[test]

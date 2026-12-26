@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val kumoneVersionName = providers.gradleProperty("kumoneVersion").orElse("0.1.1-Beta1")
+val kumoneVersionName = providers.gradleProperty("kumoneVersion").orElse("0.1.1-Beta2")
 val kumoneVersionCode = providers.gradleProperty("kumoneVersionCode").map(String::toInt).orElse(1)
 val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
@@ -17,6 +17,44 @@ val hasReleaseSigning = listOf(
     releaseKeyAlias,
     releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
+
+// Launcher icon: reuse the exact iOS Pinely.png from the repo root so the
+// Android icon matches iOS. rootProject is android/, so ../AppIcon.icon is
+// the repo-root icon source. Generated into mipmap-xxxhdpi at build time
+// under a unique name: the legacy Kite mipmap-*/ic_launcher_foreground.png
+// files still in res/ must never shadow it (Huawei xxxhdpi picked the old
+// Kite art when the names collided), so the adaptive icon foreground points
+// at @mipmap/ic_launcher_pinely_foreground only.
+val pinelyIconResDir = layout.buildDirectory.dir("generated/pinelyIconRes")
+val copyPinelyIcon by tasks.registering(Copy::class) {
+    from(rootProject.file("../AppIcon.icon/Assets/Pinely.png")) {
+        rename { "ic_launcher_pinely_foreground.png" }
+    }
+    into(pinelyIconResDir.map { it.dir("mipmap-xxxhdpi") })
+}
+tasks.named("preBuild") { dependsOn(copyPinelyIcon) }
+
+// Support / 赞赏 QR images: reuse the exact iOS imagesets from the repo so
+// the WeChat / USDT codes match iOS. Binary images cannot be pushed into
+// android/ through the connector, so they are copied at build time from
+// the repo paths (rootProject is android/, so ../ios is the repo ios/)
+// into a generated assets dir; SupportAuthorPage reads them via
+// context.assets ("support-wechat.jpg" / "support-usdt-tron.jpg").
+val pinelySupportAssetsDir = layout.buildDirectory.dir("generated/pinelySupportAssets")
+val copySupportQr by tasks.registering(Copy::class) {
+    from(
+        rootProject.file(
+            "../ios/KiteIOS/Assets.xcassets/SupportWeChat.imageset/support-wechat.jpg",
+        ),
+    )
+    from(
+        rootProject.file(
+            "../ios/KiteIOS/Assets.xcassets/SupportUSDT.imageset/support-usdt-tron.jpg",
+        ),
+    )
+    into(pinelySupportAssetsDir)
+}
+tasks.named("preBuild") { dependsOn(copySupportQr) }
 
 android {
     namespace = "dev.yuxinqiao.kumone"
@@ -75,6 +113,11 @@ android {
             // through AndroidSourceSet.kotlin explicitly.
             kotlin.directories += "build/generated/uniffi/kotlin"
             jniLibs.directories += "build/generated/uniffi/jniLibs"
+            // Generated Pinely launcher icon (see copyPinelyIcon above);
+            // same relative-path shape as the UniFFI registrations.
+            res.directories += "build/generated/pinelyIconRes"
+            // Generated support QR images (see copySupportQr above).
+            assets.directories += "build/generated/pinelySupportAssets"
         }
     }
 
@@ -115,6 +158,10 @@ dependencies {
     // Android; the shared Rust core remains independent of JNA and coroutines.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+
+    // Plugin JS runtime (lx protocol): QuickJS with prebuilt .so per ABI,
+    // no NDK/CMake needed in CI. Rhino cannot parse async/await.
+    implementation("io.github.dokar3:quickjs-kt:1.1.4")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -24,6 +24,7 @@ const FORM_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionCookies {
+    #[serde(default, deserialize_with = "crate::decode::string_map_lenient")]
     values: BTreeMap<String, String>,
 }
 
@@ -101,9 +102,13 @@ impl SessionCookies {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestSpec {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub method: String,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub url: String,
+    #[serde(default, deserialize_with = "crate::decode::string_map_lenient")]
     pub headers: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub body: String,
 }
 

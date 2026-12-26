@@ -1,0 +1,7 @@
+# 本地 `wrangler dev` 用：复制为 .dev.vars 后填真值（.dev.vars 已 gitignore）。
+# 线上不要用这个文件，用 `wrangler secret put` 设置。
+RESEND_API_KEY=
+MAIL_FROM=
+ADMIN_TOKEN=
+ALIPAY_CODE=
+ALIPAY_NOTE=

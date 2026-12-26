@@ -1,0 +1,1 @@
+{"description":"Pinely 反馈 Bug / 支付宝口令赞赏后端（Cloudflare Worker + Resend）","devDependencies":{"@cloudflare/workers-types":"^4.20250101.0","typescript":"^5.7.0","wrangler":"^4.0.0"},"name":"pinely-feedback-worker","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev","typecheck":"tsc --noEmit"},"type":"module","version":"0.1.0"}

@@ -38,10 +38,27 @@ data class Playlist(
     val description: String? = null,
 )
 
+/** One timed word (or short run) inside a lyric line: measured timing from
+ *  NetEase `yrc` / Soda word tags / inline QQ word tags when the platform
+ *  carries it (mirrors iOS `LyricWord`). [startMs] is absolute track time. */
+data class LyricWord(
+    val text: String,
+    val startMs: Long,
+    val durationMs: Long,
+) {
+    val endMs: Long get() = startMs + durationMs
+}
+
 data class LyricLine(
     val timeMs: Long,
     val text: String,
     val translation: String? = null,
+    /** Per-word measured timing for karaoke highlighting; empty when the
+     *  platform only gave line timing (UI spreads the line instead).
+     *  When non-empty, the words' text joined is exactly [text]. */
+    val words: List<LyricWord> = emptyList(),
+    /** When the line's singing ends (yrc/Soda line duration), if known. */
+    val endMs: Long? = null,
 )
 
 /** One saved login slot. Platforms may hold many slots at once; logging in
@@ -79,14 +96,9 @@ object AudioSources {
             note = "补网易云会员歌曲，锁定常开",
         ),
         AudioSourceItem("builtin:kugouKuwo", "酷狗 / 酷我"),
-        // Bundled lx plugin sources (iOS Beta28 migration: default on).
-        // Beta1 has no JS plugin runtime yet; rows keep local state only.
-        AudioSourceItem("plugin:quandouyao", "全豆要聚合", note = "插件音源 · Beta1 运行时未接通"),
-        AudioSourceItem("plugin:xinglan", "星澜聚合", note = "插件音源 · Beta1 运行时未接通"),
-        AudioSourceItem("plugin:xinghai", "星海", note = "插件音源 · Beta1 运行时未接通"),
-        AudioSourceItem("plugin:nianxin", "念心", note = "插件音源 · Beta1 运行时未接通"),
-        AudioSourceItem("plugin:molan", "墨澜", note = "插件音源 · Beta1 运行时未接通"),
-        AudioSourceItem("plugin:changqing", "长青SVIP", note = "插件音源 · Beta1 运行时未接通"),
+        // Plugin rows (plugin:<id>) are owned by data/plugins
+        // PluginAudioSources.sync; do not hardcode them here or deleted
+        // bundled plugins would resurrect as zombie rows.
     )
 }
 

@@ -27,13 +27,19 @@ const EAPI_KEY: &[u8; 16] = b"e82ckenh8dichen8";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WeapiForm {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub params: String,
-    #[serde(rename = "encSecKey")]
+    #[serde(
+        default,
+        rename = "encSecKey",
+        deserialize_with = "crate::decode::string_lenient"
+    )]
     pub enc_sec_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EapiForm {
+    #[serde(default, deserialize_with = "crate::decode::string_lenient")]
     pub params: String,
 }
 
