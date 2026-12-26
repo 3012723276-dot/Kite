@@ -108,12 +108,15 @@ struct SodaPassportTests {
         let qr = SodaMusicClient.parsePCQRCode(Data(
             #"{"data":{"error_code":0,"token":"tok123","qrcode_index_url":"https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=scan456"}}"#.utf8))
         #expect(qr?.token == "tok123")
-        // Beta28: QR content is qrcode_index_url verbatim
-        // (decoded from the official QR image); Beta27's
-        // invented scan_login link scanned to error_code=7.
+        // Beta31: QR encodes scan_login with the token
+        // from qrcode_index_url (scan456), while polling
+        // keeps the response token (tok123). Beta27 mixed
+        // them, Beta28/30 showed the generic SDK URL —
+        // both scanned to error_code=7.
         #expect(qr?.scanURL.absoluteString ==
-            "https://bff-pc.qishui.com/ucenter_web/app/"
-            + "sdk-next?token=scan456")
+            "https://bff-pc.qishui.com/light/invoke/"
+            + "scan_login?token=scan456&os=Windows"
+            + "&computer_name=Pinely")
         #expect(SodaMusicClient.pcScanURL(
             qrcodeIndexURL: "https://evil.example/?token=x")
             == nil)
@@ -124,24 +127,24 @@ struct SodaPassportTests {
         let items = SodaMusicClient.pcPassportQueryItems(
             device: SodaMusicClient.PCDevice(
                 id: "111", install: "222"))
-        // Beta30: Android-machine identity replaces PC
-        // (PC QR still scanned to error_code=7 on device).
+        // Beta31: PC client identity again (user request),
+        // with the official security SDK session in the
+        // login page fixing the error_code=7 polling.
         #expect(items.contains {
-            $0.name == "device_platform"
-                && $0.value == "android"
+            $0.name == "device_platform" && $0.value == "PC"
         })
         #expect(items.contains {
-            $0.name == "version_code" && $0.value == "22.2.0"
+            $0.name == "version_code" && $0.value == "3.7.0"
         })
-        let android = SodaMusicClient
-            .androidClientQueryItems()
-        #expect(android.contains {
-            $0.name == "app_name"
-                && $0.value == "luna_android"
-        })
-        #expect(android.contains {
-            $0.name == "device_platform"
-                && $0.value == "android"
-        })
+        // Beta31 audio-source order normalization.
+        let order = SettingsManager.normalizedAudioSourceOrder(
+            ["plugin:unknown", "builtin:pyncmd",
+             "builtin:qqmusic", "builtin:qqmusic"])
+        #expect(order.first == "builtin:pyncmd")
+        #expect(order[1] == "builtin:qqmusic")
+        #expect(order.last == "builtin:kugouKuwo")
+        #expect(Set(order).count == order.count)
+        #expect(order.count
+            == SettingsManager.defaultAudioSourceOrder.count)
     }
 }

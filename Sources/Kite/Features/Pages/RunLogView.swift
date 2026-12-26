@@ -11,6 +11,9 @@ import AppKit
 struct RunLogView: View {
     @ObservedObject private var store = RunLogStore.shared
     @State private var showClearConfirmation = false
+    /// Beta31: log exported to a .txt file so the share
+    /// sheet can save it to Files.
+    @State private var shareFileURL: URL?
 
     var body: some View {
         Group {
@@ -27,7 +30,7 @@ struct RunLogView: View {
                             entryRow(entry)
                         }
                     } footer: {
-                        Text("日志保存在本机，不包含密码或 Cookie；反馈问题时可复制后附上")
+                        Text("日志保存在本机，不包含密码或 Cookie；反馈问题时可分享保存到文件后附上")
                     }
                     Section {
                         PlayerClearanceSpacer()
@@ -39,6 +42,13 @@ struct RunLogView: View {
         .navigationTitle("运行日志")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if let shareFileURL {
+                    ShareLink(item: shareFileURL) {
+                        Label("分享日志",
+                              systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(store.entries.isEmpty)
+                }
                 Button {
                     copyLog()
                 } label: {
@@ -53,6 +63,10 @@ struct RunLogView: View {
                 }
                 .disabled(store.entries.isEmpty)
             }
+        }
+        .onAppear { prepareShareFile() }
+        .onChange(of: store.entries.count) { _ in
+            prepareShareFile()
         }
         .confirmationDialog("清空运行日志？", isPresented: $showClearConfirmation) {
             Button("清空日志", role: .destructive) {
@@ -89,6 +103,18 @@ struct RunLogView: View {
         case .info: return Theme.accent
         case .warning: return .orange
         case .error: return .red
+        }
+    }
+
+    private func prepareShareFile() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Pinely-运行日志.txt")
+        do {
+            try store.exportText().write(
+                to: url, atomically: true, encoding: .utf8)
+            shareFileURL = url
+        } catch {
+            shareFileURL = nil
         }
     }
 

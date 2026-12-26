@@ -297,7 +297,7 @@ enum SodaMusicClient {
             if let resolved = pc.url {
                 if !pc.isPreview {
                     await logFailure(
-                        "汽水整曲取链成功（安卓机/PC客户端）："
+                        "汽水整曲取链成功（PC客户端）："
                         + pc.reason)
                     return resolved
                 }
@@ -436,23 +436,26 @@ enum SodaMusicClient {
     // previewed for this free_vip account (Beta25/26 logs).
 
     static let pcClientVersion = "3.7.0"
-    // Beta30: Android-machine identity (user 2026-12-25:
-    // 和QQ音乐一样绕一下，连安卓机). The PC QR still scanned
-    // to error_code=7 on device (Beta28/29 logs) and the
-    // account's free_vip entitlement is a mobile one, so
-    // both the QR login and the first playback leg now
-    // present as the Android app (com.luna.music) instead
-    // of the PC client. Verified live anonymously
-    // 2026-12-25: /service/2/device_register/ with Android
-    // params returns real device/install ids, passport
-    // get_qrcode with device_platform=android returns
-    // error_code 0 + an android qrcode_index_url, and
-    // check_qrconnect answers status=new.
-    static let androidClientVersion = "22.2.0"
-    static let androidUserAgent =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+    // Beta31: back to the PC client (user 2026-12-26:
+    // 就做pc端的接口吧), done the way that actually
+    // completes: manual HTTP QR polling answered
+    // error_code=7 after every scan (PC Beta28/29 and
+    // Android Beta30 alike) because the passport flow is
+    // bound to the official security SDK session (ttwid +
+    // bdms signing inside a browser). The login page now
+    // runs that SDK in an isolated WKWebView and does
+    // get_qrcode/check_qrconnect from inside it — the
+    // shape xTreeRoot/mygo-music-soda 0.4.0 verified on
+    // iOS (protocol facts only, reimplemented). Two
+    // tickets stay separate: the QR encodes scan_login
+    // with the token from qrcode_index_url, polling uses
+    // the response token. Beta27 mixed them up and
+    // Beta28 showed the generic SDK URL, which enters a
+    // different authorization flow.
+    static let pcUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         + "AppleWebKit/537.36 (KHTML, like Gecko) "
-        + "Chrome/120.0 Mobile Safari/537.36"
+        + "Chrome/120.0 Safari/537.36"
 
     struct PCDevice: Equatable {
         var id: String
@@ -463,9 +466,9 @@ enum SodaMusicClient {
     /// logins (the official client reuses one install).
     static var storedPCDevice: PCDevice? {
         let defaults = UserDefaults.standard
-        guard let id = defaults.string(forKey: "qishuiAndroidDeviceID"),
+        guard let id = defaults.string(forKey: "qishuiPCDeviceID"),
               let install = defaults.string(
-                  forKey: "qishuiAndroidInstallID"),
+                  forKey: "qishuiPCInstallID"),
               !id.isEmpty, !install.isEmpty,
               id.allSatisfy(\.isNumber),
               install.allSatisfy(\.isNumber)
@@ -495,41 +498,36 @@ enum SodaMusicClient {
         if let stored = storedPCDevice { return stored }
         var components = URLComponents(
             string: "https://api.qishui.com/service/2/"
-                + "device_register/")!
+                + "desktop/device_register/")!
         components.queryItems = [
             .init(name: "aid", value: "386088"),
             .init(name: "channel", value: "official"),
-            .init(name: "os", value: "Android"),
-            .init(name: "os_version", value: "14"),
-            .init(name: "device_platform", value: "android"),
-            .init(name: "app_version",
-                  value: androidClientVersion),
+            .init(name: "os", value: "Windows"),
+            .init(name: "os_version", value: "Windows 10: 10.0"),
+            .init(name: "device_platform", value: "PC"),
+            .init(name: "app_version", value: pcClientVersion),
         ]
         let header: [String: Any] = [
             "aid": 386088, "channel": "official",
-            "os": "Android", "os_version": "14",
-            "device_platform": "android",
-            "app_version": androidClientVersion,
-            "version_code": 220200,
+            "os": "Windows", "os_version": "Windows 10: 10.0",
+            "device_platform": "PC",
+            "app_version": pcClientVersion,
             "device_id": "", "install_id": "",
             "sdk_version": "1.0", "sdk_version_code": 1,
             "mc": "00:00:00:00:00:00",
-            "package": "com.luna.music", "language": "zh-CN",
-            "device_model": "Pixel 8",
-            "device_brand": "google",
+            "package": "com.soda.music", "language": "zh-CN",
+            "device_model": "no detected",
             "time_zone": "Asia/Shanghai",
-            "tz_name": "Asia/Shanghai", "tz_offset": 28800,
-            "resolution": "1080x2400", "app_region": "cn",
+            "tz_name": "Asia/Shanghai", "tz_offset": 0,
+            "resolution": "no detected", "app_region": "cn",
             "app_language": "zh-CN", "display_name": "汽水音乐",
-            "openudid": UUID().uuidString
-                .replacingOccurrences(of: "-", with: "")
-                .lowercased(),
-            "cdid": UUID().uuidString.lowercased(),
+            "pc_uuid": UUID().uuidString.lowercased(),
+            "pc_serial": "",
         ]
         var request = URLRequest(url: components.url!)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
-        request.setValue("Luna/\(androidClientVersion) Android",
+        request.setValue("LunaPC/\(pcClientVersion)(official)",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
@@ -547,10 +545,10 @@ enum SodaMusicClient {
               let device = parsePCDevice(data)
         else { throw ClientError.badResponse }
         UserDefaults.standard.set(
-            device.id, forKey: "qishuiAndroidDeviceID")
+            device.id, forKey: "qishuiPCDeviceID")
         UserDefaults.standard.set(
-            device.install, forKey: "qishuiAndroidInstallID")
-        await logFailure("汽水安卓机已注册（device_id长度"
+            device.install, forKey: "qishuiPCInstallID")
+        await logFailure("汽水PC客户端已注册（device_id长度"
             + "\(device.id.count)）")
         return device
     }
@@ -578,9 +576,9 @@ enum SodaMusicClient {
             .init(name: "is_from_ttaccountsdk", value: "1"),
             .init(name: "account_sdk_source", value: "web"),
             .init(name: "language", value: "zh"),
-            .init(name: "device_platform", value: "android"),
+            .init(name: "device_platform", value: "PC"),
             .init(name: "version_code",
-                  value: androidClientVersion),
+                  value: pcClientVersion),
             .init(name: "is_new_login", value: "1"),
             .init(name: "is_from_iesaccountsaas", value: "1"),
             .init(name: "device_id", value: device.id),
@@ -595,21 +593,31 @@ enum SodaMusicClient {
         var scanURL: URL
     }
 
-    /// The QR content is qrcode_index_url verbatim: decoding
-    /// the official response's own QR image 2026-12-25 gave
-    /// exactly that sdk-next URL. Beta27 instead rendered an
-    /// invented scan_login deep link; scanning it left the
-    /// token invalid and polling answered error_code=7.
+    /// The QR content is the dedicated scan_login entry
+    /// carrying the token from qrcode_index_url — NOT the
+    /// response token (that one is only for polling) and
+    /// NOT qrcode_index_url itself (the generic SDK page,
+    /// a different authorization flow; Beta28/30 scans
+    /// answered error_code=7).
     static func pcScanURL(qrcodeIndexURL: String) -> URL? {
         guard let url = URL(string: qrcodeIndexURL),
               url.scheme == "https",
               url.host == "bff-pc.qishui.com",
-              URLComponents(url: url, resolvingAgainstBaseURL: false)?
+              let token = URLComponents(
+                  url: url, resolvingAgainstBaseURL: false)?
                   .queryItems?
-                  .contains(where: { $0.name == "token"
-                      && !($0.value ?? "").isEmpty }) == true
+                  .first(where: { $0.name == "token" })?.value,
+              !token.isEmpty
         else { return nil }
-        return url
+        var components = URLComponents(
+            string: "https://bff-pc.qishui.com"
+                + "/light/invoke/scan_login")!
+        components.queryItems = [
+            .init(name: "token", value: token),
+            .init(name: "os", value: "Windows"),
+            .init(name: "computer_name", value: "Pinely"),
+        ]
+        return components.url
     }
 
     static func parsePCQRCode(_ data: Data) -> PCQRCode? {
@@ -645,7 +653,7 @@ enum SodaMusicClient {
             + extraQuery
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 15
-        request.setValue(androidUserAgent,
+        request.setValue(pcUserAgent,
                          forHTTPHeaderField: "User-Agent")
         request.setValue(pcCSRFToken(),
                          forHTTPHeaderField:
@@ -690,7 +698,7 @@ enum SodaMusicClient {
                 .flatMap {
                     ($0["error_code"] as? NSNumber)?.intValue
                 }
-            await logFailure("汽水安卓机二维码获取失败 error_code="
+            await logFailure("汽水PC客户端二维码获取失败 error_code="
                 + "\(code.map(String.init) ?? "无")"
                 + "（\(data.count)字节）")
             throw ClientError.badResponse
@@ -769,7 +777,7 @@ enum SodaMusicClient {
                 }
             }
             await logFailure(
-                "汽水安卓机扫码已确认但没拿到 sessionid，cookie名="
+                "汽水PC客户端扫码已确认但没拿到 sessionid，cookie名="
                 + (pcCookieStorage.cookies ?? [])
                     .map(\.name).sorted().joined(separator: ","))
             return .failed(String(localized:
@@ -777,7 +785,7 @@ enum SodaMusicClient {
         default:
             if let code = parsed.errorCode, code != 0 {
                 await logFailure(
-                    "汽水安卓机扫码轮询 error_code=\(code)"
+                    "汽水PC客户端扫码轮询 error_code=\(code)"
                     + " status=\(parsed.status)")
                 if code == 2046 {
                     return .failed(String(localized:
@@ -790,40 +798,6 @@ enum SodaMusicClient {
             }
             return .waiting
         }
-    }
-
-    /// Android app query identity (Beta30): the mobile
-    /// client the free_vip entitlement belongs to.
-    static func androidClientQueryItems() -> [URLQueryItem] {
-        var items: [URLQueryItem] = [
-            .init(name: "aid", value: "386088"),
-            .init(name: "app_name", value: "luna_android"),
-            .init(name: "region", value: "cn"),
-            .init(name: "geo_region", value: "cn"),
-            .init(name: "os_region", value: "cn"),
-            .init(name: "sim_region", value: ""),
-            .init(name: "cdid", value: ""),
-            .init(name: "version_name",
-                  value: androidClientVersion),
-            .init(name: "version_code", value: "220200"),
-            .init(name: "channel", value: "official"),
-            .init(name: "ac", value: "wifi"),
-            .init(name: "tz_name", value: "Asia/Shanghai"),
-            .init(name: "resolution", value: "1080x2400"),
-            .init(name: "device_platform", value: "android"),
-            .init(name: "device_type", value: "Pixel 8"),
-            .init(name: "device_brand", value: "google"),
-            .init(name: "os_version", value: "14"),
-            .init(name: "os_api", value: "34"),
-        ]
-        if let device = storedPCDevice {
-            items += [
-                .init(name: "device_id", value: device.id),
-                .init(name: "iid", value: device.install),
-                .init(name: "fp", value: device.id),
-            ]
-        }
-        return items
     }
 
     /// PC client query identity for luna/pc endpoints.
@@ -868,19 +842,6 @@ enum SodaMusicClient {
         ref: PlatformTrackRef, mediaType: String
     ) async -> (url: URL?, isPreview: Bool, reason: String) {
         let shapes: [(String, String, [URLQueryItem])] = [
-            ("android/track",
-             "https://api.qishui.com/luna/track",
-             androidClientQueryItems() + [
-                .init(name: "track_id", value: ref.trackID),
-                .init(name: "media_type", value: mediaType),
-             ]),
-            ("android/track_v2",
-             "https://api.qishui.com/luna/h5/track_v2",
-             androidClientQueryItems() + [
-                .init(name: "track_id", value: ref.trackID),
-                .init(name: "media_type", value: mediaType),
-                .init(name: "queue_type", value: ""),
-             ]),
             ("pc/track", "https://api.qishui.com/luna/track", [
                 .init(name: "aid", value: "386088"),
                 .init(name: "track_id", value: ref.trackID),
@@ -902,9 +863,7 @@ enum SodaMusicClient {
             guard let url = components.url else { continue }
             var request = URLRequest(url: url)
             request.setValue(
-                label.hasPrefix("android")
-                    ? "Luna/\(androidClientVersion) Android"
-                    : "LunaPC/\(pcClientVersion)(452316191)",
+                "LunaPC/\(pcClientVersion)(452316191)",
                 forHTTPHeaderField: "User-Agent")
             let data: Data
             do {
@@ -1016,7 +975,7 @@ enum SodaMusicClient {
             .init(name: "vehicle_type", value: "BYD"),
             .init(name: "device_brand", value: "BYD"),
             .init(name: "device_type", value: "BYD"),
-            .init(name: "device_platform", value: "android"),
+            .init(name: "device_platform", value: "PC"),
             .init(name: "resolution", value: "1920x1080"),
             .init(name: "os_version", value: "13"),
             .init(name: "ac", value: "wifi"),
@@ -1047,7 +1006,7 @@ enum SodaMusicClient {
                   value: "{\"source\":\"pc_auth\","
                     + "\"not_skip_confirm\":\"true\"}"),
             .init(name: "source_from", value: "native"),
-            .init(name: "device_platform", value: "android"),
+            .init(name: "device_platform", value: "PC"),
             // md5("com.luna.music.car")
             .init(name: "app_identity",
                   value: "82a0737a3f8d93d9958c8a7938bbc365"),
@@ -1269,7 +1228,7 @@ enum SodaMusicClient {
         components.queryItems = [
             .init(name: "aid", value: "1128"),
             .init(name: "client_key", value: "aw4bbxfujo741d09"),
-            .init(name: "device_platform", value: "android"),
+            .init(name: "device_platform", value: "PC"),
         ]
         var request = URLRequest(url: components.url!)
         request.httpMethod = "POST"

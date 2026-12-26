@@ -1033,10 +1033,23 @@ final class PlayerService: ObservableObject {
         // #104 made the source list configurable; resolve through the enabled
         // sources (single-shot here, so nothing is excluded).
         if url == nil || data?.freeTrialInfo != nil, SettingsManager.shared.enableUnblock {
+            let ordered = SettingsManager.shared.audioSourceOrder
+                .flatMap { token -> [AudioSourceID] in
+                    if token == "builtin:kugouKuwo" {
+                        return [.kugou, .kuwo]
+                    }
+                    if token.hasPrefix("builtin:"),
+                       let id = AudioSourceID(rawValue: String(
+                        token.dropFirst("builtin:".count))) {
+                        return [id]
+                    }
+                    return []
+                }
             let resolution = await UnblockService.resolve(
                 track,
                 enabledSources: SettingsManager.shared.enabledAudioSourceIDs,
-                excluding: []
+                excluding: [],
+                orderedSources: ordered
             )
             if let unblocked = resolution.source {
                 url = unblocked.url

@@ -192,6 +192,7 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let enablePluginAudioSources = "settings.enablePluginAudioSources"
         static let pluginSourcePriority = "settings.pluginSourcePriority"
+        static let audioSourceOrder = "settings.audioSourceOrder"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
     }
@@ -350,6 +351,51 @@ final class SettingsManager: ObservableObject {
             UserDefaults.standard.set(
                 pluginSourcePriority.rawValue, forKey: Keys.pluginSourcePriority)
         }
+    }
+
+    /// Beta31: unified audio-source order for 查看音源 —
+    /// locked built-ins, bundled plugin sources and the
+    /// combined 酷狗/酷我 row in one reorderable list.
+    /// Gray tracks try enabled sources in exactly this
+    /// order. Tokens: "builtin:<id>", "plugin:<id>",
+    /// "builtin:kugouKuwo".
+    @Published var audioSourceOrder: [String] {
+        didSet {
+            UserDefaults.standard.set(
+                audioSourceOrder, forKey: Keys.audioSourceOrder)
+        }
+    }
+
+    static var defaultAudioSourceOrder: [String] {
+        ["builtin:qqmusic", "builtin:qishui", "builtin:pyncmd"]
+            + BundledAudioSources.all.map { "plugin:\($0.id)" }
+            + ["builtin:kugouKuwo"]
+    }
+
+    /// Keeps the saved order, drops unknown tokens, and
+    /// slots any missing source back at its default place
+    /// (new bundled sources land before 酷狗/酷我）.
+    static func normalizedAudioSourceOrder(
+        _ raw: [String]
+    ) -> [String] {
+        let defaults = defaultAudioSourceOrder
+        let known = Set(defaults)
+        var order: [String] = []
+        for token in raw
+        where known.contains(token) && !order.contains(token) {
+            order.append(token)
+        }
+        for token in defaults where !order.contains(token) {
+            if token == "builtin:kugouKuwo" {
+                order.append(token)
+            } else if let index = order.firstIndex(
+                of: "builtin:kugouKuwo") {
+                order.insert(token, at: index)
+            } else {
+                order.append(token)
+            }
+        }
+        return order
     }
 
     /// Floating desktop lyrics window (LyricsX-style).
@@ -554,6 +600,8 @@ final class SettingsManager: ObservableObject {
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
         pluginSourcePriority = defaults.string(forKey: Keys.pluginSourcePriority)
             .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
+        audioSourceOrder = Self.normalizedAudioSourceOrder(
+            defaults.stringArray(forKey: Keys.audioSourceOrder) ?? [])
         // Beta29 fix: compute into locals and assign once. Beta28
         // assigned, then mutated enablePluginAudioSources /
         // enabledAudioSourceIDs before the remaining stored

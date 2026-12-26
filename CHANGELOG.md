@@ -7,6 +7,24 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta31 - 2026-12-26
+
+### Fixed
+- Soda Music sign-in is the PC client again, done properly: the QR flow now runs inside an isolated web view loading the official security SDK (ttwid + bdms), because manual HTTP polling answered error_code=7 after every scan (Beta27-30, PC and Android alike). The QR encodes the dedicated scan_login entry with the token from qrcode_index_url while polling keeps the response token — the two tickets are no longer mixed up, and the generic SDK URL is no longer shown. Playback tries the PC client identity first again.
+
+### Added
+- 查看音源 is one reorderable list: long-press and drag to sort every source, including the three locked ones (QQ音乐 / 汽水音乐 / pyncmd stay always on and cannot be switched off, but they can move). Switches turn on and off normally, and gray tracks try enabled sources one by one in exactly the order shown, with a hint under 音源 explaining that the order decides which source is tried first.
+- 运行日志 gains a share button that exports the log as a text file, so it can be saved to Files or sent on.
+
+---
+
+### 修复
+- 汽水音乐登录改回 PC 客户端接口，这次做对：扫码流程放进隔离网页里加载官方安全 SDK（ttwid + bdms），因为手工 HTTP 轮询每次扫完都回 error_code=7（Beta27-30，PC 和安卓机都一样）。二维码编码的是专用 scan_login 入口、带 qrcode_index_url 里的票据，轮询用响应里的另一个票据，两个票据不再混，通用 SDK 链接也不再拿来当二维码。播放取链也先走 PC 客户端身份。
+
+### 新增
+- 查看音源改成一个可排序列表：长按拖动就能给所有音源排序，包括锁定的三个（QQ音乐 / 汽水音乐 / pyncmd 固定开启、不能关，但可以挪位置）。开关可以正常打开关闭，灰度歌曲按列表排的顺序依次试每个音源能不能播放，音源下面有小字提示说明排序决定先试哪个。
+- 运行日志加了分享按钮，日志导出成文本文件，可以保存到文件或发出去。
+
 ## iOS 0.1.7-Beta30 - 2026-12-25
 
 ### Changed

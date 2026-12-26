@@ -19,7 +19,9 @@ enum UnblockService {
     static func resolve(
         _ track: Track,
         enabledSources: Set<AudioSourceID>,
-        excluding attemptedSources: Set<AudioSourceID>
+        excluding attemptedSources: Set<AudioSourceID>,
+        orderedSources: [AudioSourceID] =
+            AudioSourceID.priorityOrder
     ) async -> Resolution {
         // Beta9 切歌加速：all sources are asked concurrently and
         // collected in priority order under one budget, instead of
@@ -30,38 +32,30 @@ enum UnblockService {
         // the lower-priority sources remain available for the
         // failure fall-through exactly as before.
         var attempts: [(AudioSourceID, Task<ResolvedAudioSource?, Never>)] = []
-        // Fixed priority (Beta14): QQ音乐, 汽水音乐, pyncmd,
-        // then 酷狗/酷我 — same order as the Settings switches.
-        for id in AudioSourceID.priorityOrder.prefix(2) {
+        // Beta31: collection order is the user's 查看音源
+        // order (locked sources included — they can be
+        // reordered, just not switched off).
+        for id in orderedSources {
             guard enabledSources.contains(id),
                   !attemptedSources.contains(id) else { continue }
             attempts.append((id, Task {
                 do {
-                    return try await platformFallback(track, source: id)
+                    switch id {
+                    case .qqmusic, .qishui:
+                        return try await platformFallback(
+                            track, source: id)
+                    case .pyncmd:
+                        return try await pyncmd(track)
+                    case .kugou, .kuwo:
+                        guard let provider = fallbackProviders
+                            .first(where: { $0.id == id })
+                        else { return nil }
+                        return try await provider.resolve(
+                            track: track)
+                    }
                 } catch {
                     logFailure(source: id, operation: "resolve",
                                error: error)
-                    return nil
-                }
-            }))
-        }
-        if enabledSources.contains(.pyncmd), !attemptedSources.contains(.pyncmd) {
-            attempts.append((.pyncmd, Task {
-                do {
-                    return try await pyncmd(track)
-                } catch {
-                    logFailure(source: .pyncmd, operation: "resolve", error: error)
-                    return nil
-                }
-            }))
-        }
-        for provider in fallbackProviders where enabledSources.contains(provider.id)
-            && !attemptedSources.contains(provider.id) {
-            attempts.append((provider.id, Task {
-                do {
-                    return try await provider.resolve(track: track)
-                } catch {
-                    logFailure(source: provider.id, operation: "resolve", error: error)
                     return nil
                 }
             }))

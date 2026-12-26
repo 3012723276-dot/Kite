@@ -1426,12 +1426,12 @@ final class PlayerService: ObservableObject {
         return false
     }
 
-    /// Gray-track fallback chain after the official URL fails. Order is
-    /// user-configurable (stage 4): built-in unblock sources and enabled
-    /// plugin / custom-source scripts, defaulting to built-in first.
-    /// Plugin sources additionally require their own opt-in switch and
-    /// per-plugin enablement; every failure falls through to the next
-    /// step and is recorded in the run log by `PluginRuntime`.
+    /// Gray-track fallback chain after the official URL
+    /// fails. Beta31: enabled sources are tried one by
+    /// one in the user's 查看音源 order — locked built-ins,
+    /// bundled plugin sources and 酷狗/酷我 in a single
+    /// list. Plugin sources additionally require their
+    /// own opt-in switch and per-plugin enablement.
     private func resolveAndLoadUnblocked(
         _ track: Track,
         generation: Int,
@@ -1445,33 +1445,68 @@ final class PlayerService: ObservableObject {
         else { return false }
 
         let settings = SettingsManager.shared
-        let builtinAvailable = !settings.enabledAudioSourceIDs.isEmpty
-        let pluginAvailable = settings.enablePluginAudioSources
-            && !PluginManager.shared.enabledAudioSourcePlugins.isEmpty
-        let steps = PluginSourcePriority.attemptOrder(
-            priority: settings.pluginSourcePriority,
-            builtinAvailable: builtinAvailable,
-            pluginAvailable: pluginAvailable)
-
-        for step in steps {
+        for token in settings.audioSourceOrder {
             guard generation == resolveGeneration,
                   !requiresActivePlayback || isPlaying
             else { return false }
-            switch step {
-            case .builtin:
+            if token == "builtin:kugouKuwo" {
+                for id in [AudioSourceID.kugou, .kuwo]
+                where settings.enabledAudioSourceIDs.contains(id)
+                    && !attemptedUnblockSources.contains(id) {
+                    if await loadFromBuiltinUnblock(
+                        track, sources: [id],
+                        generation: generation,
+                        requiresActivePlayback:
+                            requiresActivePlayback,
+                        resumeAt: resumeAt) {
+                        return true
+                    }
+                }
+            } else if token.hasPrefix("builtin:"),
+                      let id = AudioSourceID(rawValue: String(
+                        token.dropFirst("builtin:".count))),
+                      settings.enabledAudioSourceIDs.contains(id),
+                      !attemptedUnblockSources.contains(id) {
                 if await loadFromBuiltinUnblock(
-                    track, generation: generation,
+                    track, sources: [id],
+                    generation: generation,
                     requiresActivePlayback: requiresActivePlayback,
                     resumeAt: resumeAt) {
                     return true
                 }
-            case .plugin:
+            } else if token.hasPrefix("plugin:"),
+                      settings.enablePluginAudioSources,
+                      let plugin = PluginManager.shared.plugin(
+                        id: String(token.dropFirst("plugin:".count))),
+                      plugin.isEnabled,
+                      plugin.manifest.capabilities
+                        .contains(.audioSource),
+                      !attemptedPluginSourceIDs.contains(plugin.id) {
                 if await loadFromPluginSources(
-                    track, generation: generation,
+                    track, plugins: [plugin],
+                    generation: generation,
                     requiresActivePlayback: requiresActivePlayback,
                     resumeAt: resumeAt) {
                     return true
                 }
+            }
+        }
+        // User-installed plugin sources are not in 查看音源；
+        // they still get their turn after the ordered list.
+        if settings.enablePluginAudioSources {
+            let orderedIDs = Set(settings.audioSourceOrder
+                .filter { $0.hasPrefix("plugin:") }
+                .map { String($0.dropFirst("plugin:".count)) })
+            let rest = PluginManager.shared
+                .enabledAudioSourcePlugins
+                .filter { !orderedIDs.contains($0.id) }
+            if !rest.isEmpty,
+               await loadFromPluginSources(
+                track, plugins: rest,
+                generation: generation,
+                requiresActivePlayback: requiresActivePlayback,
+                resumeAt: resumeAt) {
+                return true
             }
         }
         return false
@@ -1479,17 +1514,19 @@ final class PlayerService: ObservableObject {
 
     private func loadFromBuiltinUnblock(
         _ track: Track,
+        sources: Set<AudioSourceID>,
         generation: Int,
         requiresActivePlayback: Bool,
         resumeAt: TimeInterval
     ) async -> Bool {
-        let enabledSources = SettingsManager.shared.enabledAudioSourceIDs
-        guard !enabledSources.isEmpty else { return false }
+        guard !sources.isEmpty else { return false }
 
         let resolution = await UnblockService.resolve(
             track,
-            enabledSources: enabledSources,
-            excluding: attemptedUnblockSources
+            enabledSources: sources,
+            excluding: attemptedUnblockSources,
+            orderedSources: AudioSourceID.priorityOrder
+                .filter { sources.contains($0) }
         )
         attemptedUnblockSources.formUnion(resolution.attemptedSources)
         guard let unblocked = resolution.source else { return false }
@@ -1518,12 +1555,13 @@ final class PlayerService: ObservableObject {
 
     private func loadFromPluginSources(
         _ track: Track,
+        plugins: [InstalledPlugin],
         generation: Int,
         requiresActivePlayback: Bool,
         resumeAt: TimeInterval
     ) async -> Bool {
         let quality = SettingsManager.shared.audioQuality
-        for plugin in PluginManager.shared.enabledAudioSourcePlugins
+        for plugin in plugins
         where !attemptedPluginSourceIDs.contains(plugin.id) {
             attemptedPluginSourceIDs.insert(plugin.id)
             guard let resolved = await PluginRuntime.shared.resolveAudioSource(

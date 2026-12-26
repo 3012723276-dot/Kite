@@ -1053,3 +1053,15 @@
 
 "只在本机保存和显示，不会上传到汽水音乐；「我的」里的汽水账号同步更新。" = "Saved and shown on this device only; never uploaded to Soda Music. The Soda account under Me updates too.";
 "汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（安卓机登录，播放和歌单同步都靠它）。" = "Soda scan: use two devices and scan with the Soda Music app on the other device (Android-device sign-in; playback and playlist sync rely on it).";
+
+"分享日志" = "Share Log";
+
+"长按拖动可以排序：遇到灰度歌曲时，会按这里排的顺序依次试每个音源能不能播放，排越前越先试" = "Long-press and drag to reorder: for grayed-out songs, sources are tried in this order until one can play — higher means tried sooner";
+
+"QQ音乐、汽水音乐与 pyncmd 音源固定开启、不能关，但可以排序；取链失败时按上面排的顺序依次找替代链接" = "QQ Music, Soda Music and pyncmd are always on and cannot be switched off, but they can be reordered; when a stream fails, alternatives are tried in the order above";
+
+"日志保存在本机，不包含密码或 Cookie；反馈问题时可分享保存到文件后附上" = "Logs stay on this device and contain no passwords or cookies; share them to Files and attach when reporting a problem";
+
+"汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC客户端登录，播放和歌单同步都靠它）。" = "Soda scan: use the Soda Music app on a second device to scan (PC client sign-in; playback and playlist sync rely on it).";
+
+"汽水扫码登录失败，请刷新二维码重试" = "Soda scan sign-in failed; refresh the QR code and retry";
