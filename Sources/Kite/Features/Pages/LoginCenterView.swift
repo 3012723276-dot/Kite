@@ -72,7 +72,7 @@ struct LoginCenterView: View {
 
     private var qishuiSubtitle: LocalizedStringKey {
         guard platformAccounts.hasQishuiCookie else {
-            return "汽水扫码或网页登录"
+            return "汽水扫码登录"
         }
         // Car-OAuth-only login (luna_* without sessionid) cannot
         // sync 我喜欢/歌单 — pc/me answers 1000016 — so say so
@@ -368,21 +368,12 @@ struct QQQRLoginView: View {
 /// polling answered error_code=7 after every scan
 /// (Beta27-30). The QR encodes scan_login with the
 /// qrcode_index_url token; polling inside the page uses
-/// the response token. 网页登录 stays as fallback.
+/// the response token. Beta32: 网页登录 removed —
+/// PC scan is the only 汽水 sign-in.
 struct QishuiLoginView: View {
-    private enum Mode: String, CaseIterable, Identifiable {
-        case pc = "汽水扫码"
-        case web = "网页登录"
-
-        var id: String { rawValue }
-    }
-
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var detectedLogin = false
     @State private var saveError: String?
-    @State private var saving = false
-    @State private var mode: Mode = .pc
     @State private var qrImage: UIImage?
     @State private var qrSessionID = UUID()
     @State private var pcDevice: SodaMusicClient.PCDevice?
@@ -395,115 +386,83 @@ struct QishuiLoginView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $mode) {
-                ForEach(Mode.allCases) { mode in
-                    Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                }
+            // Isolated SDK web view driving the PC QR
+            // flow; native UI renders the QR it posts.
+            if let pcDevice {
+                SodaPCLoginWebView(
+                    device: pcDevice,
+                    onQR: { url in
+                        qrImage = Self.qrImage(for: url)
+                        qrStatus = ""
+                        qrStatusIsError = false
+                        RunLogStore.shared.log(
+                            "汽水PC客户端二维码已生成（官方安全SDK会话）",
+                            category: "qishui")
+                    },
+                    onStatus: { text, isError in
+                        qrStatus = text
+                        qrStatusIsError = isError
+                    },
+                    onConfirmed: { header in
+                        guard !finished else { return }
+                        finished = true
+                        qrStatus = String(localized:
+                            "已确认，正在保存登录态…")
+                        RunLogStore.shared.log(
+                            "汽水PC客户端扫码已确认，登录态已保存",
+                            category: "qishui")
+                        do {
+                            try saveMerged(header)
+                            dismiss()
+                        } catch {
+                            finished = false
+                            saveError = String(localized:
+                                "扫码成功但保存登录态失败，请刷新二维码重试")
+                        }
+                    },
+                    onError: { message in
+                        qrStatusIsError = true
+                        qrStatus = message
+                        RunLogStore.shared.log(
+                            message, level: .warning,
+                            category: "qishui")
+                    })
+                .id(qrSessionID)
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 300)
-            .padding(.top, 16)
-            .padding(.bottom, 8)
-            .onChange(of: mode) { newMode in
-                saveError = nil
-                finished = false
-                if newMode == .web {
-                    qrImage = nil
-                    pcDevice = nil
-                    checkCookies()
-                } else {
-                    Task { await startPCLogin() }
-                }
-            }
-            if mode == .web {
-                Text(detectedLogin ? "已检测到汽水登录态，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。" : "网页端登录：在网页里完成登录后，点右上角「保存登录态」。保存后同步歌单，网页登录态也会参与播放取链。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                QishuiWebView(onNavigationFinished: checkCookies,
-                              onLoadFailed: { saveError = $0 })
+            Spacer()
+            if let qrImage {
+                Image(uiImage: qrImage)
+                    .resizable()
+                    .interpolation(.none)
+                    .frame(width: 220, height: 220)
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
             } else {
-                // Isolated SDK web view driving the PC QR
-                // flow; native UI renders the QR it posts.
-                if let pcDevice {
-                    SodaPCLoginWebView(
-                        device: pcDevice,
-                        onQR: { url in
-                            qrImage = Self.qrImage(for: url)
-                            qrStatus = ""
-                            qrStatusIsError = false
-                            RunLogStore.shared.log(
-                                "汽水PC客户端二维码已生成（官方安全SDK会话）",
-                                category: "qishui")
-                        },
-                        onStatus: { text, isError in
-                            qrStatus = text
-                            qrStatusIsError = isError
-                        },
-                        onConfirmed: { header in
-                            guard !finished else { return }
-                            finished = true
-                            qrStatus = String(localized:
-                                "已确认，正在保存登录态…")
-                            RunLogStore.shared.log(
-                                "汽水PC客户端扫码已确认，登录态已保存",
-                                category: "qishui")
-                            do {
-                                try saveMerged(header)
-                                dismiss()
-                            } catch {
-                                finished = false
-                                saveError = String(localized:
-                                    "扫码成功但保存登录态失败，请改用网页端登录")
-                            }
-                        },
-                        onError: { message in
-                            qrStatusIsError = true
-                            qrStatus = message
-                            RunLogStore.shared.log(
-                                message, level: .warning,
-                                category: "qishui")
-                        })
-                    .id(qrSessionID)
-                    .frame(width: 1, height: 1)
-                    .opacity(0.01)
-                }
-                Spacer()
-                if let qrImage {
-                    Image(uiImage: qrImage)
-                        .resizable()
-                        .interpolation(.none)
-                        .frame(width: 220, height: 220)
-                        .padding(12)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                } else {
-                    ProgressView()
-                        .frame(width: 220, height: 220)
-                }
-                Text("汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC客户端登录，播放和歌单同步都靠它）。")
-                    .font(.subheadline)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 16)
-                    .padding(.horizontal, 32)
-                if !qrStatus.isEmpty {
-                    Text(qrStatus)
-                        .font(qrStatusIsError
-                              ? .subheadline.weight(.semibold)
-                              : .caption)
-                        .foregroundStyle(qrStatusIsError
-                                         ? Color.red : Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 8)
-                        .padding(.horizontal, 32)
-                }
-                Button("刷新二维码") { Task { await startPCLogin() } }
-                    .padding(.top, 16)
-                Spacer()
+                ProgressView()
+                    .frame(width: 220, height: 220)
             }
+            Text("汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC客户端登录，播放和歌单同步都靠它）。")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .padding(.top, 16)
+                .padding(.horizontal, 32)
+            if !qrStatus.isEmpty {
+                Text(qrStatus)
+                    .font(qrStatusIsError
+                          ? .subheadline.weight(.semibold)
+                          : .caption)
+                    .foregroundStyle(qrStatusIsError
+                                     ? Color.red : Color.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 32)
+            }
+            Button("刷新二维码") { Task { await startPCLogin() } }
+                .padding(.top, 16)
+            Spacer()
             if let saveError {
                 Text(saveError)
                     .font(.caption)
@@ -515,26 +474,7 @@ struct QishuiLoginView: View {
         }
         .navigationTitle("汽水音乐登录")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if mode == .web {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存登录态") {
-                        save()
-                    }
-                    .disabled(saving)
-                    .tint(Theme.specifiedBlue)
-                }
-            }
-        }
-        .task {
-            if mode != .web { await startPCLogin() }
-        }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                if mode == .web { checkCookies() }
-            }
-        }
+        .task { await startPCLogin() }
     }
 
     /// Saves a fresh login header merged over the stored one,
@@ -579,7 +519,7 @@ struct QishuiLoginView: View {
         } catch {
             qrStatusIsError = true
             qrStatus = String(localized:
-                "二维码获取失败，点刷新重试或改用网页端登录")
+                "二维码获取失败，点刷新重试")
             RunLogStore.shared.log(
                 "汽水PC客户端设备注册失败："
                 + error.localizedDescription,
@@ -601,39 +541,6 @@ struct QishuiLoginView: View {
         return UIImage(cgImage: cg)
     }
 
-    private func checkCookies() {
-        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-            let header = PlatformAccountStore.qishuiCookieHeader(
-                from: cookies.map {
-                    (name: $0.name, value: $0.value, domain: $0.domain)
-                })
-            DispatchQueue.main.async {
-                detectedLogin =
-                    PlatformAccountStore.isPlausibleQishuiCookie(header)
-            }
-        }
-    }
-
-    private func save() {
-        saving = true
-        saveError = nil
-        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-            let header = PlatformAccountStore.qishuiCookieHeader(
-                from: cookies.map {
-                    (name: $0.name, value: $0.value, domain: $0.domain)
-                })
-            DispatchQueue.main.async {
-                saving = false
-                do {
-                    try saveMerged(header)
-                    dismiss()
-                } catch {
-                    saveError = String(
-                        localized: "还没检测到登录态，请先在网页里完成登录再保存")
-                }
-            }
-        }
-    }
 }
 
 /// Beta31: isolated WKWebView running the official Soda
@@ -1034,100 +941,4 @@ private struct SodaPCLoginWebView: UIViewRepresentable {
     """#
 }
 
-private struct QishuiWebView: UIViewRepresentable {
-    var onNavigationFinished: () -> Void
-    var onLoadFailed: (String) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onNavigationFinished: onNavigationFinished,
-                    onLoadFailed: onLoadFailed)
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        // Desktop UA must pair with desktop content mode, or the
-        // Douyin web shell renders a blank page at phone width
-        // (Beta9: white page, no login entry).
-        configuration.defaultWebpagePreferences
-            .preferredContentMode = .desktop
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        // Official Luna web client; tap 登录 there for the Soda
-        // desktop QR, scanned with the Soda Music app on a
-        // second device.
-        webView.customUserAgent =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            + "AppleWebKit/537.36 (KHTML, like Gecko) "
-            + "Chrome/120.0 Safari/537.36"
-        if let url = URL(string: "https://sso.douyin.com/?aid=386088&service=https%3A%2F%2Fwww.qishui.com") {
-            webView.load(URLRequest(url: url))
-        }
-        return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.onNavigationFinished = onNavigationFinished
-        context.coordinator.onLoadFailed = onLoadFailed
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        var onNavigationFinished: () -> Void
-        var onLoadFailed: (String) -> Void
-
-        init(onNavigationFinished: @escaping () -> Void,
-             onLoadFailed: @escaping (String) -> Void) {
-            self.onNavigationFinished = onNavigationFinished
-            self.onLoadFailed = onLoadFailed
-        }
-
-        func webView(_ webView: WKWebView,
-                     didFinish navigation: WKNavigation!) {
-            onNavigationFinished()
-        }
-
-        func webView(_ webView: WKWebView,
-                     didFail navigation: WKNavigation!,
-                     withError error: Error) {
-            report(error)
-        }
-
-        func webView(_ webView: WKWebView,
-                     didFailProvisionalNavigation navigation: WKNavigation!,
-                     withError error: Error) {
-            report(error)
-        }
-
-        private func report(_ error: Error) {
-            // Our own policy cancellations surface as -999; ignore.
-            guard (error as NSError).code != NSURLErrorCancelled
-            else { return }
-            onLoadFailed(String(
-                format: String(localized: "抖音网页加载失败（%@），请检查网络后重试"),
-                error.localizedDescription))
-        }
-
-        /// Keep the sign-in inside the web view: app-download and
-        /// App Store jumps are dead ends here.
-        func webView(
-            _ webView: WKWebView,
-            decidePolicyFor navigationAction: WKNavigationAction,
-            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-        ) {
-            let url = navigationAction.request.url
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-            if isMainFrame,
-               navigationAction.navigationType == .linkActivated,
-               let host = url?.host,
-               host == "apps.apple.com"
-                || (url?.path.contains("/download") ?? false) {
-                decisionHandler(.cancel)
-            } else {
-                decisionHandler(.allow)
-            }
-        }
-    }
-}
 #endif

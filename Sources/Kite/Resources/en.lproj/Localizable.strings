@@ -1065,3 +1065,15 @@
 "汽水扫码：请自备两台设备，用另一台设备的汽水音乐 App 扫码（PC客户端登录，播放和歌单同步都靠它）。" = "Soda scan: use the Soda Music app on a second device to scan (PC client sign-in; playback and playlist sync rely on it).";
 
 "汽水扫码登录失败，请刷新二维码重试" = "Soda scan sign-in failed; refresh the QR code and retry";
+
+"汽水扫码登录" = "Soda QR sign-in";
+
+"头像已更换" = "Avatar updated";
+
+"扫码成功但保存登录态失败，请刷新二维码重试" = "Scanned, but saving sign-in failed. Refresh the QR code and retry";
+
+"二维码获取失败，点刷新重试" = "Failed to get the QR code; tap Refresh to retry";
+
+"长按任意账号可以编辑资料（头像和昵称），只在本机生效，不会上传到平台；「我的」里的账号同步显示。" = "Long-press any account to edit its profile (avatar and nickname). It only takes effect on this device, is never uploaded to the platform, and shows in sync under Me.";
+
+"只在本机保存和显示，不会上传到平台；「我的」里的账号同步更新。" = "Saved and shown only on this device, never uploaded to the platform; the account under Me updates in sync.";

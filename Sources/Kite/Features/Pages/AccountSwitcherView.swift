@@ -115,6 +115,7 @@ struct AccountSwitcherHeader: View {
     @State private var pendingDeletion: PlatformAccountInfo?
     @State private var showSodaAvatarPicker = false
     @State private var sodaPhotoItem: PhotosPickerItem?
+    @State private var avatarTarget: PlatformAccountInfo?
 
     private var accounts: [PlatformAccountInfo] {
         profileStore.accounts()
@@ -149,9 +150,12 @@ struct AccountSwitcherHeader: View {
                     type: Data.self),
                    let jpeg = LocalPlaylistEditorSheet
                     .downscaledJPEG(data, maxDimension: 512) {
-                    profileStore.setCustomSodaAvatar(jpeg)
+                    if let avatarTarget {
+                        profileStore.setCustomAvatar(
+                            jpeg, for: avatarTarget)
+                    }
                     ToastCenter.shared.show(
-                        String(localized: "汽水头像已更换"))
+                        String(localized: "头像已更换"))
                 } else {
                     ToastCenter.shared.show(
                         String(localized: "这张图片读不了，换一张试试"))
@@ -278,20 +282,21 @@ struct AccountSwitcherHeader: View {
             }
             .tint(.red)
         }
+        // Beta32: 长按换头像三平台都行，只在本机生效
+        // （改昵称在平台账号页长按「编辑资料」）。
         .contextMenu {
-            if info.platformID == SodaMusicClient.platformID {
+            Button {
+                avatarTarget = info
+                showSodaAvatarPicker = true
+            } label: {
+                Label("更换头像", systemImage: "photo")
+            }
+            if profileStore.customAvatarData(for: info) != nil {
                 Button {
-                    showSodaAvatarPicker = true
+                    profileStore.setCustomAvatar(nil, for: info)
                 } label: {
-                    Label("更换汽水头像", systemImage: "photo")
-                }
-                if profileStore.customSodaAvatarData != nil {
-                    Button {
-                        profileStore.setCustomSodaAvatar(nil)
-                    } label: {
-                        Label("恢复默认头像",
-                              systemImage: "arrow.counterclockwise")
-                    }
+                    Label("恢复默认头像",
+                          systemImage: "arrow.counterclockwise")
                 }
             }
         }
@@ -342,8 +347,7 @@ struct AccountSwitcherHeader: View {
     private func avatar(
         _ info: PlatformAccountInfo, size: CGFloat
     ) -> some View {
-        if info.platformID == SodaMusicClient.platformID,
-           let data = profileStore.customSodaAvatarData,
+        if let data = profileStore.customAvatarData(for: info),
            let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()

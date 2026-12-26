@@ -6,7 +6,8 @@ import PhotosUI
 /// Platform accounts — every signed-in account per platform
 /// (Beta29), swipe-left to delete with a final confirmation
 /// (no more bottom logout buttons), QQ avatar/nickname with
-/// QQ号/微信号 underneath, 汽水 with 抖音号 underneath and
+/// QQ号/微信号 underneath, 汽水 with 抖音号 underneath.
+/// Beta32: every account (all three platforms) supports
 /// long-press local profile editing (avatar + nickname, this
 /// device only, synced to the「我的」header). Plugin platforms
 /// never receive credentials.
@@ -20,7 +21,7 @@ struct PlatformAccountsView: View {
     @State private var showsQQLogin = false
     @State private var showsQishuiLogin = false
     @State private var pendingDeletion: PlatformAccountInfo?
-    @State private var editingSodaProfile = false
+    @State private var editingProfile: PlatformAccountInfo?
 
     private func accounts(_ platformID: String) -> [PlatformAccountInfo] {
         profileStore.accounts().filter { $0.platformID == platformID }
@@ -68,13 +69,6 @@ struct PlatformAccountsView: View {
             Section {
                 ForEach(accounts(SodaMusicClient.platformID)) { info in
                     accountRow(info)
-                        .contextMenu {
-                            Button {
-                                editingSodaProfile = true
-                            } label: {
-                                Label("编辑资料", systemImage: "pencil")
-                            }
-                        }
                 }
                 Button {
                     showsQishuiLogin = true
@@ -86,7 +80,7 @@ struct PlatformAccountsView: View {
                     }
                 }
                 if accounts(SodaMusicClient.platformID).isEmpty {
-                    Text("汽水扫码或网页登录")
+                    Text("汽水扫码登录")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -133,6 +127,13 @@ struct PlatformAccountsView: View {
             }
 
             Section {
+                Text("长按任意账号可以编辑资料（头像和昵称），只在本机生效，不会上传到平台；「我的」里的账号同步显示。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+            }
+
+            Section {
                 PlayerClearanceSpacer()
                     .listRowBackground(Color.clear)
             }
@@ -147,8 +148,8 @@ struct PlatformAccountsView: View {
             NavigationStack { QishuiLoginView() }
         }
         #endif
-        .sheet(isPresented: $editingSodaProfile) {
-            SodaProfileEditorSheet()
+        .sheet(item: $editingProfile) { info in
+            AccountProfileEditorSheet(info: info)
         }
         .confirmationDialog(
             deletionTitle,
@@ -206,6 +207,14 @@ struct PlatformAccountsView: View {
             }
             .tint(.red)
         }
+        // Beta32: 长按编辑资料，三平台都行，只在本机生效。
+        .contextMenu {
+            Button {
+                editingProfile = info
+            } label: {
+                Label("编辑资料", systemImage: "pencil")
+            }
+        }
     }
 
     private func subtitle(_ info: PlatformAccountInfo) -> String {
@@ -242,8 +251,7 @@ struct PlatformAccountsView: View {
     @ViewBuilder
     private func avatar(_ info: PlatformAccountInfo) -> some View {
         #if os(iOS)
-        if info.platformID == SodaMusicClient.platformID,
-           let data = profileStore.customSodaAvatarData,
+        if let data = profileStore.customAvatarData(for: info),
            let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
@@ -333,9 +341,11 @@ struct PlatformAccountsView: View {
     }
 }
 
-/// Beta29: 汽水本机资料编辑 — 头像 + 昵称只在本机保存，
-/// 保存后「我的」账号栏同步更新，不上传汽水服务器。
-struct SodaProfileEditorSheet: View {
+/// Beta29 汽水本机资料编辑，Beta32 扩到三平台 — 头像 +
+/// 昵称只在本机保存，保存后「我的」账号栏同步更新，
+/// 不上传任何平台服务器。
+struct AccountProfileEditorSheet: View {
+    let info: PlatformAccountInfo
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var profileStore = PlatformAccountProfileStore.shared
     @State private var nickname: String = ""
@@ -357,15 +367,15 @@ struct SodaProfileEditorSheet: View {
                             Text("更换头像")
                         }
                     }
-                    if profileStore.customSodaAvatarData != nil {
+                    if profileStore.customAvatarData(for: info) != nil {
                         Button("恢复默认头像", role: .destructive) {
-                            profileStore.setCustomSodaAvatar(nil)
+                            profileStore.setCustomAvatar(nil, for: info)
                         }
                     }
                     #endif
                     TextField("昵称", text: $nickname)
                 } footer: {
-                    Text("只在本机保存和显示，不会上传到汽水音乐；「我的」里的汽水账号同步更新。")
+                    Text("只在本机保存和显示，不会上传到平台；「我的」里的账号同步更新。")
                 }
             }
             .navigationTitle("编辑资料")
@@ -375,18 +385,15 @@ struct SodaProfileEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        profileStore.setCustomSodaNickname(nickname)
+                        profileStore.setCustomNickname(
+                            nickname, for: info)
                         dismiss()
                     }
                 }
             }
             .onAppear {
-                nickname = profileStore.customSodaNickname
-                    ?? profileStore.accounts()
-                        .first(where: {
-                            $0.platformID == SodaMusicClient.platformID
-                        })?.nickname
-                    ?? ""
+                nickname = profileStore.customNickname(for: info)
+                    ?? info.nickname
             }
             #if os(iOS)
             .photosPicker(isPresented: $showPhotoPicker,
@@ -397,7 +404,7 @@ struct SodaProfileEditorSheet: View {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let jpeg = LocalPlaylistEditorSheet
                         .downscaledJPEG(data, maxDimension: 512) {
-                        profileStore.setCustomSodaAvatar(jpeg)
+                        profileStore.setCustomAvatar(jpeg, for: info)
                     } else {
                         ToastCenter.shared.show(
                             String(localized: "这张图片读不了，换一张试试"))
@@ -412,7 +419,7 @@ struct SodaProfileEditorSheet: View {
     #if os(iOS)
     @ViewBuilder
     private var sodaAvatar: some View {
-        if let data = profileStore.customSodaAvatarData,
+        if let data = profileStore.customAvatarData(for: info),
            let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()

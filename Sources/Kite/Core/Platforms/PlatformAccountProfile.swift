@@ -202,7 +202,83 @@ final class PlatformAccountProfileStore: ObservableObject {
     }
     /// Beta29: 汽水自定义昵称（本机编辑，只在本机显示，
     /// 同步到「我的」账号栏；refresh 不冲掉）。nil = 服务器昵称。
+    /// Beta32 起三平台都可长按编辑，见下方按账号存的
+    /// customNicknames/customAvatars；这两个旧字段只作
+    /// 汽水旧数据的兜底。
     @Published private(set) var customSodaNickname: String?
+    /// Beta32: per-account local profile overrides, keyed by
+    /// account `id` ("<platformID>:<accountID>"). This device
+    /// only — never uploaded; refresh never overwrites them.
+    @Published private(set) var customNicknames: [String: String]
+    @Published private(set) var customAvatars: [String: Data]
+    private static let customNicknamesKey =
+        "accountSwitcher.customNicknames"
+    private static let customAvatarIndexKey =
+        "accountSwitcher.customAvatarIndex"
+    private static var customAvatarDirectory: URL {
+        KitePaths.applicationSupport
+            .appendingPathComponent("AccountAvatars", isDirectory: true)
+    }
+
+    func customNickname(for info: PlatformAccountInfo) -> String? {
+        if let name = customNicknames[info.id] { return name }
+        return info.platformID == SodaMusicClient.platformID
+            ? customSodaNickname : nil
+    }
+
+    func customAvatarData(for info: PlatformAccountInfo) -> Data? {
+        if let data = customAvatars[info.id] { return data }
+        return info.platformID == SodaMusicClient.platformID
+            ? customSodaAvatarData : nil
+    }
+
+    func setCustomNickname(_ nickname: String?,
+                           for info: PlatformAccountInfo) {
+        let trimmed = nickname?.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            customNicknames[info.id] = trimmed
+        } else {
+            customNicknames[info.id] = nil
+            if info.platformID == SodaMusicClient.platformID {
+                setCustomSodaNickname(nil)
+            }
+        }
+        UserDefaults.standard.set(
+            customNicknames, forKey: Self.customNicknamesKey)
+    }
+
+    func setCustomAvatar(_ data: Data?,
+                         for info: PlatformAccountInfo) {
+        let fileName = Self.customAvatarFileName(info.id)
+        let url = Self.customAvatarDirectory
+            .appendingPathComponent(fileName)
+        var index = UserDefaults.standard.dictionary(
+            forKey: Self.customAvatarIndexKey) as? [String: String]
+            ?? [:]
+        if let data {
+            customAvatars[info.id] = data
+            index[info.id] = fileName
+            try? FileManager.default.createDirectory(
+                at: Self.customAvatarDirectory,
+                withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        } else {
+            customAvatars[info.id] = nil
+            index[info.id] = nil
+            try? FileManager.default.removeItem(at: url)
+            if info.platformID == SodaMusicClient.platformID {
+                setCustomSodaAvatar(nil)
+            }
+        }
+        UserDefaults.standard.set(
+            index, forKey: Self.customAvatarIndexKey)
+    }
+
+    private static func customAvatarFileName(_ key: String) -> String {
+        key.map { $0.isLetter || $0.isNumber ? $0 : "_" }
+            .reduce(into: "") { $0.append($1) } + ".jpg"
+    }
     func setCustomSodaNickname(_ nickname: String?) {
         let trimmed = nickname?.trimmingCharacters(
             in: .whitespacesAndNewlines)
@@ -247,6 +323,21 @@ final class PlatformAccountProfileStore: ObservableObject {
             contentsOf: Self.customSodaAvatarURL)
         customSodaNickname = UserDefaults.standard.string(
             forKey: "accountSwitcher.customSodaNickname")
+        customNicknames = UserDefaults.standard.dictionary(
+            forKey: Self.customNicknamesKey) as? [String: String]
+            ?? [:]
+        var avatars: [String: Data] = [:]
+        let index = UserDefaults.standard.dictionary(
+            forKey: Self.customAvatarIndexKey) as? [String: String]
+            ?? [:]
+        for (key, fileName) in index {
+            if let data = try? Data(contentsOf:
+                Self.customAvatarDirectory
+                    .appendingPathComponent(fileName)) {
+                avatars[key] = data
+            }
+        }
+        customAvatars = avatars
     }
 
     func select(platformID: String) {
@@ -279,6 +370,26 @@ final class PlatformAccountProfileStore: ObservableObject {
         if platformID.hasPrefix(SodaMusicClient.platformID) {
             setCustomSodaAvatar(nil)
             setCustomSodaNickname(nil)
+        }
+        // Beta32: drop this account's local profile overrides.
+        if customNicknames[platformID] != nil {
+            customNicknames[platformID] = nil
+            UserDefaults.standard.set(
+                customNicknames, forKey: Self.customNicknamesKey)
+        }
+        if customAvatars[platformID] != nil {
+            customAvatars[platformID] = nil
+            var index = UserDefaults.standard.dictionary(
+                forKey: Self.customAvatarIndexKey)
+                as? [String: String] ?? [:]
+            if let fileName = index[platformID] {
+                try? FileManager.default.removeItem(at:
+                    Self.customAvatarDirectory
+                        .appendingPathComponent(fileName))
+            }
+            index[platformID] = nil
+            UserDefaults.standard.set(
+                index, forKey: Self.customAvatarIndexKey)
         }
         profiles[platformID] = nil
         // Beta18: platformID may carry the full account key.
@@ -362,14 +473,18 @@ final class PlatformAccountProfileStore: ObservableObject {
                     accountID: id,
                     nickname: String(localized: "汽水音乐账号"),
                     avatarURL: nil, membership: nil, signature: nil)
-            // Beta29: local-only custom nickname wins everywhere
-            // (platform page +「我的」header) until cleared.
-            if let customSodaNickname {
-                info.nickname = customSodaNickname
-            }
             result.append(info)
         }
-        return result
+        // Beta32: local-only custom nickname (any platform,
+        // long-press 编辑资料） wins everywhere — platform
+        // page +「我的」header — until cleared.
+        return result.map { info in
+            var info = info
+            if let name = customNickname(for: info) {
+                info.nickname = name
+            }
+            return info
+        }
     }
 
     /// Refreshes the ACTIVE account of each platform (the only

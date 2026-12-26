@@ -9,11 +9,23 @@
 
 ## iOS 0.1.7-Beta32 - 2026-12-26
 
+### Added
+- Long-press profile editing (avatar + nickname) now works for every account on all three platforms, not just Soda Music, with a hint at the bottom of the platform-accounts page. Edits are stored per account on this device only, never uploaded, and show in sync in the「我的」account header and switcher; deleting an account clears its local edits. Existing Soda custom avatar/nickname carry over.
+
+### Removed
+- Soda Music web sign-in is gone: the 网页登录 tab, its web view, and the Save Login State flow are deleted now that PC QR sign-in works. Soda sign-in is the PC client QR only.
+
 ### Fixed
 - Soda Music full tracks actually play: the PC full-track stream is CENC-encrypted MP4, and Beta31 handed the ciphertext straight to the player after resolving it (log: pc/track整曲）, so nothing sounded while plain previews had always worked. The PlayInfo entry's PlayAuth is now decoded to the AES key, the stream is downloaded and CENC AES-CTR decrypted on device to a local file (enca patched back to mp4a/fLaC), and that file plays. Downloads of Soda tracks save the decrypted file too.
 - Soda Music play reporting shape: the recently-played write is exactly `{track_ids:[id]}` sent at play start with the PC client identity and verified by native readback. Beta31 sent invented duration fields at finish with an empty-device web identity and the write landed nowhere (no status_code, no readback row). Listening-duration applog / play-count pc/action still need the official signer and are not faked.
 
 ---
+
+### 新增
+- 长按编辑资料（头像和昵称）三平台所有账号都能用了，不再只有汽水音乐，平台账号页底下加了小字提示。编辑按账号只存在本机、不会上传，「我的」账号栏和切换列表同步显示；删账号时清掉它的本机编辑。汽水原有的自定义头像/昵称保留。
+
+### 删除
+- 汽水音乐网页登录删了：PC 扫码能登录后，「网页登录」分段、网页和「保存登录态」整套去掉，汽水只剩 PC 客户端扫码登录。
 
 ### 修复
 - 汽水音乐整曲能播了：PC 整曲流是 CENC 加密的 MP4，Beta31 取到链后把密文直接塞给播放器（日志显示 pc/track整曲），所以没声音，明文试听以前一直能播。现在把 PlayInfo 里的 PlayAuth 解成 AES 密钥，下载后在本机做 CENC AES-CTR 解密成本地文件（enca 改回 mp4a/fLaC）再播放。下载汽水歌曲存的也是解密后的文件。
