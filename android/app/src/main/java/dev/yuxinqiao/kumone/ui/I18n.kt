@@ -23,7 +23,7 @@ import java.util.Locale
  * [current] is Compose state: any composable that calls [t] during
  * composition recomposes when the language changes, so switching in
  * Settings re-localizes immediately without a restart (iOS behavior).
- * The choice itself is persisted by [AppSettings.setAppLanguage];
+ * The choice itself is persisted by [AppSettings.updateAppLanguage];
  * call [sync] from the root composable and [setLanguage] from the
  * settings picker.
  */

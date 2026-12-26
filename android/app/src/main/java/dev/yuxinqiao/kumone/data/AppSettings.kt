@@ -106,7 +106,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setAudioQuality(value: AudioQuality) {
+    fun updateAudioQuality(value: AudioQuality) {
         audioQuality = value
         prefs.edit().putString(KEY_QUALITY, value.name.lowercase()).apply()
     }
@@ -116,7 +116,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setAppearance(value: AppAppearance) {
+    fun updateAppearance(value: AppAppearance) {
         appearance = value
         prefs.edit().putString(KEY_APPEARANCE, value.name.lowercase()).apply()
     }
@@ -127,7 +127,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setAppLanguage(value: AppLanguage?) {
+    fun updateAppLanguage(value: AppLanguage?) {
         appLanguage = value
         val editor = prefs.edit()
         if (value == null) editor.remove(KEY_LANGUAGE) else editor.putString(KEY_LANGUAGE, value.code)
@@ -139,7 +139,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setNowPlayingMode(value: NowPlayingMode) {
+    fun updateNowPlayingMode(value: NowPlayingMode) {
         nowPlayingMode = value
         prefs.edit().putString(KEY_NOW_PLAYING_MODE, value.name.lowercase()).apply()
     }
@@ -149,7 +149,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setLyricsAnnotation(value: LyricsAnnotation) {
+    fun updateLyricsAnnotation(value: LyricsAnnotation) {
         lyricsAnnotation = value
         prefs.edit().putString(KEY_ANNOTATION, value.name.lowercase()).apply()
     }
@@ -159,7 +159,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setPluginSourcePriority(value: PluginSourcePriority) {
+    fun updatePluginSourcePriority(value: PluginSourcePriority) {
         pluginSourcePriority = value
         prefs.edit().putString(KEY_PLUGIN_PRIORITY, value.name.lowercase()).apply()
     }
@@ -180,42 +180,42 @@ class AppSettings(context: Context) {
     var enableAudioCache: Boolean by boolState(KEY_AUDIO_CACHE, true); private set
     var audioCacheAutomatic: Boolean by boolState(KEY_AUDIO_CACHE_AUTO, true); private set
 
-    fun setEnableUnblock(value: Boolean) { enableUnblock = value; putBool(KEY_UNBLOCK, value) }
-    fun setEnablePluginAudioSources(value: Boolean) {
+    fun updateEnableUnblock(value: Boolean) { enableUnblock = value; putBool(KEY_UNBLOCK, value) }
+    fun updateEnablePluginAudioSources(value: Boolean) {
         enablePluginAudioSources = value; putBool(KEY_PLUGIN_SOURCES, value)
     }
-    fun setOpenAlbumOnArtworkClick(value: Boolean) {
+    fun updateOpenAlbumOnArtworkClick(value: Boolean) {
         openAlbumOnArtworkClick = value; putBool(KEY_OPEN_ALBUM, value)
     }
-    fun setLockScreenLyrics(value: Boolean) {
+    fun updateLockScreenLyrics(value: Boolean) {
         lockScreenLyrics = value; putBool(KEY_LOCK_SCREEN_LYRICS, value)
     }
-    fun setShowLyricsTranslation(value: Boolean) {
+    fun updateShowLyricsTranslation(value: Boolean) {
         showLyricsTranslation = value; putBool(KEY_SHOW_TRANSLATION, value)
     }
-    fun setVerbatimLyrics(value: Boolean) { verbatimLyrics = value; putBool(KEY_VERBATIM, value) }
-    fun setAutoCheckUpdates(value: Boolean) {
+    fun updateVerbatimLyrics(value: Boolean) { verbatimLyrics = value; putBool(KEY_VERBATIM, value) }
+    fun updateAutoCheckUpdates(value: Boolean) {
         autoCheckUpdates = value; putBool(KEY_AUTO_UPDATE, value)
     }
-    fun setFluidNowPlayingBackground(value: Boolean) {
+    fun updateFluidNowPlayingBackground(value: Boolean) {
         fluidNowPlayingBackground = value; putBool(KEY_FLUID_BG, value)
     }
-    fun setCoverFlowEnabled(value: Boolean) {
+    fun updateCoverFlowEnabled(value: Boolean) {
         coverFlowEnabled = value; putBool(KEY_COVER_FLOW, value)
     }
-    fun setShowMembershipBadge(value: Boolean) {
+    fun updateShowMembershipBadge(value: Boolean) {
         showMembershipBadge = value; putBool(KEY_MEMBERSHIP_BADGE, value)
     }
-    fun setShowMainWindowAmbientBackground(value: Boolean) {
+    fun updateShowMainWindowAmbientBackground(value: Boolean) {
         showMainWindowAmbientBackground = value; putBool(KEY_AMBIENT_BG, value)
     }
-    fun setHasSeenOnboarding(value: Boolean) {
+    fun updateHasSeenOnboarding(value: Boolean) {
         hasSeenOnboarding = value; putBool(KEY_ONBOARDING, value)
     }
-    fun setEnableAudioCache(value: Boolean) {
+    fun updateEnableAudioCache(value: Boolean) {
         enableAudioCache = value; putBool(KEY_AUDIO_CACHE, value)
     }
-    fun setAudioCacheAutomatic(value: Boolean) {
+    fun updateAudioCacheAutomatic(value: Boolean) {
         audioCacheAutomatic = value; putBool(KEY_AUDIO_CACHE_AUTO, value)
     }
 
@@ -224,7 +224,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setMainWindowAmbientBackgroundIntensity(value: Float) {
+    fun updateMainWindowAmbientBackgroundIntensity(value: Float) {
         val bounded = value.coerceIn(0.5f, 1.5f)
         mainWindowAmbientBackgroundIntensity = bounded
         prefs.edit().putFloat(KEY_AMBIENT_INTENSITY, bounded).apply()
@@ -235,7 +235,7 @@ class AppSettings(context: Context) {
     )
         private set
 
-    fun setAudioCacheSizeMB(value: Int) {
+    fun updateAudioCacheSizeMB(value: Int) {
         val normalized = normalizedAudioCacheSizeMB(value)
         audioCacheSizeMB = normalized
         prefs.edit().putInt(KEY_AUDIO_CACHE_SIZE, normalized).apply()

@@ -306,7 +306,7 @@ private fun SettingsMainPage(
                     title = t("灰色歌曲解锁"),
                     checked = settings.enableUnblock,
                     showDivider = false,
-                    onCheckedChange = { settings.setEnableUnblock(it) },
+                    onCheckedChange = { settings.updateEnableUnblock(it) },
                 )
                 InCardCaption(t("无版权或下架歌曲将从已启用音源中匹配播放"))
                 PageDivider()
@@ -348,41 +348,41 @@ private fun SettingsMainPage(
                     options = dev.yuxinqiao.kumone.data.AppAppearance.entries
                         .map { it to t(it.displayName) },
                     selected = settings.appearance,
-                    onSelect = { settings.setAppearance(it) },
+                    onSelect = { settings.updateAppearance(it) },
                 )
                 OptionRow(
                     title = t("播放页模式"),
                     options = dev.yuxinqiao.kumone.data.NowPlayingMode.entries
                         .map { it to t(it.displayName) },
                     selected = settings.nowPlayingMode,
-                    onSelect = { settings.setNowPlayingMode(it) },
+                    onSelect = { settings.updateNowPlayingMode(it) },
                 )
                 OptionRow(
                     title = t("语言"),
                     options = orderedLanguages.map { it to it.nativeName },
                     selected = effectiveLanguage,
-                    onSelect = { settings.setAppLanguage(it); I18n.setLanguage(it) },
+                    onSelect = { settings.updateAppLanguage(it); I18n.setLanguage(it) },
                 )
                 PageSwitchRow(
                     title = t("显示会员标识"),
                     checked = settings.showMembershipBadge,
-                    onCheckedChange = { settings.setShowMembershipBadge(it) },
+                    onCheckedChange = { settings.updateShowMembershipBadge(it) },
                 )
                 PageSwitchRow(
                     title = t("点击封面打开专辑"),
                     checked = settings.openAlbumOnArtworkClick,
-                    onCheckedChange = { settings.setOpenAlbumOnArtworkClick(it) },
+                    onCheckedChange = { settings.updateOpenAlbumOnArtworkClick(it) },
                 )
                 PageSwitchRow(
                     title = t("锁屏歌词"),
                     checked = settings.lockScreenLyrics,
-                    onCheckedChange = { settings.setLockScreenLyrics(it) },
+                    onCheckedChange = { settings.updateLockScreenLyrics(it) },
                 )
                 PageSwitchRow(
                     title = t("流光背景"),
                     checked = settings.fluidNowPlayingBackground,
                     showDivider = false,
-                    onCheckedChange = { settings.setFluidNowPlayingBackground(it) },
+                    onCheckedChange = { settings.updateFluidNowPlayingBackground(it) },
                 )
                 InCardCaption(t("播放页背景随封面颜色缓慢流动；低电量或减少动态效果时自动静止"))
                 PageDivider()
@@ -390,19 +390,19 @@ private fun SettingsMainPage(
                     title = t("横屏封面流"),
                     checked = settings.coverFlowEnabled,
                     showDivider = false,
-                    onCheckedChange = { settings.setCoverFlowEnabled(it) },
+                    onCheckedChange = { settings.updateCoverFlowEnabled(it) },
                 )
                 InCardCaption(t("横屏时在资料库以封面流浏览歌单"))
                 PageDivider()
                 PageSwitchRow(
                     title = t("显示歌词翻译"),
                     checked = settings.showLyricsTranslation,
-                    onCheckedChange = { settings.setShowLyricsTranslation(it) },
+                    onCheckedChange = { settings.updateShowLyricsTranslation(it) },
                 )
                 PageSwitchRow(
                     title = t("逐字歌词（卡拉OK）"),
                     checked = settings.verbatimLyrics,
-                    onCheckedChange = { settings.setVerbatimLyrics(it) },
+                    onCheckedChange = { settings.updateVerbatimLyrics(it) },
                 )
                 OptionRow(
                     title = t("日文歌词读音"),
@@ -410,7 +410,7 @@ private fun SettingsMainPage(
                         .map { it to t(it.displayName) },
                     selected = settings.lyricsAnnotation,
                     showDivider = false,
-                    onSelect = { settings.setLyricsAnnotation(it) },
+                    onSelect = { settings.updateLyricsAnnotation(it) },
                 )
                 InCardCaption(t("罗马音在歌词上方另起一行，汉字读音把假名标在汉字正上方；缺少官方罗马音时自动生成读音"))
                 PageDivider()
@@ -418,7 +418,7 @@ private fun SettingsMainPage(
                     title = t("主界面环境色"),
                     checked = settings.showMainWindowAmbientBackground,
                     showDivider = settings.showMainWindowAmbientBackground,
-                    onCheckedChange = { settings.setShowMainWindowAmbientBackground(it) },
+                    onCheckedChange = { settings.updateShowMainWindowAmbientBackground(it) },
                 )
                 if (settings.showMainWindowAmbientBackground) {
                     Column(
@@ -441,7 +441,7 @@ private fun SettingsMainPage(
                         Slider(
                             value = settings.mainWindowAmbientBackgroundIntensity,
                             onValueChange = {
-                                settings.setMainWindowAmbientBackgroundIntensity(it)
+                                settings.updateMainWindowAmbientBackgroundIntensity(it)
                             },
                             valueRange = 0.5f..1.5f,
                             steps = 9,
@@ -490,7 +490,7 @@ private fun SettingsMainPage(
                     title = t("启动时自动检查更新"),
                     checked = settings.autoCheckUpdates,
                     showDivider = false,
-                    onCheckedChange = { settings.setAutoCheckUpdates(it) },
+                    onCheckedChange = { settings.updateAutoCheckUpdates(it) },
                 )
                 InCardCaption(t("关闭后启动不再自动弹出更新提示，仍可手动检查更新"))
             }
@@ -877,7 +877,7 @@ private fun StorageSpacePage(settings: AppSettings, onBack: () -> Unit) {
                     title = t("歌曲缓存"),
                     checked = settings.enableAudioCache,
                     showDivider = settings.enableAudioCache,
-                    onCheckedChange = { settings.setEnableAudioCache(it) },
+                    onCheckedChange = { settings.updateEnableAudioCache(it) },
                 )
                 if (settings.enableAudioCache) {
                     // Tag 0 = 自动, the rest are megabytes (iOS shape).
@@ -899,10 +899,10 @@ private fun StorageSpacePage(settings: AppSettings, onBack: () -> Unit) {
                         },
                         onSelect = { value ->
                             if (value == 0) {
-                                settings.setAudioCacheAutomatic(true)
+                                settings.updateAudioCacheAutomatic(true)
                             } else {
-                                settings.setAudioCacheAutomatic(false)
-                                settings.setAudioCacheSizeMB(value)
+                                settings.updateAudioCacheAutomatic(false)
+                                settings.updateAudioCacheSizeMB(value)
                             }
                         },
                     )
@@ -1103,7 +1103,7 @@ fun OnboardingPage(settings: AppSettings, onFinish: () -> Unit) {
     var page by remember { mutableIntStateOf(0) }
 
     fun finish() {
-        settings.setHasSeenOnboarding(true)
+        settings.updateHasSeenOnboarding(true)
         onFinish()
     }
 
