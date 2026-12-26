@@ -1037,9 +1037,24 @@ final class PlayerService: ObservableObject {
         if let urlString = data?.url {
             resolvedURL = URL(string: urlString.replacingOccurrences(of: "http://", with: "https://"))
         }
+        // Beta32 灰度不试听（用户原话：「点击音乐软件的歌如果
+        // 没有vip听不了哪怕是试听也直接不要试听，就是别为灰度
+        // 歌曲，然后开始试音乐源里的，不要直接跳过，除非那些
+        // 音源也播放不了」）：a trial clip is not a playable
+        // version — drop it and treat the track as gray, so
+        // the 查看音源 chain below gets its turn in order and
+        // the track is only skipped when every source fails.
+        let isTrialOnly = data?.freeTrialInfo != nil
+        if isTrialOnly {
+            RunLogStore.shared.log(
+                "网易云只有试听片段，按灰度歌曲试音源，不播试听：《\(track.name)》",
+                level: .warning, category: "netease")
+            resolvedURL = nil
+        }
 
-        // NetEase refused — try third-party sources (UnblockNeteaseMusic-style).
-        if resolvedURL == nil || data?.freeTrialInfo != nil, allowsUnblock {
+        // NetEase refused / trial-only — try the audio
+        // sources in 查看音源 order (UnblockNeteaseMusic-style).
+        if resolvedURL == nil, allowsUnblock {
             if await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) { return }
         }
         guard generation == resolveGeneration else { return }
@@ -1063,9 +1078,13 @@ final class PlayerService: ObservableObject {
                 return
             }
             guard generation == resolveGeneration else { return }
+            // Trial-only is a confirmed gray track (no full
+            // version for this account), so after the audio
+            // sources the cross-platform last resort may run
+            // too; only then is the track skipped.
             if await fallbackToOtherPlatform(
                 track, generation: generation, resumeAt: resumeAt,
-                ownHasNoVersion: false) {
+                ownHasNoVersion: isTrialOnly) {
                 return
             }
             guard generation == resolveGeneration else { return }
@@ -1074,10 +1093,7 @@ final class PlayerService: ObservableObject {
         }
 
         servedQuality = data?.level ?? prefetched?.servedQuality
-        if data?.freeTrialInfo != nil {
-            isTrial = true
-            ToastCenter.shared.show(String(localized: "VIP 歌曲，当前为试听片段"))
-        }
+        isTrial = false
         _ = await loadResolvedURL(track, url: url,
                                   durationMS: data?.time ?? prefetched?.durationMS,
                                   generation: generation, resumeAt: resumeAt)
@@ -1088,12 +1104,15 @@ final class PlayerService: ObservableObject {
     /// retries vkey once, then searches QQ音乐 itself for a
     /// same-name version; 汽水音乐 resolves by the entity's
     /// real media_type and searches 汽水音乐 itself for a
-    /// same-name version (inside `SodaMusicClient`). Only
-    /// when the own platform truly has no corresponding
-    /// version does `fallbackToOtherPlatform` try other
-    /// platforms' sources; only when that also finds nothing
-    /// is the track unplayable, with the own-platform reason
-    /// （无对应版本/取链失败） toasted and logged.
+    /// same-name version (inside `SodaMusicClient`), and a
+    /// preview-only answer counts as no full version, never
+    /// as something to play. Beta32: when the own platform
+    /// cannot serve the full track （没 VIP/灰度）, the track
+    /// is gray — the 查看音源 chain is tried in the user's
+    /// order before anything is skipped, then the
+    /// cross-platform last resort; only when every source
+    /// fails is the track unplayable, with the own-platform
+    /// reason toasted and logged.
     private func resolveAndLoadPlatform(_ track: Track, ref: PlatformTrackRef,
                                         generation: Int,
                                         resumeAt: TimeInterval) async {
@@ -1127,6 +1146,21 @@ final class PlayerService: ObservableObject {
                 if case .loaded = retryResult { return }
                 guard generation == resolveGeneration else { return }
             }
+        }
+        // Beta32 灰度试音源不跳过：own platform exhausted
+        // (no VIP / preview-only / no version) — walk the
+        // 查看音源 list in order; the track is skipped only
+        // when those sources cannot play it either.
+        if SettingsManager.shared.canResolveUnblockedTracks {
+            RunLogStore.shared.log(
+                "原平台听不了整曲，按灰度歌曲试音源：《\(track.name)》",
+                level: .warning, category: "platforms")
+            if await resolveAndLoadUnblocked(
+                track, generation: generation,
+                resumeAt: resumeAt) {
+                return
+            }
+            guard generation == resolveGeneration else { return }
         }
         if await fallbackToOtherPlatform(
             track, generation: generation, resumeAt: resumeAt,
@@ -1432,17 +1466,32 @@ final class PlayerService: ObservableObject {
     /// bundled plugin sources and 酷狗/酷我 in a single
     /// list. Plugin sources additionally require their
     /// own opt-in switch and per-plugin enablement.
+    /// Beta32: platform tracks enter the chain too, but
+    /// only after their own platform has been exhausted
+    /// （原平台优先不跳 still holds — callers run this
+    /// last), and the track's own platform source is
+    /// skipped in the list since it just failed.
     private func resolveAndLoadUnblocked(
         _ track: Track,
         generation: Int,
         requiresActivePlayback: Bool = false,
         resumeAt: TimeInterval = 0
     ) async -> Bool {
-        // 平台曲目不进解灰链（QQ第一会绕过原平台优先）。
-        guard track.platformRef == nil,
-              generation == resolveGeneration,
+        guard generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
         else { return false }
+        // The source that is the track's own platform (or
+        // its own plugin) already had its turn.
+        let ownBuiltinID: AudioSourceID? =
+            track.platformRef.flatMap { ref in
+                if ref.platformID == QQMusicClient.platformID {
+                    return .qqmusic
+                }
+                if ref.platformID == SodaMusicClient.platformID {
+                    return .qishui
+                }
+                return nil
+            }
 
         let settings = SettingsManager.shared
         for token in settings.audioSourceOrder {
@@ -1465,6 +1514,7 @@ final class PlayerService: ObservableObject {
             } else if token.hasPrefix("builtin:"),
                       let id = AudioSourceID(rawValue: String(
                         token.dropFirst("builtin:".count))),
+                      id != ownBuiltinID,
                       settings.enabledAudioSourceIDs.contains(id),
                       !attemptedUnblockSources.contains(id) {
                 if await loadFromBuiltinUnblock(
@@ -1478,6 +1528,7 @@ final class PlayerService: ObservableObject {
                       settings.enablePluginAudioSources,
                       let plugin = PluginManager.shared.plugin(
                         id: String(token.dropFirst("plugin:".count))),
+                      plugin.id != track.platformRef?.platformID,
                       plugin.isEnabled,
                       plugin.manifest.capabilities
                         .contains(.audioSource),
@@ -1499,7 +1550,10 @@ final class PlayerService: ObservableObject {
                 .map { String($0.dropFirst("plugin:".count)) })
             let rest = PluginManager.shared
                 .enabledAudioSourcePlugins
-                .filter { !orderedIDs.contains($0.id) }
+                .filter {
+                    !orderedIDs.contains($0.id)
+                        && $0.id != track.platformRef?.platformID
+                }
             if !rest.isEmpty,
                await loadFromPluginSources(
                 track, plugins: rest,

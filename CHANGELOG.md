@@ -17,6 +17,7 @@
 - The 洛雪独家音源 and 独家音源V5 plugin sources are deleted: both threw TypeError on load (they were byte-identical scripts). Existing installs purge the seeded copies on launch, and their rows leave 查看音源; the other six bundled sources stay.
 
 ### Fixed
+- No VIP means gray, never a preview: a NetEase trial clip or a Soda Music preview-only answer is no longer played (or downloaded) — the track is treated as gray and the 查看音源 sources are tried one by one in the user's order, QQ Music / Soda Music tracks included after their own platform is exhausted (their own source is skipped in the list, pyncmd matches the NetEase version first instead of using a synthetic id). The track is skipped only when every enabled source fails too.
 - Soda Music full tracks actually play: the PC full-track stream is CENC-encrypted MP4, and Beta31 handed the ciphertext straight to the player after resolving it (log: pc/track整曲）, so nothing sounded while plain previews had always worked. The PlayInfo entry's PlayAuth is now decoded to the AES key, the stream is downloaded and CENC AES-CTR decrypted on device to a local file (enca patched back to mp4a/fLaC), and that file plays. Downloads of Soda tracks save the decrypted file too.
 - Soda Music play reporting shape: the recently-played write is exactly `{track_ids:[id]}` sent at play start with the PC client identity and verified by native readback. Beta31 sent invented duration fields at finish with an empty-device web identity and the write landed nowhere (no status_code, no readback row). Listening-duration applog / play-count pc/action still need the official signer and are not faked.
 
@@ -30,6 +31,7 @@
 - 洛雪独家音源和独家音源V5 两个插件音源删了：俩一加载就报 TypeError（本来就是同一份脚本）。已装的会在启动时清掉种下的副本，「查看音源」里也不再有这两行；其余六个内置音源保留。
 
 ### 修复
+- 没 VIP 就是灰度歌曲，绝不播试听：网易云的试听片段、汽水音乐只有试听的回答都不再播放（下载也不下试听），歌曲按灰度处理，按「查看音源」排的顺序依次试每个音源；QQ音乐/汽水音乐的歌在原平台走完后也进音源链（列表里跳过它自己的那个源，pyncmd 先匹配网易云同名版本再取链，不拿假 id 乱查）。所有开启的音源都播不了，才跳过这首。
 - 汽水音乐整曲能播了：PC 整曲流是 CENC 加密的 MP4，Beta31 取到链后把密文直接塞给播放器（日志显示 pc/track整曲），所以没声音，明文试听以前一直能播。现在把 PlayInfo 里的 PlayAuth 解成 AES 密钥，下载后在本机做 CENC AES-CTR 解密成本地文件（enca 改回 mp4a/fLaC）再播放。下载汽水歌曲存的也是解密后的文件。
 - 汽水音乐播放上报形状修正：最近播放写入就是 `{track_ids:[id]}`，开播时以 PC 客户端身份发送、原生回读验证。Beta31 在播完时塞自创的时长字段、用空设备网页身份发，写入没落地（无 status_code、回读无此曲）。听歌时长 applog 和播放次数 pc/action 还需要官方签名器，不假装已同步。
 

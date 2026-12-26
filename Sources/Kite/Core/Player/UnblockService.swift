@@ -156,7 +156,22 @@ enum UnblockService {
     }
 
     private static func pyncmd(_ track: Track) async throws -> ResolvedAudioSource {
-        let urlString = "https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=\(track.id)&br=320"
+        // pyncmd keys on the NetEase song id. A platform
+        // track's id is a synthetic hash, never a NetEase
+        // id — Beta32 gray platform tracks first match the
+        // same song on NetEase (strict matcher) and only
+        // then ask pyncmd, so it cannot serve a wrong song.
+        let neteaseID: Int
+        if track.platformRef == nil {
+            neteaseID = track.id
+        } else if let matched = await PlaybackSourceMatcher
+            .match(track, on: .netease),
+                  matched.platformRef == nil {
+            neteaseID = matched.id
+        } else {
+            throw AudioSourceProviderError.missingStreamURL
+        }
+        let urlString = "https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=\(neteaseID)&br=320"
         let data = try await httpClient.data(
             from: urlString,
             source: .pyncmd,

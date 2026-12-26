@@ -266,9 +266,12 @@ enum SodaMusicClient {
     /// previews SVIP tracks, both verified on device
     /// 2026-12-25), then h5 anonymous (free tracks resolve
     /// full anonymously; also escapes a poisoned cookie),
-    /// then the car channel, preview only as last resort.
-    /// Every leg logs its outcome, success included, so the
-    /// next device log shows exactly which leg gave what.
+    /// then the car channel. Beta32: a preview is never
+    /// returned as playable — preview-only means gray, the
+    /// player tries the 查看音源 chain instead of playing
+    /// the clip. Every leg logs its outcome, success
+    /// included, so the next device log shows exactly
+    /// which leg gave what.
     private static func playbackURLOnce(
         ref: PlatformTrackRef
     ) async throws -> URL {
@@ -357,11 +360,16 @@ enum SodaMusicClient {
                 reasons.append("车机通道无播放信息")
             }
         }
-        if let previewFallback {
+        if previewFallback != nil {
+            // Beta32 灰度不试听：only a preview exists for
+            // this account — throw so same-name fallback and
+            // then the player's 查看音源 chain get their
+            // turn; never hand the clip to the player (or a
+            // download).
             await logFailure(
-                "汽水整曲取链失败，只能播试听片段："
+                "汽水只有试听片段，按灰度歌曲处理，不播试听："
                 + reasons.joined(separator: "；"))
-            return previewFallback
+            throw ClientError.noPlayableURL
         }
         let loggedIn = PlatformAccountStore.storedQishuiCookie != nil
         await logFailure(
