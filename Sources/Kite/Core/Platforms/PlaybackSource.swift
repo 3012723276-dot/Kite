@@ -32,6 +32,15 @@ enum PlaybackSourceID: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Label in 设置 → 常用音乐软件 only: the user asked for
+    /// 网易云 there, not 网易云音乐. Everywhere else keeps the
+    /// full platform name via `displayName`.
+    var commonMusicDisplayName: String {
+        self == .netease
+            ? AppLanguageBundle.localizedString("网易云")
+            : displayName
+    }
+
     /// The source a track belongs to as stored. Local files belong to
     /// no source (nil) and are never rerouted or matched.
     static func of(_ track: Track) -> PlaybackSourceID? {

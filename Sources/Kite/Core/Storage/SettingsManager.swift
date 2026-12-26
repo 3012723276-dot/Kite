@@ -588,7 +588,7 @@ final class SettingsManager: ObservableObject {
     /// section 我的歌单 shows first. It must never influence
     /// playback/source order: gray tracks and cross-platform
     /// fallback follow 设置 → 查看音源 (`audioSourceOrder`).
-    /// One of 网易云音乐 / QQ音乐 / 汽水音乐 (never 插件）.
+    /// One of 网易云 / QQ音乐 / 汽水音乐 (never 插件）.
     @Published var commonMusicPlatform: PlaybackSourceID {
         didSet {
             UserDefaults.standard.set(

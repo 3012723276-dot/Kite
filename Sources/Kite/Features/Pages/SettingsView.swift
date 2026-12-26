@@ -63,7 +63,8 @@ struct SettingsView: View {
                        selection: $settings.commonMusicPlatform) {
                     ForEach([PlaybackSourceID.netease, .qqmusic,
                              .qishui]) { platform in
-                        Text(platform.displayName).tag(platform)
+                        Text(platform.commonMusicDisplayName)
+                            .tag(platform)
                             .foregroundStyle(
                                 platform == settings.commonMusicPlatform
                                     ? .primary : .secondary)
