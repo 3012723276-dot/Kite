@@ -500,10 +500,13 @@ mod tests {
         let error = decode_personalized_playlists_response("not json")
             .expect_err("garbage body must error");
         assert_eq!(error.to_string(), "网易云数据解析失败，请稍后重试");
+        // "not json" starts with 'n', so serde_json tries to parse `null`
+        // and reports "expected ident at line 1 column 2" — assert on the
+        // stable position suffix instead of serde's exact wording.
         assert!(
             error
                 .detail()
-                .is_some_and(|detail| detail.contains("expected value")),
+                .is_some_and(|detail| detail.contains("at line 1")),
             "serde detail stays available for logs"
         );
         assert_eq!(error.class(), crate::errors::ErrorClass::Decoding);
