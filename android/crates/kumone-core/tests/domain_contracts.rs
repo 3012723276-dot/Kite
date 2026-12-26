@@ -206,10 +206,13 @@ fn decode_errors_are_human_readable_with_detail_kept_separate() {
     // Display is what the FFI layer forwards to the UI: no serde internals.
     assert_eq!(error.to_string(), "网易云数据解析失败，请稍后重试");
     assert!(!error.to_string().contains("line"));
+    // "not json" starts with 'n', so serde_json tries to parse `null` and
+    // reports "expected ident at line 1 column 2" — assert on the stable
+    // position suffix instead of serde's exact wording.
     assert!(
         error
             .detail()
-            .is_some_and(|detail| detail.contains("expected value")),
+            .is_some_and(|detail| detail.contains("at line 1")),
         "serde detail remains available for logs"
     );
 }
