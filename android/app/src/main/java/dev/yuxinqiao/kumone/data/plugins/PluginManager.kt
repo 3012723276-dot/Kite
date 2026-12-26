@@ -41,12 +41,7 @@ class PluginManager private constructor(
         directory = File(context.applicationContext.filesDir, "Plugins"),
         prefs = context.applicationContext
             .getSharedPreferences("pinely-plugins", Context.MODE_PRIVATE),
-        assetReader = { path ->
-            runCatching {
-                context.applicationContext.assets.open(path)
-                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            }.getOrNull()
-        },
+        assetReader = bundledAssetReader(context.applicationContext),
         onPluginsChanged = onPluginsChanged,
         onInvalidate = onInvalidate,
         logger = logger,
@@ -290,6 +285,14 @@ class PluginManager private constructor(
     private fun notifyChanged() = onPluginsChanged(_plugins.value)
 
     companion object {
+        private fun bundledAssetReader(context: Context): (String) -> String? =
+            { path ->
+                runCatching {
+                    context.assets.open(path)
+                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }.getOrNull()
+            }
+
         /** Hard cap on script size; anything bigger is not a music plugin. */
         const val MAXIMUM_SCRIPT_BYTES = 2 * 1024 * 1024
 

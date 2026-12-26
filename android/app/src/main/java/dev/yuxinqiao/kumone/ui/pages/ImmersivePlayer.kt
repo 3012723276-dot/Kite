@@ -581,6 +581,7 @@ private fun VinylLayout(
     // tonearm stage is taller than the disc, so the height share drops.
     val discSize = minOf(maxWidthDp - 64.dp, maxHeightDp * 0.34f, 320.dp)
         .coerceAtLeast(160.dp)
+    val artworkLabel = artworkClickLabel(state)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -627,7 +628,7 @@ private fun VinylLayout(
                                 onClick = callbacks.onArtworkClick,
                             )
                             .semantics {
-                                contentDescription = artworkClickLabel(state)
+                                contentDescription = artworkLabel
                             },
                     ) {
                         VinylDisc(
