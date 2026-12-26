@@ -260,7 +260,7 @@ enum SodaAudioDecryptor {
                         keyPtr.baseAddress, key.count,
                         nil,
                         inPtr.baseAddress, data.count,
-                        outPtr.baseAddress, out.count,
+                        outPtr.baseAddress, outPtr.count,
                         &moved)
                 }
             }

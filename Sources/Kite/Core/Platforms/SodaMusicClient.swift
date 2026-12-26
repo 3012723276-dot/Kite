@@ -3343,7 +3343,7 @@ enum SodaMusicClient {
     /// outbox and retry next play. Listening-duration applog
     /// and pc/action play counts need the official signer;
     /// not faked here.
-    private static var lastSodaReport: (trackID: String,
+    private nonisolated(unsafe) static var lastSodaReport: (trackID: String,
                                         at: Date)?
     private static let sodaReportLock = NSLock()
 
@@ -3504,7 +3504,7 @@ enum SodaMusicClient {
         guard let data = try? await fetch(request) else {
             return []
         }
-        return parseRecentPlays(data).map(\.ref.trackID)
+        return parseRecentPlays(data).map { $0.ref.trackID }
     }
 
     private static func topLevelKeys(_ data: Data) -> String {
@@ -4235,7 +4235,8 @@ enum SodaMusicClient {
                 .trimmingCharacters(in: .whitespaces)
             let encryption = (entry["EncryptionMethod"] as? String)
                 ?? (entry["encryption_method"] as? String) ?? ""
-            let auth = (playAuth?.isEmpty == false) ? playAuth : nil
+            let auth: String? = (playAuth?.isEmpty == false)
+                ? playAuth : nil
             guard auth != nil || encryption.isEmpty else { return }
             let bitrate = ((entry["Bitrate"] as? NSNumber)
                 ?? (entry["bitrate"] as? NSNumber))?.intValue ?? 0

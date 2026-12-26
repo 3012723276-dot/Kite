@@ -82,7 +82,7 @@ struct SodaDecryptTests {
                         CCOptions(kCCOptionECBMode),
                         keyPtr.baseAddress, key.count, nil,
                         inPtr.baseAddress, data.count,
-                        outPtr.baseAddress, out.count, &moved)
+                        outPtr.baseAddress, outPtr.count, &moved)
                 }
             }
         }

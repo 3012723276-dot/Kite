@@ -1483,12 +1483,12 @@ final class PlayerService: ObservableObject {
         // The source that is the track's own platform (or
         // its own plugin) already had its turn.
         let ownBuiltinID: AudioSourceID? =
-            track.platformRef.flatMap { ref in
+            track.platformRef.flatMap { ref -> AudioSourceID? in
                 if ref.platformID == QQMusicClient.platformID {
-                    return .qqmusic
+                    return AudioSourceID.qqmusic
                 }
                 if ref.platformID == SodaMusicClient.platformID {
-                    return .qishui
+                    return AudioSourceID.qishui
                 }
                 return nil
             }

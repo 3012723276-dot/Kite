@@ -276,7 +276,7 @@ final class PlatformAccountProfileStore: ObservableObject {
     }
 
     private static func customAvatarFileName(_ key: String) -> String {
-        key.map { $0.isLetter || $0.isNumber ? $0 : "_" }
+        key.map { $0.isLetter || $0.isNumber ? $0 : Character("_") }
             .reduce(into: "") { $0.append($1) } + ".jpg"
     }
     func setCustomSodaNickname(_ nickname: String?) {
