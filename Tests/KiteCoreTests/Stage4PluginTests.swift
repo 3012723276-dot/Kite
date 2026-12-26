@@ -219,8 +219,13 @@ struct Stage4PluginTests {
     }
 
     @Test func bundledAudioSourcesDecodeAndParse() {
-        #expect(BundledAudioSources.all.count == 8)
-        #expect(Set(BundledAudioSources.all.map(\.id)).count == 8)
+        // Beta32: 洛雪独家音源 / 独家音源V5 deleted (TypeError
+        // on load); six bundled sources remain.
+        #expect(BundledAudioSources.all.count == 6)
+        #expect(Set(BundledAudioSources.all.map(\.id)).count == 6)
+        #expect(!BundledAudioSources.all.contains {
+            $0.id == "bundled-luoxue-dujia" || $0.id == "bundled-dujia-v5"
+        })
         for entry in BundledAudioSources.all {
             let script = entry.script
             #expect(script != nil)

@@ -3,7 +3,7 @@ import SwiftUI
 /// Beta26: 查看音源 — everything that used to sit under 设置→音源
 /// (the source switches and their hints) moved behind this page.
 /// Beta31: one reorderable list — QQ音乐 / 汽水音乐 / pyncmd
-/// (locked on, but reorderable), the eight bundled lx sources
+/// (locked on, but reorderable), the bundled lx sources
 /// each with its own switch, and the combined 酷狗/酷我音乐
 /// row. Gray tracks try enabled sources in this exact order.
 struct AudioSourcesView: View {

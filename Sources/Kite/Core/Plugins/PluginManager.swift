@@ -49,11 +49,24 @@ final class PluginManager: ObservableObject {
             from: directory.appendingPathComponent("index.json"))
             .filter { FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent($0.fileName).path) }
-        // Beta26: seed the eight bundled lx sources once (default
+        // Beta26: seed the bundled lx sources once (default
         // directory only, so tests with a temp directory stay clean).
         if isDefaultDirectory {
+            removeRetiredBundledAudioSources()
             seedBundledAudioSourcesIfNeeded()
             enableBundledAudioSourcesOnce()
+        }
+    }
+
+    /// Beta32 (user request): 洛雪独家音源 / 独家音源V5 threw
+    /// TypeError on load, so they are deleted, not just unseeded.
+    /// Existing installs already have them on disk and enabled;
+    /// purge those copies (script file + index entry) on launch.
+    /// Their audio-source-order tokens are unknown to
+    /// SettingsManager's normalization now and drop out there.
+    private func removeRetiredBundledAudioSources() {
+        for id in ["bundled-luoxue-dujia", "bundled-dujia-v5"] {
+            remove(pluginID: id)
         }
     }
 

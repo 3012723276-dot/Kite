@@ -14,6 +14,7 @@
 
 ### Removed
 - Soda Music web sign-in is gone: the 网页登录 tab, its web view, and the Save Login State flow are deleted now that PC QR sign-in works. Soda sign-in is the PC client QR only.
+- The 洛雪独家音源 and 独家音源V5 plugin sources are deleted: both threw TypeError on load (they were byte-identical scripts). Existing installs purge the seeded copies on launch, and their rows leave 查看音源; the other six bundled sources stay.
 
 ### Fixed
 - Soda Music full tracks actually play: the PC full-track stream is CENC-encrypted MP4, and Beta31 handed the ciphertext straight to the player after resolving it (log: pc/track整曲）, so nothing sounded while plain previews had always worked. The PlayInfo entry's PlayAuth is now decoded to the AES key, the stream is downloaded and CENC AES-CTR decrypted on device to a local file (enca patched back to mp4a/fLaC), and that file plays. Downloads of Soda tracks save the decrypted file too.
@@ -26,6 +27,7 @@
 
 ### 删除
 - 汽水音乐网页登录删了：PC 扫码能登录后，「网页登录」分段、网页和「保存登录态」整套去掉，汽水只剩 PC 客户端扫码登录。
+- 洛雪独家音源和独家音源V5 两个插件音源删了：俩一加载就报 TypeError（本来就是同一份脚本）。已装的会在启动时清掉种下的副本，「查看音源」里也不再有这两行；其余六个内置音源保留。
 
 ### 修复
 - 汽水音乐整曲能播了：PC 整曲流是 CENC 加密的 MP4，Beta31 取到链后把密文直接塞给播放器（日志显示 pc/track整曲），所以没声音，明文试听以前一直能播。现在把 PlayInfo 里的 PlayAuth 解成 AES 密钥，下载后在本机做 CENC AES-CTR 解密成本地文件（enca 改回 mp4a/fLaC）再播放。下载汽水歌曲存的也是解密后的文件。
