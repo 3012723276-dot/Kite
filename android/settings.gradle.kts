@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "KiteAndroid"
+rootProject.name = "PinelyAndroid"
 include(":app")

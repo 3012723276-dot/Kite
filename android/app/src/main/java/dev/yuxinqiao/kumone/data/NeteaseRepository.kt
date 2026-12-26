@@ -235,13 +235,13 @@ class NeteaseRepository(context: Context) {
     /** Read-only GitHub Release check. Android delegates installation to the
      * system/browser; it never attempts to bypass package-signature policy. */
     suspend fun latestRelease(): ReleaseInfo = withContext(Dispatchers.IO) {
-        val connection = (URL("https://api.github.com/repos/Yuxin-Qiao/kumone/releases/latest")
+        val connection = (URL("https://api.github.com/repos/3012723276-dot/Pinely/releases/latest")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 10_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Kite Android updater")
+            setRequestProperty("User-Agent", "Pinely Android")
         }
         try {
             val status = connection.responseCode
@@ -250,7 +250,10 @@ class NeteaseRepository(context: Context) {
             if (status !in 200..299) error("Release check HTTP $status")
             val json = org.json.JSONObject(body)
             ReleaseInfo(
-                version = json.optString("tag_name").removePrefix("downstream-v"),
+                version = json.optString("tag_name")
+                    .removePrefix("android-v")
+                    .removePrefix("downstream-v")
+                    .removePrefix("v"),
                 url = json.optString("html_url"),
             )
         } finally {
@@ -475,7 +478,7 @@ private class DiagnosticsStore(context: Context) {
 
     fun json(): String = org.json.JSONObject()
         .put("schema_version", 1)
-        .put("product", "kumone")
+        .put("product", "pinely")
         .put("platform", "android")
         .put("app_version", versionName)
         .put("privacy", org.json.JSONObject().put("redacted", true).put("network_upload", false))

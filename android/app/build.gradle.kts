@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val kumoneVersionName = providers.gradleProperty("kumoneVersion").orElse("0.3.12")
+val kumoneVersionName = providers.gradleProperty("kumoneVersion").orElse("0.1.1-Beta1")
 val kumoneVersionCode = providers.gradleProperty("kumoneVersionCode").map(String::toInt).orElse(1)
 val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
@@ -24,7 +24,10 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "dev.yuxinqiao.kumone"
+        // Pinely Android applicationId (iOS uses sb.moe.kite; keep them
+        // distinct). namespace stays dev.yuxinqiao.kumone so the UniFFI
+        // bindings and R class do not break.
+        applicationId = "sb.moe.pinely"
         minSdk = 26
         targetSdk = 36
         versionCode = kumoneVersionCode.get()
