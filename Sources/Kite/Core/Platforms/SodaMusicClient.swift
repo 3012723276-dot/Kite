@@ -310,7 +310,7 @@ enum SodaMusicClient {
             reasons.append(pc.reason)
             if let resolved = pc.url {
                 if !pc.isPreview {
-                    await logFailure(
+                    await logInfo(
                         "汽水整曲取链成功（PC客户端）："
                         + pc.reason)
                     return resolved
@@ -354,7 +354,7 @@ enum SodaMusicClient {
                 reasons.append("\(label): \(attempt.reason)")
                 if let resolved = attempt.url {
                     if !attempt.isPreview {
-                        await logFailure(
+                        await logInfo(
                             "汽水整曲取链成功（\(label)）："
                             + attempt.reason)
                         return resolved
@@ -579,7 +579,7 @@ enum SodaMusicClient {
             device.id, forKey: "qishuiPCDeviceID")
         UserDefaults.standard.set(
             device.install, forKey: "qishuiPCInstallID")
-        await logFailure("汽水PC客户端已注册（device_id长度"
+        await logInfo("汽水PC客户端已注册（device_id长度"
             + "\(device.id.count)）")
         return device
     }
@@ -1460,7 +1460,7 @@ enum SodaMusicClient {
         else { return [] }
         let ids = parseCarMeUserIDs(data)
         if !ids.isEmpty {
-            await logFailure(
+            await logInfo(
                 "汽水车机 /me/info/ id候选"
                 + "\(ids.map { "长度\($0.count)纯数字=\($0.allSatisfy(\.isNumber))" }.joined(separator: "/"))"
                 + " my_info形状=[\(carMeInfoShape(data))]"
@@ -1524,7 +1524,7 @@ enum SodaMusicClient {
             persist["luna_expires_at"] = expires
         }
         PlatformAccountStore.updateQishuiCookie(refreshed: persist)
-        await logFailure("汽水车机票据已续期，账号 id 已刷新")
+        await logInfo("汽水车机票据已续期，账号 id 已刷新")
         return updated
     }
 
@@ -1688,7 +1688,7 @@ enum SodaMusicClient {
                 }
                 walk(root)
             }
-            await logFailure(
+            await logInfo(
                 "汽水会话换取 \(base) HTTP \(http.statusCode) "
                 + "status_code \(statusCode(data).map(String.init) ?? "无") "
                 + "拿到 \(fields.keys.sorted().joined(separator: ","))")
@@ -1961,20 +1961,20 @@ enum SodaMusicClient {
                    trackID, mediaType,
                    label: "混合签名+user_id(\(shape))", uid: uid,
                    headers: guardHeaders), uid: uid) {
-                await logFailure("汽水车机混合签名 mget 拿到整曲")
+                await logInfo("汽水车机混合签名 mget 拿到整曲")
                 return (full, false)
             }
             if let full = attempt(await searchAndResolve(
                 uid: uid, signed: false,
                 label: "client_token搜索(\(shape))"), uid: uid) {
-                await logFailure("汽水车机搜索直取拿到整曲地址")
+                await logInfo("汽水车机搜索直取拿到整曲地址")
                 return (full, false)
             }
             if credential != nil,
                let full = attempt(await searchAndResolve(
                    uid: uid, signed: true,
                    label: "混合签名搜索(\(shape))"), uid: uid) {
-                await logFailure("汽水车机混合签名搜索拿到整曲")
+                await logInfo("汽水车机混合签名搜索拿到整曲")
                 return (full, false)
             }
         }
@@ -1991,7 +1991,7 @@ enum SodaMusicClient {
             if let full = attempt(await searchAndResolve(
                 uid: nil, signed: false, label: "匿名搜索"),
                 uid: nil) {
-                await logFailure("汽水车机匿名搜索拿到整曲地址")
+                await logInfo("汽水车机匿名搜索拿到整曲地址")
                 return (full, false)
             }
         }
@@ -2897,7 +2897,7 @@ enum SodaMusicClient {
                 "汽水歌单同步：存的只有 luna_* 车机凭证、没有 sessionid，"
                 + "pc/me 必然 1000016；请到登录页用网页登录重新登录")
         }
-        await logFailure(
+        await logInfo(
             "汽水歌单同步尝试：cookie 名 \(fields.keys.sorted().joined(separator: ","))")
         // Probed live 2026-12-24 (anonymous): me/playlist and
         // me/collection/mixed are real account endpoints
@@ -3333,51 +3333,119 @@ enum SodaMusicClient {
 
     // MARK: - Play reporting
 
-    /// Play reporting. Unlike NetEase's weblog (server counts
-    /// startplay+play directly), Soda has no public scrobble:
-    /// POST /luna/me/recently-played is the real auth-gated
-    /// write (anonymous probe 2026-12-25: status_code 1000016
-    /// 登录状态已失效）, while pc/action answers 200 with no
-    /// status_code even anonymous — a catch-all, not a counter,
-    /// which is why Beta7-16 reports never moved anything and
-    /// try? swallowed the evidence.
+    /// Play reporting, three channels (official-client
+    /// channel table cross-checked 2026-12-26 against
+    /// CurrentMusicX #416 and the libresoda/myMusic protocol
+    /// notes; AGPL sources, shapes only, reimplemented):
     ///
-    /// Beta32 shape fix (qishui-api measured docs +
-    /// CurrentMusicX #416, checked 2026-12-26): the write is
-    /// `AppendRecentPlayedTracks{track_ids:[id]}` — that body
-    /// only, sent at play start, verified landing at the head
-    /// of GetRecentPlayedTracks. Beta31 sent invented
-    /// track_id/play_duration/duration fields at finish with
-    /// the empty-device web query identity and got no
-    /// status_code and no readback row (device log
-    /// 2026-12-26). Now: start writes, finish only backfills
-    /// if start never landed, PC client identity on the wire,
-    /// native (non-web-bridge) readback, failures stay in an
-    /// outbox and retry next play. Listening-duration applog
-    /// and pc/action play counts need the official signer;
-    /// not faked here.
+    /// 1. Recently played: POST /luna/me/recently-played
+    ///    `{track_ids:[id]}` at play start, PC identity,
+    ///    verified by native readback (Beta32; measured
+    ///    landing in qishui-api's write round). This is
+    ///    history, NOT play count or listening duration —
+    ///    Beta34 device log proved it lands for most tracks
+    ///    while 次数/时长 never moved, because channels
+    ///    2/3 below were missing entirely. That was missing
+    ///    code, not the PC route being impossible.
+    /// 2. Listening duration: applog events to
+    ///    mcs.zijieapi.com/v1/json (audio_play at start;
+    ///    audio_over + audio_finish + player_metrics(finish)
+    ///    with played milliseconds at finish). Not a signed
+    ///    endpoint; identity rides in the envelope
+    ///    (caller/user/header/events, user_id + the same
+    ///    PC device_id as the business requests).
+    /// 3. Play count: POST /luna/pc/action
+    ///    `{actions:[{action_type:"play",...}]}`. Official
+    ///    client signs this (x-helios/x-medusa) and Pinely
+    ///    has no PC signer, and the endpoint answers 200
+    ///    with no status_code even anonymous (probed
+    ///    2026-12-25), so a 200 here is logged as sent,
+    ///    never as counted — whether Soda credits the play
+    ///    is only visible in the Soda app.
     private nonisolated(unsafe) static var lastSodaReport: (trackID: String,
                                         at: Date)?
     private static let sodaReportLock = NSLock()
 
     static func reportPlayStart(ref: PlatformTrackRef) async {
         await enqueueSodaReport(trackID: ref.trackID, seconds: 0)
+        await sendSodaApplog(
+            events: [applogEvent("audio_play",
+                                 trackID: ref.trackID,
+                                 params: [:])],
+            isPlaying: true,
+            label: "开播", trackID: ref.trackID, seconds: 0)
+        await reportSodaPlayAction(trackID: ref.trackID)
     }
 
     struct SodaReportEntry: Codable, Equatable {
         var id = UUID()
         var trackID: String
         var seconds: Int
+        /// Beta35: bounded retries. One track
+        /// (7563886965283900194) never lands in readback and
+        /// sat in the outbox re-logging 未生效 on every
+        /// play (device log 2026-12-26); after
+        /// `sodaReportMaxAttempts` it is dropped with one
+        /// final warning instead of spamming forever.
+        var attempts: Int = 0
+
+        private enum CodingKeys: String, CodingKey {
+            case id, trackID, seconds, attempts
+        }
+        init(id: UUID = UUID(), trackID: String, seconds: Int,
+             attempts: Int = 0) {
+            self.id = id
+            self.trackID = trackID
+            self.seconds = seconds
+            self.attempts = attempts
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            trackID = try c.decode(String.self, forKey: .trackID)
+            seconds = (try? c.decode(Int.self, forKey: .seconds)) ?? 0
+            attempts = (try? c.decode(Int.self, forKey: .attempts)) ?? 0
+        }
     }
+    static let sodaReportMaxAttempts = 3
     private static let sodaOutboxKey = "sodaPlayReportOutbox.v1"
     private static let sodaOutboxLock = NSLock()
 
     static func reportPlayFinish(ref: PlatformTrackRef,
                                  seconds: Int) async {
         guard seconds >= 5, !ref.trackID.isEmpty else { return }
-        // Start already wrote this play; a finish write would
-        // just re-head the same row. Only backfill when the
-        // start write never happened (e.g. resumed session).
+        // Duration applog fires on every finish, start
+        // write or not — it is the only channel carrying
+        // listened seconds.
+        let playedMS = seconds * 1000
+        let totalSeconds = Double(ref.durationMS ?? 0) / 1000
+        let pct = totalSeconds > 0
+            ? min(1, Double(playedMS) / (totalSeconds * 1000)) : 0
+        await sendSodaApplog(events: [
+            applogEvent("audio_over", trackID: ref.trackID,
+                        params: ["duration": playedMS,
+                                 "duration_pct": pct,
+                                 "audio_over_status": "finished"]),
+            applogEvent("audio_finish", trackID: ref.trackID,
+                        params: ["duration": playedMS,
+                                 "duration_pct": pct,
+                                 "audio_finish_status": "finished",
+                                 "foreground_dur": playedMS,
+                                 "background_dur": 0,
+                                 "is_lyrics_move": 0,
+                                 "is_progress_bar_move": 0]),
+            applogEvent("player_metrics", trackID: ref.trackID,
+                        params: ["type": "finish",
+                                 "engine_version": "v4",
+                                 "cost": playedMS,
+                                 "duration": totalSeconds,
+                                 "extra_data": ""]),
+        ], isPlaying: false, label: "时长",
+           trackID: ref.trackID, seconds: seconds)
+        // Recently-played: start already wrote this play; a
+        // finish write would just re-head the same row.
+        // Only backfill when the start write never happened
+        // (e.g. resumed session).
         sodaReportLock.lock()
         let last = lastSodaReport
         sodaReportLock.unlock()
@@ -3390,19 +3458,217 @@ enum SodaMusicClient {
                                 seconds: seconds)
     }
 
+    // MARK: Applog (listening duration)
+
+    /// One applog event; params travel as a JSON string.
+    static func applogEvent(
+        _ name: String, trackID: String, params: [String: Any],
+        at date: Date = Date()
+    ) -> [String: Any] {
+        var merged: [String: Any] = [
+            "group_type": "track", "group_id": trackID,
+            "media_type": "track",
+        ]
+        for (key, value) in params { merged[key] = value }
+        let paramsJSON = (try? JSONSerialization.data(
+            withJSONObject: merged))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return ["event": name, "params": paramsJSON,
+                "time": Int(date.timeIntervalSince1970)]
+    }
+
+    /// Applog envelope carrying account + device identity;
+    /// without user_id the events cannot be credited to
+    /// the account's listening duration.
+    static func applogBody(
+        deviceID: String, userID: String, isPlaying: Bool,
+        events: [[String: Any]]
+    ) -> [String: Any] {
+        let custom: [String: Any] = [
+            "pc_channel": "official",
+            "is_playing": isPlaying ? 1 : 0,
+            "background_type": "foreground",
+        ]
+        let customJSON = (try? JSONSerialization.data(
+            withJSONObject: custom))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let loggedIn = !userID.isEmpty
+        return [
+            "caller": "luna.desktop.client",
+            "user": [
+                "user_unique_id": deviceID, "user_type": 12,
+                "user_id": userID, "user_is_auth": loggedIn,
+                "user_is_login": loggedIn, "device_id": deviceID,
+            ] as [String: Any],
+            "header": [
+                "app_id": "386088", "app_channel": "official",
+                "channel": "official", "pc_channel": "official",
+                "app_version": pcClientVersion,
+                "os_name": "windows", "os_version": "Windows 10",
+                "ab_version": "", "resolution": "",
+                "custom": customJSON,
+            ] as [String: Any],
+            "events": events,
+        ]
+    }
+
+    /// Play-count action body (official shape).
+    static func playActionBody(trackID: String) -> [String: Any] {
+        ["actions": [[
+            "action_type": "play", "item_type": "track",
+            "item_id": trackID, "scene_name": "",
+            "queue_type": "", "sub_queue_type": "",
+            "is_collected": false, "need_report_feed": false,
+            "feed_request_id": "", "is_listen_video": false,
+        ] as [String: Any]]]
+    }
+
+    /// status_info message text, for failure logs (the
+    /// envelope that answered the stuck track carried
+    /// only status_info; Beta34 logged field names only,
+    /// hiding the actual reason).
+    static func statusInfoMessage(_ data: Data) -> String? {
+        guard let root = (try? JSONSerialization.jsonObject(
+            with: data)) as? [String: Any] else { return nil }
+        if let info = root["status_info"] as? String,
+           !info.isEmpty { return info }
+        if let info = root["status_info"] as? [String: Any] {
+            for key in ["message", "msg", "status_msg", "desc"] {
+                if let text = info[key] as? String,
+                   !text.isEmpty { return text }
+            }
+            if let code = (info["code"] as? NSNumber)?.intValue {
+                return "code=\(code)"
+            }
+        }
+        return nil
+    }
+
+    private nonisolated(unsafe) static var cachedSodaUserID:
+        (account: String, userID: String)?
+
+    /// Account user_id for applog identity, from pc/me,
+    /// cached per signed-in account.
+    private static func sodaUserID() async -> String {
+        guard let cookie = PlatformAccountStore.storedQishuiCookie
+        else { return "" }
+        let account = PlatformAccountStore.qishuiAccountID(cookie)
+        sodaReportLock.lock()
+        let cached = cachedSodaUserID
+        sodaReportLock.unlock()
+        if let cached, cached.account == account {
+            return cached.userID
+        }
+        var components = URLComponents(
+            string: "https://api.qishui.com/luna/pc/me")!
+        components.queryItems = baseQueryItems()
+        guard let url = components.url,
+              let data = try? await fetch(url),
+              let userID = parseUserID(data), !userID.isEmpty
+        else { return "" }
+        sodaReportLock.lock()
+        cachedSodaUserID = (account, userID)
+        sodaReportLock.unlock()
+        return userID
+    }
+
+    private static func applogDeviceID() -> String {
+        if let device = storedPCDevice { return device.id }
+        let key = "qishuiApplogFallbackDID"
+        if let saved = UserDefaults.standard.string(forKey: key),
+           !saved.isEmpty { return saved }
+        let seed = Int64(Date().timeIntervalSince1970 * 1000)
+            % 10_000_000_000_000
+        let did = "100000" + String(format: "%013lld", seed)
+        UserDefaults.standard.set(did, forKey: key)
+        return did
+    }
+
+    private static func sendSodaApplog(
+        events: [[String: Any]], isPlaying: Bool, label: String,
+        trackID: String, seconds: Int
+    ) async {
+        guard PlatformAccountStore.storedQishuiCookie != nil
+        else { return }
+        let body = applogBody(deviceID: applogDeviceID(),
+                              userID: await sodaUserID(),
+                              isPlaying: isPlaying, events: events)
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: body) else { return }
+        var request = URLRequest(url: URL(
+            string: "https://mcs.zijieapi.com/v1/json")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.httpBody = data
+        request.setValue("application/json",
+                         forHTTPHeaderField: "Content-Type")
+        let stub = Insecure.MD5.hash(data: data)
+            .map { String(format: "%02X", $0) }.joined()
+        request.setValue(stub, forHTTPHeaderField: "X-SS-STUB")
+        do {
+            let (_, response) = try await URLSession.shared
+                .data(for: request)
+            let http = (response as? HTTPURLResponse)?.statusCode
+            if let http, (200..<300).contains(http) {
+                await logInfo(
+                    "汽水听歌\(label)已上报 applog track=\(trackID)"
+                    + (seconds > 0 ? " 秒数\(seconds)" : "")
+                    + "（是否计入官方时长看汽水音乐 App）")
+            } else {
+                await logFailure(
+                    "汽水听歌\(label)上报失败 applog HTTP "
+                    + "\(http.map(String.init) ?? "无") "
+                    + "track=\(trackID)")
+            }
+        } catch {
+            await logFailure(
+                "汽水听歌\(label)上报失败 applog："
+                + error.localizedDescription)
+        }
+    }
+
+    private static func reportSodaPlayAction(
+        trackID: String
+    ) async {
+        guard PlatformAccountStore.storedQishuiCookie != nil,
+              !trackID.isEmpty else { return }
+        do {
+            let data = try await post(
+                path: "pc/action",
+                body: playActionBody(trackID: trackID))
+            if let code = statusCode(data), code != 0 {
+                await logFailure(
+                    "汽水播放计数上报被拒 pc/action "
+                    + "status_code=\(code) track=\(trackID)"
+                    + (statusInfoMessage(data).map { " \($0)" }
+                       ?? ""))
+            } else {
+                // No signer: a 200 proves nothing (anonymous
+                // gets the same), so say sent, not counted.
+                await logInfo(
+                    "汽水播放计数已发送 pc/action track=\(trackID)"
+                    + "（无官方签名，是否计数看汽水音乐 App）")
+            }
+        } catch {
+            await logFailure(
+                "汽水播放计数上报失败 pc/action："
+                + error.localizedDescription)
+        }
+    }
+
     private static func enqueueSodaReport(
         trackID: String, seconds: Int
     ) async {
         guard !trackID.isEmpty else { return }
         guard let cookie = PlatformAccountStore.storedQishuiCookie
         else {
-            await logFailure("汽水播放上报跳过：未登录 track=\(trackID)")
+            await logFailure("汽水最近播放上报跳过：未登录 track=\(trackID)")
             return
         }
         let fields = PlatformAccountStore.cookieFields(cookie)
         if fields["sessionid"] == nil, fields["sessionid_ss"] == nil {
             await logFailure(
-                "汽水播放上报：无 sessionid（只有车机凭证），"
+                "汽水最近播放上报：无 sessionid（只有车机凭证），"
                 + "接口必回1000016，请扫码登录重登")
         }
         sodaReportLock.lock()
@@ -3446,6 +3712,7 @@ enum SodaMusicClient {
         sodaOutboxLock.unlock()
         guard !entries.isEmpty else { return }
         var done = Set<UUID>()
+        var bumped: [UUID: Int] = [:]
         for entry in entries {
             do {
                 let data = try await post(
@@ -3454,9 +3721,13 @@ enum SodaMusicClient {
                                              seconds: entry.seconds))
                 let code = statusCode(data)
                 guard code == nil || code == 0 else {
+                    bumped[entry.id] = entry.attempts + 1
                     await logFailure(
-                        "汽水播放上报被拒 track=\(entry.trackID) "
-                        + "status_code=\(code!)，待重试")
+                        "汽水最近播放上报被拒 track=\(entry.trackID) "
+                        + "status_code=\(code!)"
+                        + (statusInfoMessage(data).map { " \($0)" }
+                           ?? "")
+                        + "，待重试")
                     continue
                 }
                 // Verify it landed in recently-played, read
@@ -3465,28 +3736,42 @@ enum SodaMusicClient {
                 // page session).
                 let rows = await recentPlayedTrackIDsNative()
                 guard rows.contains(entry.trackID) else {
+                    let attempts = entry.attempts + 1
+                    bumped[entry.id] = attempts
                     await logFailure(
-                        "汽水播放上报未生效 track=\(entry.trackID) "
+                        "汽水最近播放上报未生效 track=\(entry.trackID) "
                         + "status_code=\(code.map(String.init) ?? "无")"
+                        + (statusInfoMessage(data)
+                           .map { " status_info=\($0)" } ?? "")
                         + " 响应\(data.count)字节"
-                        + " 字段[\(topLevelKeys(data))]"
-                        + " 回读\(rows.count)首无此曲，待重试")
+                        + " 回读\(rows.count)首无此曲"
+                        + (attempts >= sodaReportMaxAttempts
+                           ? "，重试\(attempts)次仍不落地，放弃这条"
+                           : "，待重试"))
                     continue
                 }
                 done.insert(entry.id)
-                await logFailure(
-                    "汽水播放上报成功 track=\(entry.trackID) "
-                    + "秒数\(entry.seconds)")
+                await logInfo(
+                    "汽水最近播放上报成功 track=\(entry.trackID)")
             } catch {
+                bumped[entry.id] = entry.attempts + 1
                 await logFailure(
-                    "汽水播放上报失败 track=\(entry.trackID)："
+                    "汽水最近播放上报失败 track=\(entry.trackID)："
                     + error.localizedDescription + "，待重试")
             }
         }
-        if !done.isEmpty {
+        if !done.isEmpty || !bumped.isEmpty {
             sodaOutboxLock.lock()
-            saveSodaOutbox(loadSodaOutbox().filter {
-                !done.contains($0.id) })
+            var remaining = loadSodaOutbox()
+                .filter { !done.contains($0.id) }
+            for index in remaining.indices {
+                if let attempts = bumped[remaining[index].id] {
+                    remaining[index].attempts = attempts
+                }
+            }
+            remaining.removeAll {
+                $0.attempts >= sodaReportMaxAttempts }
+            saveSodaOutbox(remaining)
             sodaOutboxLock.unlock()
         }
     }
@@ -3518,12 +3803,6 @@ enum SodaMusicClient {
             return []
         }
         return parseRecentPlays(data).map { $0.ref.trackID }
-    }
-
-    private static func topLevelKeys(_ data: Data) -> String {
-        guard let dict = (try? JSONSerialization.jsonObject(
-            with: data)) as? [String: Any] else { return "非JSON" }
-        return dict.keys.sorted().joined(separator: ",")
     }
 
     private static func post(path: String,
@@ -3677,7 +3956,7 @@ enum SodaMusicClient {
         if !refreshed.isEmpty {
             PlatformAccountStore.updateQishuiCookie(
                 refreshed: refreshed)
-            await logFailure(
+            await logInfo(
                 "汽水登录态已刷新 cookie 名：\(refreshed.keys.sorted().joined(separator: ","))")
         }
     }
@@ -3766,6 +4045,17 @@ enum SodaMusicClient {
     private static func logFailure(_ message: String) async {
         await MainActor.run {
             RunLogStore.shared.log(message, level: .warning,
+                                   category: "qishui")
+        }
+    }
+
+    /// Beta35: successes/diagnostics are info, not warning.
+    /// logFailure was the only helper, so every 汽水 line —
+    /// 整曲取链成功 / 已解密 / 上报成功 included — showed
+    /// as 警告 and the log looked like all failures.
+    private static func logInfo(_ message: String) async {
+        await MainActor.run {
+            RunLogStore.shared.log(message, level: .info,
                                    category: "qishui")
         }
     }
@@ -4336,7 +4626,7 @@ enum SodaMusicClient {
         let plain = try SodaAudioDecryptor.decrypt(
             encrypted, playAuth: playAuth)
         try plain.write(to: file, options: .atomic)
-        await logFailure(
+        await logInfo(
             "汽水整曲已解密 track=\(trackID) "
             + "\(plain.count) 字节")
         pruneDecryptedCache(directory)

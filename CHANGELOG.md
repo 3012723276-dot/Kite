@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta35 - 2026-12-26
+
+### Fixed
+- Soda Music listening duration and play count now actually get reported. Beta34 only wrote recently-played history (`{track_ids:[id]}`), which lands but carries neither seconds nor a count, so the Soda app's 听歌时长/次数 never moved. Play start now also sends the applog `audio_play` event and the `pc/action` play action; play finish sends applog `audio_over` + `audio_finish` + `player_metrics(finish)` with the actual played milliseconds, in an identity envelope (account user_id + the same PC device_id). The applog channel is unsigned; `pc/action` officially needs the PC signer Pinely does not have and answers 200 even anonymous, so its log line says sent, not counted — whether Soda credits duration/count is verified in the Soda app, not claimed here.
+- Run log levels for Soda Music: successes （整曲取链成功/已解密/最近播放上报成功/已注册/票据续期） are info now, not warnings. One helper hardcoded warning for every Soda line, so a healthy log read as all failures. The recently-played outbox also stops retrying a track that never lands after 3 attempts (one track re-logged 未生效 on every play), and failure lines now include the server's `status_info` message instead of field names only.
+
+---
+
+### 修复
+- 汽水音乐听歌时长和播放次数现在真的上报了。Beta34 只写最近播放历史（`{track_ids:[id]}`），能落地但不带秒数也不带计数，所以汽水音乐 App 里的听歌时长/次数一直不动。开播现在同时发 applog `audio_play` 事件和 `pc/action` 播放动作；播完发 applog `audio_over` + `audio_finish` + `player_metrics(finish)`，带实际播放毫秒数，信封里带账号 user_id 和与业务请求同一份 PC device_id。applog 通道不用签名；`pc/action` 官方需要 PC 签名器、Pinely 没有，而且匿名也回 200，所以日志只写已发送、不写已计数——汽水到底计不计时长/次数去汽水音乐 App 里核对，不在这里吹。
+- 汽水音乐运行日志级别：成功类（整曲取链成功/已解密/最近播放上报成功/已注册/票据续期）改成信息，不再是警告。之前一个函数把汽水所有日志写死警告，正常的日志看起来全是失败。最近播放 outbox 里一直不落地的曲目重试 3 次后放弃（之前有一首每次播放都刷一条未生效），失败日志也带上服务器 `status_info` 原文，不再只有字段名。
+
 ## iOS 0.1.7-Beta34 - 2026-12-26
 
 ### Fixed

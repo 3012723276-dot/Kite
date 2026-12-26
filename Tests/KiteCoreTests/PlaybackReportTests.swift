@@ -135,4 +135,66 @@ struct PlaybackReportTests {
         #expect(SodaMusicClient.statusCode(
             Data(#"{"status_code":1000016}"#.utf8)) == 1000016)
     }
+
+    @Test("Soda applog envelope carries identity and duration ms")
+    func sodaApplog() throws {
+        // Beta35: listening duration rides applog events;
+        // without user_id/device_id in the envelope the
+        // server cannot credit the account.
+        let event = SodaMusicClient.applogEvent(
+            "audio_finish", trackID: "t9",
+            params: ["duration": 61_000, "duration_pct": 0.5,
+                     "audio_finish_status": "finished"],
+            at: Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(event["event"] as? String == "audio_finish")
+        #expect(event["time"] as? Int == 1_700_000_000)
+        let params = try #require(JSONSerialization.jsonObject(
+            with: Data((event["params"] as? String ?? "").utf8))
+            as? [String: Any])
+        #expect(params["group_id"] as? String == "t9")
+        #expect(params["group_type"] as? String == "track")
+        #expect(params["duration"] as? Int == 61_000)
+        let body = SodaMusicClient.applogBody(
+            deviceID: "7123", userID: "999", isPlaying: false,
+            events: [event])
+        #expect(body["caller"] as? String == "luna.desktop.client")
+        let user = try #require(body["user"] as? [String: Any])
+        #expect(user["user_id"] as? String == "999")
+        #expect(user["device_id"] as? String == "7123")
+        #expect(user["user_is_login"] as? Bool == true)
+        let header = try #require(body["header"] as? [String: Any])
+        #expect(header["app_id"] as? String == "386088")
+        #expect((body["events"] as? [[String: Any]])?.count == 1)
+    }
+
+    @Test("Soda play-count action body and status_info message")
+    func sodaAction() throws {
+        let body = SodaMusicClient.playActionBody(trackID: "750")
+        let actions = try #require(
+            body["actions"] as? [[String: Any]])
+        #expect(actions.first?["action_type"] as? String == "play")
+        #expect(actions.first?["item_type"] as? String == "track")
+        #expect(actions.first?["item_id"] as? String == "750")
+        #expect(SodaMusicClient.statusInfoMessage(Data(
+            #"{"status_info":{"message":"曲目不存在"}}"#.utf8))
+            == "曲目不存在")
+        #expect(SodaMusicClient.statusInfoMessage(
+            Data(#"{"status_info":"bad"}"#.utf8)) == "bad")
+        #expect(SodaMusicClient.statusInfoMessage(
+            Data("{}".utf8)) == nil)
+    }
+
+    @Test("Soda outbox legacy entries decode with zero attempts")
+    func sodaOutboxLegacy() throws {
+        // Beta34 entries have no attempts field; Beta35
+        // must not lose the whole outbox decoding them.
+        let legacy = Data(
+            #"[{"id":"\#(UUID().uuidString)","trackID":"t1","seconds":0}]"#
+                .utf8)
+        let entries = try JSONDecoder().decode(
+            [SodaMusicClient.SodaReportEntry].self, from: legacy)
+        #expect(entries.first?.trackID == "t1")
+        #expect(entries.first?.attempts == 0)
+        #expect(SodaMusicClient.sodaReportMaxAttempts == 3)
+    }
 }
