@@ -155,7 +155,7 @@ data class PluginSourceOption(
  * source; here the QQ-only tiers NAC / 臻品音质 / 臻品全景声 are labelled
  * 「QQ专属」instead, and QQ/汽水 tier names follow iOS qualityName:
  * QQ 极高=HQ、无损=SQ无损， 汽水 极高=高品质）. Picking a tier writes
- * [AppSettings.setAudioQuality] immediately.
+ * [AppSettings.updateAudioQuality] immediately.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -365,7 +365,7 @@ fun PlayerMoreMenu(
                         selected = quality == settings.audioQuality,
                         badge = if (quality.isQqOnlyTier) t("QQ专属") else null,
                         onClick = {
-                            settings.setAudioQuality(quality)
+                            settings.updateAudioQuality(quality)
                             onDismiss()
                         },
                     )
@@ -470,7 +470,7 @@ fun PlayerMoreMenu(
                         title = mode.displayName,
                         selected = mode == settings.nowPlayingMode,
                         onClick = {
-                            settings.setNowPlayingMode(mode)
+                            settings.updateNowPlayingMode(mode)
                             onDismiss()
                         },
                     )

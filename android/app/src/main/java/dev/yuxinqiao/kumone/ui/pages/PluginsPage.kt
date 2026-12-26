@@ -330,7 +330,7 @@ fun PluginsPage(
                     GreenSwitch(
                         checked = appSettings.enablePluginAudioSources,
                         onCheckedChange = {
-                            appSettings.setEnablePluginAudioSources(it)
+                            appSettings.updateEnablePluginAudioSources(it)
                         },
                     )
                 }
@@ -371,7 +371,7 @@ fun PluginsPage(
                             DropdownMenuItem(
                                 text = { Text(priorityDisplayName(priority)) },
                                 onClick = {
-                                    appSettings.setPluginSourcePriority(priority)
+                                    appSettings.updatePluginSourcePriority(priority)
                                     priorityMenuOpen = false
                                 },
                             )
