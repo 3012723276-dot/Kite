@@ -1518,7 +1518,6 @@ private fun MoreButton(callbacks: PlayerCallbacks) {
 }
 
 /** 大封面：沉浸带白边（截图形态），经典/简洁无白边、暂停缩到 0.95（iOS）。 */
-@Composable
 private fun artworkClickLabel(state: PlayerUiState): String =
     if (state.settings.openAlbumOnArtworkClick) {
         "打开专辑：${state.track.album.ifBlank { state.track.title }}"
