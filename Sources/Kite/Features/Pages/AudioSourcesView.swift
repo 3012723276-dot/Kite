@@ -3,9 +3,12 @@ import SwiftUI
 /// Beta26: 查看音源 — everything that used to sit under 设置→音源
 /// (the source switches and their hints) moved behind this page.
 /// Beta31: one reorderable list — QQ音乐 / 汽水音乐 / pyncmd
-/// (locked on, but reorderable), the bundled lx sources
+/// (locked on, but reorderable), the plugin sources
 /// each with its own switch, and the combined 酷狗/酷我音乐
 /// row. Gray tracks try enabled sources in this exact order.
+/// Beta32: user-imported plugin sources sync into this
+/// list automatically on import, switchable and
+/// sortable like the bundled ones.
 struct AudioSourcesView: View {
     @EnvironmentObject private var settings: SettingsManager
     @ObservedObject private var pluginManager = PluginManager.shared
@@ -25,6 +28,9 @@ struct AudioSourcesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("pyncmd 是补网易云会员歌曲的：没开通网易云会员时靠它才能听会员歌，所以锁定开启、不能关")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("导入的插件音源会自动同步到这里，可以开关和排序")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("因版权问题，部分歌曲目前暂不支持播放，建议从云端导入")

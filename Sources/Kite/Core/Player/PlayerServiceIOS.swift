@@ -1542,8 +1542,10 @@ final class PlayerService: ObservableObject {
                 }
             }
         }
-        // User-installed plugin sources are not in 查看音源；
-        // they still get their turn after the ordered list.
+        // Beta32: imported plugin sources sync into
+        // 查看音源 and are tried in the loop above; this
+        // only catches any enabled plugin source that
+        // somehow is not in the ordered list yet.
         if settings.enablePluginAudioSources {
             let orderedIDs = Set(settings.audioSourceOrder
                 .filter { $0.hasPrefix("plugin:") }

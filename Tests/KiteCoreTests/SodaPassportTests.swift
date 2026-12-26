@@ -146,5 +146,31 @@ struct SodaPassportTests {
         #expect(Set(order).count == order.count)
         #expect(order.count
             == SettingsManager.defaultAudioSourceOrder.count)
+        // Beta32: imported plugin sources sync into
+        // 查看音源 — a newly imported one lands before
+        // 酷狗/酷我， keeps a user-sorted place once it
+        // has one, and drops out when deleted (absent
+        // from the installed list at sync time).
+        let bundled = BundledAudioSources.all.map(\.id)
+        let synced = SettingsManager.normalizedAudioSourceOrder(
+            SettingsManager.defaultAudioSourceOrder,
+            pluginIDs: bundled + ["my-imported-source"])
+        #expect(synced.contains("plugin:my-imported-source"))
+        #expect(synced.firstIndex(of: "plugin:my-imported-source")
+            == synced.firstIndex(of: "builtin:kugouKuwo")! - 1)
+        var resorted = synced
+        resorted.removeAll { $0 == "plugin:my-imported-source" }
+        resorted.insert("plugin:my-imported-source", at: 0)
+        let kept = SettingsManager.normalizedAudioSourceOrder(
+            resorted, pluginIDs: bundled + ["my-imported-source"])
+        #expect(kept.first == "plugin:my-imported-source")
+        let afterDelete = SettingsManager
+            .normalizedAudioSourceOrder(kept, pluginIDs: bundled)
+        #expect(!afterDelete.contains("plugin:my-imported-source"))
+        // Before PluginManager exists, Settings init
+        // preserves the imported token's sorted place.
+        let early = SettingsManager.normalizedAudioSourceOrder(
+            resorted, preserveUnknownPluginTokens: true)
+        #expect(early.first == "plugin:my-imported-source")
     }
 }

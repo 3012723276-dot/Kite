@@ -1057,6 +1057,7 @@
 "分享日志" = "Share Log";
 
 "长按拖动可以排序：遇到灰度歌曲时，会按这里排的顺序依次试每个音源能不能播放，排越前越先试" = "Long-press and drag to reorder: for grayed-out songs, sources are tried in this order until one can play — higher means tried sooner";
+"导入的插件音源会自动同步到这里，可以开关和排序" = "Imported plugin sources sync here automatically, where they can be switched on or off and reordered";
 
 "QQ音乐、汽水音乐与 pyncmd 音源固定开启、不能关，但可以排序；取链失败时按上面排的顺序依次找替代链接" = "QQ Music, Soda Music and pyncmd are always on and cannot be switched off, but they can be reordered; when a stream fails, alternatives are tried in the order above";
 

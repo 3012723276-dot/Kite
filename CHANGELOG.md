@@ -10,6 +10,7 @@
 ## iOS 0.1.7-Beta32 - 2026-12-26
 
 ### Added
+- Imported plugin sources sync into 设置 → 查看音源 automatically: importing a plugin source adds its row there with its own switch, sortable in the same list, and gray tracks try it in that order. Plugins imported before this sync join on launch, deleting a plugin removes its row, and a hint under the list says so.
 - Long-press profile editing (avatar + nickname) now works for every account on all three platforms, not just Soda Music, with a hint at the bottom of the platform-accounts page. Edits are stored per account on this device only, never uploaded, and show in sync in the「我的」account header and switcher; deleting an account clears its local edits. Existing Soda custom avatar/nickname carry over.
 
 ### Removed
@@ -24,6 +25,7 @@
 ---
 
 ### 新增
+- 导入的插件音源会自动同步到设置里的「查看音源」：导入后那里就多一行，有自己的开关，可以在同一个列表里排序，灰度歌曲按排的顺序试它。之前导入的插件启动时也会同步进去，删掉插件那行也跟着没，列表下面有小字提示。
 - 长按编辑资料（头像和昵称）三平台所有账号都能用了，不再只有汽水音乐，平台账号页底下加了小字提示。编辑按账号只存在本机、不会上传，「我的」账号栏和切换列表同步显示；删账号时清掉它的本机编辑。汽水原有的自定义头像/昵称保留。
 
 ### 删除

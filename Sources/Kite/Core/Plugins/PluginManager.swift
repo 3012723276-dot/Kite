@@ -38,6 +38,9 @@ final class PluginManager: ObservableObject {
     @Published private(set) var plugins: [InstalledPlugin] = []
 
     private let directory: URL
+    /// Tests inject a temp directory; only the real
+    /// registry syncs 查看音源 order into Settings.
+    private let isDefaultDirectory: Bool
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
 
     init(directory: URL? = nil) {
@@ -45,6 +48,7 @@ final class PluginManager: ObservableObject {
         let directory = directory
             ?? KitePaths.applicationSupport.appendingPathComponent("Plugins", isDirectory: true)
         self.directory = directory
+        self.isDefaultDirectory = isDefaultDirectory
         self.plugins = Self.loadIndex(
             from: directory.appendingPathComponent("index.json"))
             .filter { FileManager.default.fileExists(
@@ -55,7 +59,28 @@ final class PluginManager: ObservableObject {
             removeRetiredBundledAudioSources()
             seedBundledAudioSourcesIfNeeded()
             enableBundledAudioSourcesOnce()
+            // Beta32: plugins imported before the
+            // 查看音源 sync existed join the list now.
+            syncAudioSourceOrder()
         }
+    }
+
+    /// Beta32 (user request): every installed plugin
+    /// source — bundled or user-imported — shows up in
+    /// 设置 → 查看音源 with its own switch and a place
+    /// in the sort order. Called after install/remove
+    /// and once at launch; passes this manager's own
+    /// list so Settings never reaches back into a
+    /// half-initialized `PluginManager.shared`.
+    private func syncAudioSourceOrder() {
+        guard isDefaultDirectory else { return }
+        SettingsManager.shared.syncAudioSourceOrder(
+            pluginIDs: plugins
+                .filter {
+                    $0.manifest.capabilities
+                        .contains(.audioSource)
+                }
+                .map(\.id))
     }
 
     /// Beta32 (user request): 洛雪独家音源 / 独家音源V5 threw
@@ -148,6 +173,7 @@ final class PluginManager: ObservableObject {
             plugins.append(installed)
         }
         persistIndex()
+        syncAudioSourceOrder()
         PluginRuntime.shared.invalidate(pluginID: manifest.id)
         RunLogStore.shared.log(
             "插件已安装：\(manifest.name) \(manifest.version)（\(origin.displayName)）",
@@ -193,6 +219,7 @@ final class PluginManager: ObservableObject {
         try? FileManager.default.removeItem(
             at: directory.appendingPathComponent(plugin.fileName))
         persistIndex()
+        syncAudioSourceOrder()
         PluginRuntime.shared.invalidate(pluginID: pluginID)
         RunLogStore.shared.log("插件已删除：\(plugin.manifest.name)", category: "plugin")
     }

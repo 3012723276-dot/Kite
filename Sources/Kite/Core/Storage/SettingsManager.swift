@@ -354,11 +354,14 @@ final class SettingsManager: ObservableObject {
     }
 
     /// Beta31: unified audio-source order for 查看音源 —
-    /// locked built-ins, bundled plugin sources and the
-    /// combined 酷狗/酷我 row in one reorderable list.
-    /// Gray tracks try enabled sources in exactly this
-    /// order. Tokens: "builtin:<id>", "plugin:<id>",
-    /// "builtin:kugouKuwo".
+    /// locked built-ins, plugin sources (bundled and
+    /// user-imported alike) and the combined 酷狗/酷我
+    /// row in one reorderable list. Gray tracks try
+    /// enabled sources in exactly this order. Tokens:
+    /// "builtin:<id>", "plugin:<id>", "builtin:kugouKuwo".
+    /// Beta32: importing a plugin source syncs it into
+    /// this list (see `syncAudioSourceOrder(pluginIDs:)`)
+    /// so it can be switched and sorted here too.
     @Published var audioSourceOrder: [String] {
         didSet {
             UserDefaults.standard.set(
@@ -367,22 +370,71 @@ final class SettingsManager: ObservableObject {
     }
 
     static var defaultAudioSourceOrder: [String] {
-        ["builtin:qqmusic", "builtin:qishui", "builtin:pyncmd"]
-            + BundledAudioSources.all.map { "plugin:\($0.id)" }
+        defaultAudioSourceOrder(
+            pluginIDs: BundledAudioSources.all.map(\.id))
+    }
+
+    /// Default order for a given set of installed plugin
+    /// sources (bundled first, then user-imported, in
+    /// install order): locked built-ins, plugins, and
+    /// 酷狗/酷我 last.
+    static func defaultAudioSourceOrder(
+        pluginIDs: [String]
+    ) -> [String] {
+        var seen = Set<String>()
+        let pluginTokens = pluginIDs
+            .filter { seen.insert($0).inserted }
+            .map { "plugin:\($0)" }
+        return ["builtin:qqmusic", "builtin:qishui",
+                "builtin:pyncmd"]
+            + pluginTokens
             + ["builtin:kugouKuwo"]
+    }
+
+    /// Beta32: reconcile the saved order with the plugin
+    /// sources actually installed. A newly imported
+    /// plugin source appears in 查看音源 (before
+    /// 酷狗/酷我） ready to switch and sort; a deleted
+    /// plugin's token drops out; the user's existing
+    /// order for everything else is untouched.
+    /// `PluginManager` calls this on install/remove and
+    /// once at launch (for plugins imported before this
+    /// sync existed), passing its own plugin list so
+    /// nothing here reaches back into `PluginManager`
+    /// while it is still initializing.
+    func syncAudioSourceOrder(pluginIDs: [String]) {
+        let synced = Self.normalizedAudioSourceOrder(
+            audioSourceOrder, pluginIDs: pluginIDs)
+        if synced != audioSourceOrder {
+            audioSourceOrder = synced
+        }
     }
 
     /// Keeps the saved order, drops unknown tokens, and
     /// slots any missing source back at its default place
-    /// (new bundled sources land before 酷狗/酷我）.
+    /// (new plugin sources land before 酷狗/酷我）.
+    /// `pluginIDs` is every installed audio-source
+    /// plugin; it defaults to just the bundled ones for
+    /// callers that run before `PluginManager` exists.
+    /// Those early callers pass
+    /// `preserveUnknownPluginTokens` so a user-imported
+    /// plugin keeps its sorted place until
+    /// `PluginManager` launches and syncs for real
+    /// (that sync is what drops deleted plugins).
     static func normalizedAudioSourceOrder(
-        _ raw: [String]
+        _ raw: [String],
+        pluginIDs: [String] = BundledAudioSources.all.map(\.id),
+        preserveUnknownPluginTokens: Bool = false
     ) -> [String] {
-        let defaults = defaultAudioSourceOrder
+        let defaults = defaultAudioSourceOrder(
+            pluginIDs: pluginIDs)
         let known = Set(defaults)
         var order: [String] = []
         for token in raw
-        where known.contains(token) && !order.contains(token) {
+        where (known.contains(token)
+               || (preserveUnknownPluginTokens
+                   && token.hasPrefix("plugin:")))
+            && !order.contains(token) {
             order.append(token)
         }
         for token in defaults where !order.contains(token) {
@@ -600,8 +652,11 @@ final class SettingsManager: ObservableObject {
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? true
         pluginSourcePriority = defaults.string(forKey: Keys.pluginSourcePriority)
             .flatMap(PluginSourcePriority.init) ?? .afterBuiltin
+        // Preserve imported-plugin tokens (and their
+        // sorted places) until PluginManager syncs.
         audioSourceOrder = Self.normalizedAudioSourceOrder(
-            defaults.stringArray(forKey: Keys.audioSourceOrder) ?? [])
+            defaults.stringArray(forKey: Keys.audioSourceOrder) ?? [],
+            preserveUnknownPluginTokens: true)
         // Beta29 fix: compute into locals and assign once. Beta28
         // assigned, then mutated enablePluginAudioSources /
         // enabledAudioSourceIDs before the remaining stored
