@@ -34,12 +34,76 @@ enum SodaAudioDecryptor {
     // MARK: - PlayAuth (spade_a) -> AES key
 
     /// spade_a layout: base64 of [marker][scrambled tail]
-    /// [head]. headLen = (b0^b1^b2) - '0'; the tail is
-    /// bytes[1 ..< len-headLen]. Unscramble byte i as
-    /// (tail[i] ^ prev2[i] - 21 - popcount(i)) mod 255 with
-    /// virtual prev2 seeds 0xfa, 0x55. Plaintext is a base36
-    /// length char followed by that many hex chars of key.
+    /// [tag]. tagLen = (b0^b1^b2) - '0'; the tail is
+    /// bytes[1 ..< len-tagLen] and the tag is the last
+    /// tagLen bytes xored with the two bytes before it.
+    /// Beta34 (device log head=11, PlayAuth length 52):
+    /// the PC player-info PlayAuth is the V1 family with a
+    /// 2-char tag "11" and plaintext
+    /// [versionLen hex digit][32 hex key][version], e.g.
+    /// "1" + key + "1" — 34 chars, all hex. Beta32/33
+    /// extraction only accepted a base36 key-length prefix
+    /// ('w' = 32) or an exact 32/64 hex run, so this
+    /// 34-char all-hex plaintext never yielded a key and
+    /// playback fell through to previews / other sources.
+    /// That was a code bug, not a dead route: the tag and
+    /// length match the documented TT DRM layout exactly
+    /// (cross-checked 2026-12-26 against the qishui-decrypt
+    /// README and openhongguo's live-validated spade notes;
+    /// reimplemented here, no code copied). The desktop
+    /// cache variant ([base36 length][hex key]) is kept as
+    /// a fallback. Unscramble byte i as
+    /// (tail[i] ^ prev2[i] - delta) with virtual prev2
+    /// seeds 0xfa, 0x55 and delta = 21 + popcount(i);
+    /// V2 (tag app_v2/web_v2) swaps adjacent pairs first
+    /// and also subtracts the rolling previous byte
+    /// (0x55, 0x55, tail[1], tail[1], tail[3], ...).
+    /// Native byte arithmetic wraps mod 256; mod 255 (the
+    /// desktop-cache write-up) is tried next. Extraction
+    /// is strict, so a wrong variant cannot slip through.
     static func key(fromPlayAuth playAuth: String) -> Data? {
+        guard let parsed = parsePlayAuth(playAuth)
+        else { return nil }
+        let tail = parsed.tail
+        var swapped = tail
+        for index in stride(from: 0, to: tail.count - 1,
+                            by: 2) {
+            swapped.swapAt(index, index + 1)
+        }
+        let isV2 = parsed.head.hasPrefix("app_v2")
+            || parsed.head.hasPrefix("web_v2")
+        // (bytes, v2, sign, modulus), native shape first.
+        let native: [([UInt8], Bool, Int, Int)] = isV2
+            ? [(swapped, true, -1, 256),
+               (swapped, true, -1, 255),
+               (tail, false, -1, 256),
+               (tail, false, -1, 255)]
+            : [(tail, false, -1, 256),
+               (tail, false, -1, 255),
+               (swapped, true, -1, 256),
+               (swapped, true, -1, 255)]
+        let flipped: [([UInt8], Bool, Int, Int)] = isV2
+            ? [(swapped, true, 1, 256),
+               (tail, false, 1, 256)]
+            : [(tail, false, 1, 256),
+               (swapped, true, 1, 256)]
+        for (bytes, v2, sign, modulus) in native + flipped {
+            let plain = unscramble(bytes, v2: v2, sign: sign,
+                                   modulus: modulus)
+            if let key = extractKey(plain) { return key }
+        }
+        return nil
+    }
+
+    /// Decoded spade tag ("11" / "app_v2" / "web_v2" / ""),
+    /// for variant selection and log diagnostics.
+    static func playAuthHead(_ playAuth: String) -> String {
+        parsePlayAuth(playAuth)?.head ?? "?"
+    }
+
+    private static func parsePlayAuth(
+        _ playAuth: String
+    ) -> (tail: [UInt8], head: String)? {
         var text = playAuth.trimmingCharacters(
             in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "-", with: "+")
@@ -52,66 +116,19 @@ enum SodaAudioDecryptor {
         guard headLength >= 0,
               bytes.count - headLength - 1 > 8 else { return nil }
         let tail = Array(bytes[1..<(bytes.count - headLength)])
-        // Beta33: PC player-info can carry the V2 spade
-        // layout (head app_v2/web_v2): adjacent byte pairs
-        // are swapped and the transform also subtracts the
-        // previous byte. Beta32 only knew V1, so device logs
-        // said PlayAuth解不出密钥 and playback fell through
-        // every slow fallback. Try V2 first when the head
-        // says so, then V1; extraction validates the hex
-        // key, so a wrong variant cannot slip through.
-        let head = playAuthHead(bytes: bytes,
-                                headLength: headLength)
-        var swapped = tail
-        for index in stride(from: 0, to: tail.count - 1,
-                            by: 2) {
-            swapped.swapAt(index, index + 1)
+        var head = ""
+        if headLength > 0 {
+            let at = bytes.count - headLength
+            guard at >= 2 else { return nil }
+            let mask = bytes[at - 2] ^ bytes[at - 1]
+            let decoded = bytes[at...].map { $0 ^ mask }
+            head = String(bytes: decoded, encoding: .ascii) ?? ""
         }
-        let variants: [[UInt8]] = head.hasSuffix("_v2")
-            ? [unscramble(swapped, v2: true, sign: -1),
-               unscramble(swapped, v2: true, sign: 1),
-               unscramble(tail, v2: false, sign: -1)]
-            : [unscramble(tail, v2: false, sign: -1),
-               unscramble(swapped, v2: true, sign: -1),
-               unscramble(swapped, v2: true, sign: 1),
-               unscramble(tail, v2: false, sign: 1)]
-        for plain in variants {
-            if let key = extractKey(plain) { return key }
-        }
-        return nil
-    }
-
-    /// Decoded spade head ("app_v2" / "web_v2" / ""), for
-    /// variant selection and log diagnostics.
-    static func playAuthHead(_ playAuth: String) -> String {
-        var text = playAuth.trimmingCharacters(
-            in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        while text.count % 4 != 0 { text += "=" }
-        guard let raw = Data(base64Encoded: text),
-              raw.count > 8 else { return "?" }
-        let bytes = [UInt8](raw)
-        let headLength = Int(bytes[0] ^ bytes[1] ^ bytes[2]) - 48
-        guard headLength >= 0,
-              bytes.count - headLength - 1 > 8 else { return "?" }
-        return playAuthHead(bytes: bytes,
-                            headLength: headLength)
-    }
-
-    private static func playAuthHead(
-        bytes: [UInt8], headLength: Int
-    ) -> String {
-        guard headLength > 0,
-              bytes.count - headLength >= 2 else { return "" }
-        let at = bytes.count - headLength
-        let mask = bytes[at - 2] ^ bytes[at - 1]
-        let head = bytes[at...].map { $0 ^ mask }
-        return String(bytes: head, encoding: .ascii) ?? ""
+        return (tail, head)
     }
 
     private static func unscramble(
-        _ tail: [UInt8], v2: Bool, sign: Int
+        _ tail: [UInt8], v2: Bool, sign: Int, modulus: Int
     ) -> [UInt8] {
         var plain = [UInt8](repeating: 0, count: tail.count)
         for index in tail.indices {
@@ -120,42 +137,74 @@ enum SodaAudioDecryptor {
             var value = Int(tail[index] ^ prev2)
                 + sign * (21 + index.nonzeroBitCount)
             if v2 {
-                let prev1: UInt8 = index == 0 ? 0x55
-                    : tail[index - 1]
-                value -= Int(prev1)
+                // Rolling previous byte: 0x55 for the first
+                // pair, then tail[1], tail[1], tail[3], ...
+                let rolling: UInt8 = index < 2 ? 0x55
+                    : tail[index - 1 - (index % 2)]
+                value -= Int(rolling)
             }
-            plain[index] = UInt8(((value % 255) + 255) % 255)
+            plain[index] = UInt8(
+                ((value % modulus) + modulus) % modulus)
         }
         return plain
     }
 
     private static func extractKey(_ plain: [UInt8]) -> Data? {
-        if let first = plain.first,
-           let length = base36Value(first),
-           length == 32 || length == 64,
-           plain.count > length,
-           let hex = String(bytes: Array(plain[1...length]),
-                            encoding: .ascii),
-           let key = Data(hexString: hex),
-           key.count == length / 2 {
-            return key
-        }
-        if let text = String(bytes: plain, encoding: .ascii) {
-            let hexChars = Set("0123456789abcdefABCDEF")
-            var run = ""
-            for char in text + " " {
-                if hexChars.contains(char) {
-                    run.append(char)
-                } else {
-                    if run.count == 32 || run.count == 64,
-                       let key = Data(hexString: run) {
-                        return key
-                    }
-                    run = ""
+        guard let first = plain.first else { return nil }
+        // PC / TT layout: [versionLen][hex key][version],
+        // e.g. "1" + 32 hex + "1" (Beta34 device shape).
+        if let versionLength = hexValue(first),
+           versionLength >= 1,
+           plain.count > 1 + versionLength {
+            let keyCount = plain.count - 1 - versionLength
+            if keyCount == 32 || keyCount == 64 {
+                let hex = Array(plain[1...keyCount])
+                let version = Array(plain[(keyCount + 1)...])
+                if hex.allSatisfy({ hexValue($0) != nil }),
+                   version.allSatisfy(isVersionByte),
+                   let text = String(bytes: hex,
+                                     encoding: .ascii),
+                   let key = Data(hexString: text),
+                   key.count == keyCount / 2 {
+                    return key
                 }
             }
         }
+        // Desktop-cache layout: [base36 key length][hex key].
+        if let length = base36Value(first),
+           length == 32 || length == 64,
+           plain.count >= 1 + length {
+            let hex = Array(plain[1...length])
+            if hex.allSatisfy({ hexValue($0) != nil }),
+               let text = String(bytes: hex, encoding: .ascii),
+               let key = Data(hexString: text),
+               key.count == length / 2 {
+                return key
+            }
+        }
+        // Bare hex key with no framing.
+        if plain.count == 32 || plain.count == 64,
+           plain.allSatisfy({ hexValue($0) != nil }),
+           let text = String(bytes: plain, encoding: .ascii) {
+            return Data(hexString: text)
+        }
         return nil
+    }
+
+    private static func isVersionByte(_ byte: UInt8) -> Bool {
+        // Version suffixes are short ASCII tags ("1", ...).
+        (48...57).contains(byte) || (65...90).contains(byte)
+            || (97...122).contains(byte)
+            || byte == 46 || byte == 95 || byte == 45
+    }
+
+    private static func hexValue(_ byte: UInt8) -> Int? {
+        switch byte {
+        case 48...57: return Int(byte - 48)
+        case 97...102: return Int(byte - 97) + 10
+        case 65...70: return Int(byte - 65) + 10
+        default: return nil
+        }
     }
 
     private static func base36Value(_ byte: UInt8) -> Int? {

@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## iOS 0.1.7-Beta34 - 2026-12-26
+
+### Fixed
+- Soda Music full-track key extraction now reads the PC player-info PlayAuth shape the device actually returns (log: head=11, length 52): a 2-char "11" tag and plaintext "1" + 32 hex key + "1". Beta32/33 only accepted a base36 key-length prefix or an exact 32/64 hex run, so this 34-char all-hex plaintext never yielded a key, every leg answered preview-only, and the track only played via another source. The V2 transform also subtracts the correct rolling previous byte now. This was a code bug in extraction, not the PC route: login and the full-track encrypted stream were already arriving.
+- The long-press profile-editing hint on the platform-accounts page moves from the very bottom to directly under the 平台账号 title, above 网易云音乐.
+
+---
+
+### 修复
+- 汽水音乐整曲密钥提取改认 PC player-info 实际返回的 PlayAuth 形状（日志 head=11、长度 52）：2 字符「11」标签，明文是「1」+ 32 位 hex 密钥 +「1」。Beta32/33 只认 base36 密钥长度前缀或正好 32/64 位的 hex 段，这段 34 位全 hex 的明文永远解不出密钥，每条路都只回试听，最后靠别的音源才出声。V2 变换减的滚动前一字节也改对了。这是提取代码写错，不是 PC 这条路行不通：登录和整曲加密流本来就已经拿到了。
+- 平台账号页长按编辑资料的小字提示从页面最底下挪到「平台账号」标题正下方、网易云音乐上面。
+
 ## iOS 0.1.7-Beta33 - 2026-12-26
 
 ### Added

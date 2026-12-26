@@ -7,7 +7,7 @@ struct AboutView: View {
     /// Test-build channel label for the current beta round. The bundle
     /// version itself is injected by the packaging flow and shown as-is;
     /// this label only marks which test channel the build belongs to.
-    static let testChannel = "0.1.7-Beta33"
+    static let testChannel = "0.1.7-Beta34"
 
     private var bundleVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import KiteCore
 
-@Suite("Beta33: Soda CENC full-track decryption")
+@Suite("Beta34: Soda CENC full-track decryption")
 struct SodaDecryptTests {
     /// Inverse of the spade_a scramble, to mint a PlayAuth
     /// for a known key: plaintext is base36 length ('w'=32)
@@ -34,18 +34,53 @@ struct SodaDecryptTests {
     }
 
 
-    /// Beta33: V2 spade (head web_v2): adjacent pairs
-    /// swapped, transform subtracts previous byte too.
+    /// Beta34: PC player-info shape from the device log
+    /// (head=11, PlayAuth length 52): tag "11", plaintext
+    /// "1" + 32 hex key + "1". Beta32/33 extraction only
+    /// knew the base36-length layout, so this all-hex
+    /// 34-char plaintext never yielded a key.
+    private func playAuthPC(forKeyHex hex: String) -> String {
+        let plain = [UInt8]("1\(hex)1".utf8)
+        var tail = [UInt8](repeating: 0, count: plain.count)
+        for index in plain.indices {
+            let prev2: UInt8 = index == 0 ? 0xfa
+                : index == 1 ? 0x55 : tail[index - 2]
+            tail[index] = UInt8(
+                (Int(plain[index]) + 21
+                 + index.nonzeroBitCount) % 256) ^ prev2
+        }
+        let tag = [UInt8]("11".utf8)
+        let mask = tail[tail.count - 2] ^ tail[tail.count - 1]
+        let encodedTag = tag.map { $0 ^ mask }
+        let marker = tail[0] ^ tail[1] ^ UInt8(48 + tag.count)
+        return Data([marker] + tail + encodedTag)
+            .base64EncodedString()
+    }
+
+    @Test("PC PlayAuth (head 11, length 52) decodes to the AES key")
+    func spadePC() {
+        let hex = "681abcf2dd0840a08eeda68c2876d6d4"
+        let auth = playAuthPC(forKeyHex: hex)
+        #expect(auth.count == 52)
+        #expect(SodaAudioDecryptor.playAuthHead(auth) == "11")
+        #expect(SodaAudioDecryptor.key(fromPlayAuth: auth)
+                == Data(hexString: hex))
+    }
+
+    /// Beta34: V2 spade (tag web_v2): adjacent pairs
+    /// swapped, transform also subtracts the rolling
+    /// previous byte (0x55, 0x55, tail[1], tail[1], ...),
+    /// plaintext in the same version-framed layout.
     private func playAuthV2(forKeyHex hex: String) -> String {
-        let plain = [UInt8]("w\(hex)".utf8)
+        let plain = [UInt8]("1\(hex)1".utf8)
         var swapped = [UInt8](repeating: 0, count: plain.count)
         for index in plain.indices {
             let prev2: UInt8 = index == 0 ? 0xfa
                 : index == 1 ? 0x55 : swapped[index - 2]
-            let prev1: UInt8 = index == 0 ? 0x55
-                : swapped[index - 1]
+            let rolling: UInt8 = index < 2 ? 0x55
+                : swapped[index - 1 - (index % 2)]
             let value = (Int(plain[index]) + 21
-                + index.nonzeroBitCount + Int(prev1)) % 255
+                + index.nonzeroBitCount + Int(rolling)) % 256
             swapped[index] = UInt8(value) ^ prev2
         }
         var tail = swapped

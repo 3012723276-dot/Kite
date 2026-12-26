@@ -29,6 +29,18 @@ struct PlatformAccountsView: View {
 
     var body: some View {
         List {
+            // Beta34: hint sits directly under the title,
+            // above 网易云音乐 (was at the very bottom).
+            Section {
+                Text("长按任意账号可以编辑资料（头像和昵称），只在本机生效，不会上传到平台；「我的」里的账号同步显示。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(
+                        top: 0, leading: 4, bottom: 0,
+                        trailing: 4))
+            }
+
             Section("网易云音乐") {
                 ForEach(accounts("netease")) { info in
                     accountRow(info)
@@ -124,13 +136,6 @@ struct PlatformAccountsView: View {
                 }
             } header: {
                 Text("插件平台")
-            }
-
-            Section {
-                Text("长按任意账号可以编辑资料（头像和昵称），只在本机生效，不会上传到平台；「我的」里的账号同步显示。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .listRowBackground(Color.clear)
             }
 
             Section {
