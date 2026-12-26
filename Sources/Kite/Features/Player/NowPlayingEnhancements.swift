@@ -156,7 +156,7 @@ struct NowPlayingModeMenu: View {
 
 /// Beta8: 播放源切换 — between 歌曲评论 and 音质 in the more menu.
 /// The source in use sits on top with a checkmark; the rest follow
-/// the user's 播放源顺序. Each source is matched against the current
+/// the 查看音源-derived order. Each source is matched against the current
 /// song when the track changes: no match greys the row out, and
 /// while matching it shows a loading state instead of guessing.
 /// Tapping a source pins it and restarts the song from that

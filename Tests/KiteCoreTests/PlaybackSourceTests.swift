@@ -13,6 +13,22 @@ struct PlaybackSourceTests {
                 == [.qqmusic, .netease, .qishui, .plugin])
     }
 
+    @Test("Beta33: playback order derives from 查看音源 tokens")
+    func fromAudioSourceOrder() {
+        // pyncmd stands in for NetEase, plugin tokens collapse
+        // to one 插件， 酷狗/酷我 skipped, missing appended.
+        #expect(PlaybackSourceID.fromAudioSourceOrder(
+                    ["builtin:qqmusic", "builtin:qishui",
+                     "builtin:pyncmd", "plugin:a", "plugin:b",
+                     "builtin:kugouKuwo"])
+                == [.qqmusic, .qishui, .netease, .plugin])
+        #expect(PlaybackSourceID.fromAudioSourceOrder(
+                    ["builtin:pyncmd", "builtin:qishui"])
+                == [.netease, .qishui, .qqmusic, .plugin])
+        #expect(PlaybackSourceID.fromAudioSourceOrder([])
+                == [.netease, .qqmusic, .qishui, .plugin])
+    }
+
     @Test("Manual pin leads the fallback chain until next switch")
     func fallbackChain() {
         let order: [PlaybackSourceID] = [.qqmusic, .netease, .qishui, .plugin]

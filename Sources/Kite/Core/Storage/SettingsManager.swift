@@ -188,6 +188,7 @@ final class SettingsManager: ObservableObject {
         static let coverFlowEnabled = "settings.coverFlowEnabled"
         static let showMembershipBadge = "settings.showMembershipBadge"
         static let playbackSourceOrder = "settings.playbackSourceOrder"
+        static let commonMusicPlatform = "settings.commonMusicPlatform"
         static let preferredPlaybackSource = "settings.preferredPlaybackSource"
         static let enableAudioCache = "settings.enableAudioCache"
         static let enablePluginAudioSources = "settings.enablePluginAudioSources"
@@ -582,20 +583,30 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Beta8: 播放源顺序 — playback prefers the first source that has
-    /// the song, walking down this order on a miss. Reorderable in
-    /// Settings → 播放 → 播放源顺序 (iOS).
-    @Published var playbackSourceOrder: [PlaybackSourceID] {
+    /// Beta33: 常用音乐软件 — display only. It decides which
+    /// platform 我喜欢的音乐 opens on and which platform's
+    /// section 我的歌单 shows first. It must never influence
+    /// playback/source order: gray tracks and cross-platform
+    /// fallback follow 设置 → 查看音源 (`audioSourceOrder`).
+    /// One of 网易云音乐 / QQ音乐 / 汽水音乐 (never 插件）.
+    @Published var commonMusicPlatform: PlaybackSourceID {
         didSet {
             UserDefaults.standard.set(
-                playbackSourceOrder.map(\.rawValue),
-                forKey: Keys.playbackSourceOrder)
+                commonMusicPlatform.rawValue,
+                forKey: Keys.commonMusicPlatform)
         }
     }
 
+    /// Cross-platform playback order, derived from the
+    /// 查看音源 list the user sorts (Beta33 replaced the
+    /// deleted 播放源顺序 page with this derivation).
+    var playbackSourceOrder: [PlaybackSourceID] {
+        PlaybackSourceID.fromAudioSourceOrder(audioSourceOrder)
+    }
+
     /// Beta8: source pinned by a manual switch in the player menu.
-    /// Sits ahead of `playbackSourceOrder` and persists until the
-    /// next manual switch.
+    /// Sits ahead of the 查看音源-derived order and persists until
+    /// the next manual switch.
     @Published var preferredPlaybackSource: PlaybackSourceID? {
         didSet {
             if let preferredPlaybackSource {
@@ -623,8 +634,17 @@ final class SettingsManager: ObservableObject {
         coverFlowEnabled = defaults.object(forKey: Keys.coverFlowEnabled) as? Bool ?? true
         showMembershipBadge = defaults.object(
             forKey: Keys.showMembershipBadge) as? Bool ?? false
-        playbackSourceOrder = PlaybackSourceID.normalizedOrder(
-            defaults.stringArray(forKey: Keys.playbackSourceOrder) ?? [])
+        // Beta33 migration: 常用音乐软件 starts from the head
+        // music platform of the deleted 播放源顺序， so the
+        // 我喜欢 default tab does not jump on upgrade.
+        commonMusicPlatform = defaults.string(
+            forKey: Keys.commonMusicPlatform)
+            .flatMap(PlaybackSourceID.init(rawValue:))
+            .flatMap { $0 == .plugin ? nil : $0 }
+            ?? PlaybackSourceID.firstMusicPlatform(
+                in: PlaybackSourceID.normalizedOrder(
+                    defaults.stringArray(
+                        forKey: Keys.playbackSourceOrder) ?? []))
         preferredPlaybackSource = defaults.string(
             forKey: Keys.preferredPlaybackSource)
             .flatMap(PlaybackSourceID.init(rawValue:))

@@ -9,11 +9,23 @@
 
 ## iOS 0.1.7-Beta33 - 2026-12-26
 
+### Added
+- 设置 → 常用音乐软件 (NetEase Cloud Music / QQ Music / Soda Music), a menu picker in the same shape as the language picker. It is display only: 我喜欢的音乐 opens on the chosen platform and 我的歌单 shows that platform's section first. It never influences audio-source playback order, which stays with the 查看音源 list; it starts from the old 播放源顺序 head platform so the default tab does not jump.
+
+### Removed
+- 设置 → 播放源顺序 is deleted. Cross-platform fallback and the player source menu now derive their order from the 查看音源 list (pyncmd stands in for NetEase, plugin sources collapse to the single 插件 source), so there is one sortable list instead of two.
+
 ### Fixed
 - Soda Music full-track decryption now understands the V2 PlayAuth (spade) layout (head app_v2/web_v2: swapped byte pairs, previous-byte transform). Beta32 only knew V1, so device logs showed PlayAuth解不出密钥, every fallback leg answered the same 60-second preview, and the track only played after the gray-source chain found it elsewhere. The key is also validated before downloading the ciphertext.
 - Soda Music playback is faster and no longer shows the car channel for catalog tracks: PC login has no car ticket and car mget is risk-gated preview-only, so that leg is gone; the four serial h5 legs collapse to one, and a preview-only catalog track skips the (currently empty) same-name search and goes straight to the 查看音源 chain. Car stays for non-track entities and roaming.
 
 ---
+
+### 新增
+- 设置里加「常用音乐软件」（网易云音乐 / QQ音乐 / 汽水音乐），做成和语言一样的菜单选择格式。这个选项只管显示：点「我喜欢的歌」优先打开选的这个平台，「我的歌单」优先显示这个平台的歌单区；它不干预音源播放顺序，播放顺序还是「查看音源」那份排序。默认值接旧「播放源顺序」排第一的平台，升级后默认页不跳。
+
+### 删除
+- 设置里的「播放源顺序」删了。跨平台兜底和播放页播放源菜单的顺序改从「查看音源」列表推导（pyncmd 代表网易云、插件音源合并成一个「插件」源），只剩一份能排序的列表，不再两份打架。
 
 ### 修复
 - 汽水音乐整曲解密补上 V2 版 PlayAuth（spade）布局（head 为 app_v2/web_v2：相邻字节对交换、变换多减前一字节）。Beta32 只认 V1，真机日志报 PlayAuth解不出密钥，后面每条兜底路都只回同一个 60 秒试听，最后靠灰度音源链在别处找到才出声。密钥也改成下载密文之前先验证。

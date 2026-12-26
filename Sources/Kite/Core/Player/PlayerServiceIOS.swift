@@ -1356,7 +1356,7 @@ final class PlayerService: ObservableObject {
     /// Beta18 last resort, and the only place playback may
     /// leave the track's own platform: the own platform has
     /// been tried, retried and same-name-searched already.
-    /// Other sources are walked in manual-pin / 播放源顺序
+    /// Other sources are walked in manual-pin / 查看音源-derived
     /// order; the first whose match actually resolves and
     /// loads serves the song, with a toast naming both
     /// platforms in full. False when no other platform has

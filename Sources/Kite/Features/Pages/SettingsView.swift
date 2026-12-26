@@ -53,11 +53,23 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 #if os(iOS)
-                NavigationLink {
-                    PlaybackSourceOrderView()
-                } label: {
-                    Label("播放源顺序", systemImage: "list.number")
+                // Beta33: 常用音乐软件 replaces 播放源顺序.
+                // Menu picker in the same shape as 语言 below
+                // (checkmark on the current choice). Display
+                // only: 我喜欢 opens on this platform and
+                // 我的歌单 shows its section first; playback
+                // order stays with 查看音源.
+                Picker("常用音乐软件",
+                       selection: $settings.commonMusicPlatform) {
+                    ForEach([PlaybackSourceID.netease, .qqmusic,
+                             .qishui]) { platform in
+                        Text(platform.displayName).tag(platform)
+                            .foregroundStyle(
+                                platform == settings.commonMusicPlatform
+                                    ? .primary : .secondary)
+                    }
                 }
+                .tint(.secondary)
                 #endif
             }
             #if os(macOS)

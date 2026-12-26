@@ -4,9 +4,12 @@ import Foundation
 ///
 /// Four sources exist: NetEase (native tracks), QQ Music, Soda Music
 /// and plugin platforms (any enabled search-capable plugin, presented
-/// as one「插件」source). The user can reorder them in
-/// Settings → 播放源顺序； playback then prefers the first source that
-/// has the song, walking down the order when a source has no match.
+/// as one「插件」source). Beta33 deleted the separate
+/// Settings → 播放源顺序 page: the cross-platform fallback order now
+/// derives from the one list the user still sorts, 设置 → 查看音源
+/// (see `fromAudioSourceOrder`). 设置 → 常用音乐软件 is display-only
+/// (我喜欢 default tab / 我的歌单 section order) and never touches
+/// playback order.
 /// Manually switching source in the player menu pins that source
 /// (persisted) ahead of the order until the next manual switch.
 /// Queues whose tracks carry an explicit platform link (local
@@ -61,6 +64,36 @@ enum PlaybackSourceID: String, CaseIterable, Identifiable, Codable {
     static func firstMusicPlatform(
         in order: [PlaybackSourceID]) -> PlaybackSourceID {
         order.first { $0 != .plugin } ?? .netease
+    }
+
+    /// Beta33: playback order derived from the 查看音源 tokens
+    /// ("builtin:qqmusic", "builtin:qishui", "builtin:pyncmd",
+    /// "plugin:<id>", "builtin:kugouKuwo"). pyncmd stands in for
+    /// NetEase (it is the NetEase-member supplement), any plugin
+    /// token collapses to the single 插件 source, 酷狗/酷我 are
+    /// gray-source resolvers, not playback platforms, and are
+    /// skipped. Missing sources append in canonical order.
+    static func fromAudioSourceOrder(
+        _ tokens: [String]) -> [PlaybackSourceID] {
+        var seen = Set<PlaybackSourceID>()
+        var order: [PlaybackSourceID] = []
+        for token in tokens {
+            let source: PlaybackSourceID?
+            switch token {
+            case "builtin:qqmusic": source = .qqmusic
+            case "builtin:qishui": source = .qishui
+            case "builtin:pyncmd": source = .netease
+            default:
+                source = token.hasPrefix("plugin:") ? .plugin : nil
+            }
+            if let source, seen.insert(source).inserted {
+                order.append(source)
+            }
+        }
+        for source in allCases where !seen.contains(source) {
+            order.append(source)
+        }
+        return order
     }
 
     /// Resolution chain for a track: a manual switch pins its source

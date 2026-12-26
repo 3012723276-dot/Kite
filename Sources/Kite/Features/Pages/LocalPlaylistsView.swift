@@ -70,6 +70,7 @@ struct LocalPlaylistsView: View {
     @ObservedObject private var store = LocalAggregatePlaylistStore.shared
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var platformAccounts = PlatformAccountStore.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var showEditor = false
     @State private var showImporter = false
     @State private var errorMessage: String?
@@ -90,11 +91,20 @@ struct LocalPlaylistsView: View {
 
     var body: some View {
         List {
+            // Beta33: 常用音乐软件's platform section comes
+            // first, then 本地歌单， then the other platforms.
+            // Display only — playback order is 查看音源's.
+            if !isSelecting {
+                platformSection(settings.commonMusicPlatform)
+            }
             localSection
             if !isSelecting {
-                neteaseSection
-                qqSection
-                sodaSection
+                ForEach([PlaybackSourceID.netease, .qqmusic,
+                         .qishui].filter {
+                             $0 != settings.commonMusicPlatform
+                         }) { platform in
+                    platformSection(platform)
+                }
             }
             Section {
                 PlayerClearanceSpacer()
@@ -191,6 +201,16 @@ struct LocalPlaylistsView: View {
         }
         .task { await syncPlatformPlaylists() }
         .refreshable { await refreshAll() }
+    }
+
+    @ViewBuilder
+    private func platformSection(
+        _ platform: PlaybackSourceID) -> some View {
+        switch platform {
+        case .qqmusic: qqSection
+        case .qishui: sodaSection
+        default: neteaseSection
+        }
     }
 
     // MARK: Local playlists (the only deletable ones)

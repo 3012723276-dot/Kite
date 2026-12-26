@@ -427,11 +427,10 @@ struct LikedSongsView: View {
         }
     }
 
-    /// Default tab follows the head of Settings → 播放源顺序
-    /// (插件 first → first of the three music platforms).
+    /// Default tab is Settings → 常用音乐软件 (display only;
+    /// it never changes playback/source order).
     @State private var platform: LikedPlatform = {
-        switch PlaybackSourceID.firstMusicPlatform(
-            in: SettingsManager.shared.playbackSourceOrder) {
+        switch SettingsManager.shared.commonMusicPlatform {
         case .qqmusic: return .qq
         case .qishui: return .qishui
         default: return .netease
